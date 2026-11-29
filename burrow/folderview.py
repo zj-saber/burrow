@@ -1163,20 +1163,54 @@ class FolderView(QWidget):
             self._auto_fit = on
             self.apply_layout()                  # off: your saved widths come back
 
+    FIT_PAD = 22                       # a cell's padding around its text
+
     def fit_columns(self):
-        """Size each column to its widest item (not saved: your widths stay in the layout)."""
+        """Size each column to its widest item (not saved: your widths stay in the layout).
+        Measured from the folder's own listing, and only the few longest texts of each column:
+        Qt's own fit asked every row of every column (0.7 s in a folder of 5,000 items)."""
         if not self._auto_fit:
             return
+        import heapq
+        from .config import COLUMN_TITLES
+        from .model import attr_string
         h = self.tree.header()
+        fm = self.tree.fontMetrics()
+        es = self.model.entries
+        pad = self.FIT_PAD
+
+        def widest(texts) -> int:
+            top = heapq.nlargest(16, texts, key=len)
+            return max((fm.horizontalAdvance(t) for t in top), default=0)
+
+        def width(key) -> int:
+            if key == "name":
+                names = (f"{e.name}   ·  {e.where}" if e.where else e.name for e in es)
+                return widest(names) + self.tree.iconSize().width() + 10 + pad
+            if key == "size":
+                return widest(["999.9 MB", "1023 KB", "1,023 B"]) + pad
+            if key == "type":
+                one = {}
+                for e in es:                     # one of each kind: type names are per kind
+                    one.setdefault((e.is_dir, e.is_drive, e.ext), e)
+                return widest([self.model.icons.type_name(e) for e in one.values()]) + pad
+            if key in ("modified", "created", "accessed"):
+                attr = {"modified": "mtime", "created": "ctime", "accessed": "atime"}[key]
+                return widest([self.model._fmt(getattr(e, attr)) for e in es[:24]]) + pad
+            if key == "ext":
+                return widest(e.ext for e in es) + pad
+            if key == "attrs":
+                return widest([attr_string(a) for a in {e.attrs for e in es}]) + pad
+            return DEFAULT_WIDTHS.get(key, 80)
+
         self._applying = True                    # fitted widths are never saved
         try:
             for key in self.current_layout()["columns"]:
                 i = COLUMNS.index(key)
-                self.tree.resizeColumnToContents(i)
-                if key == "name":
-                    h.resizeSection(i, min(max(h.sectionSize(i), 160), 640))
-                else:
-                    h.resizeSection(i, max(h.sectionSize(i), 48))
+                if h.isSectionHidden(i):
+                    continue
+                w = max(width(key), fm.horizontalAdvance(COLUMN_TITLES[key]) + 40)   # the title and its sort arrow
+                h.resizeSection(i, min(max(w, 160), 640) if key == "name" else max(w, 48))
         finally:
             self._applying = False
 
