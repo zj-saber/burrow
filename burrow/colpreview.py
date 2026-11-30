@@ -43,6 +43,17 @@ class ColumnPreview(QWidget):
         self.pic = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.pic.setMinimumHeight(140)
         self.pic.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.page = QLabel()                     # text files: their first lines, like a page
+        self.page.setObjectName("previewPage")
+        self.page.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.page.setTextFormat(Qt.TextFormat.PlainText)
+        self.page.setFixedHeight(200)
+        self.page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        from PySide6.QtGui import QFontDatabase
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        mono.setPointSizeF(max(7.0, self.font().pointSizeF() * 0.85))
+        self.page.setFont(mono)
+        self.page.hide()
         self.media = MediaPreview(self)
         self.media.metadataReady.connect(self._media_info)
         self.name = QLabel()
@@ -69,14 +80,16 @@ class ColumnPreview(QWidget):
         btns.addWidget(self.ql_btn)
         btns.addStretch(1)
         lay.addWidget(self.pic)
+        lay.addWidget(self.page)
         lay.addWidget(self.media)
         lay.addWidget(self.name)
         lay.addWidget(self.kind)
         lay.addWidget(line)
         lay.addWidget(self.details_box)
         self._lay = lay
+        lay.addSpacing(4)
+        lay.addLayout(btns)                      # right under the details, not at the far bottom
         lay.addStretch(1)
-        lay.addLayout(btns)
         from . import thumbs
         thumbs.loader().ready.connect(self._thumb_arrived)
 
@@ -110,16 +123,45 @@ class ColumnPreview(QWidget):
         cloud_only = bool(e.attrs & CLOUD_ONLY)
         if not cloud_only and (e.ext in VIDEO_EXTS or e.ext in AUDIO_EXTS):
             self.pic.hide()
+            self.page.hide()
             self.media.load(path, e.ext in VIDEO_EXTS)       # its first frame; ▶ plays it here
             self.media.setMinimumHeight(170 if e.ext in VIDEO_EXTS else 0)
             return
         self.media.hide()
-        self.pic.show()
+        text = None if cloud_only else self._text_head(e)     # never read a cloud-only file
+        self.page.setVisible(text is not None)
+        self.pic.setVisible(text is None)
+        if text is not None:
+            self.page.setText(text)
+            return
         self._icon()
         if cloud_only:
-            return                               # never read a cloud-only file (it would download)
+            return
         self._dimensions(e)
         self._thumb_arrived()
+
+    @staticmethod
+    def _text_head(e):
+        """The first lines of a text file (4 KB read), or None for anything else."""
+        from .inspector import TEXT_EXTS
+        if e.ext not in TEXT_EXTS:
+            return None
+        try:
+            with open(e.path, "rb") as f:
+                data = f.read(4096)
+        except OSError:
+            return None
+        if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            text = data.decode("utf-16", errors="replace")
+        elif b"\0" in data:
+            return None
+        else:
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = data.decode("cp1252", errors="replace")
+        lines = [ln.rstrip().expandtabs(4)[:120] for ln in text.splitlines()[:16]]
+        return "\n".join(lines) if any(lines) else "(empty)"
 
     @staticmethod
     def _new_grid(box):
@@ -177,7 +219,9 @@ class ColumnPreview(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setObjectName("colPreview")
         self.setStyleSheet(
-            f"#colPreview {{ background: {c['panel']}; }}"
+            f"#colPreview {{ background: {c['base']}; }}"
+            f"#colPreview QLabel#previewPage {{ background: {c['window']}; color: {c['text']};"
+            f" border: 1px solid {c['border']}; border-radius: 8px; padding: 8px 10px; }}"
             f"#colPreview QLabel[role='key'], #colPreview QLabel[role='note'] {{ color: {c['dim']}; }}"
             f"#colPreview QWidget#previewLine {{ background: {c['border']}; }}")
         self.media.apply_theme()

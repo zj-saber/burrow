@@ -231,7 +231,12 @@ def shell_thumbnail(path: str, size: int = 1600) -> QImage:
         dc = user32.GetDC(None)
         gdi32.GetDIBits(dc, hbm, 0, h, buf, ctypes.byref(bih), 0)
         user32.ReleaseDC(None, dc)
-        return QImage(buf.raw, w, h, w * 4, QImage.Format.Format_RGB32).copy()
+        raw = buf.raw
+        # Icons and PNGs come with transparency (premultiplied); photos leave the alpha byte at 0,
+        # so only use it when some pixel has one (counted at C speed), else they'd vanish.
+        alpha = raw[3::4].count(0) != w * h
+        fmt = QImage.Format.Format_ARGB32_Premultiplied if alpha else QImage.Format.Format_RGB32
+        return QImage(raw, w, h, w * 4, fmt).copy()
     finally:
         gdi32.DeleteObject(hbm)
 

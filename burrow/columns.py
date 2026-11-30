@@ -73,7 +73,9 @@ class _RowDelegate(QStyledItemDelegate):
         # Right end of the row, from the edge in: 6 px · size · 10 px · cloud (18 px); the name
         # ends 10 px before whatever comes first.
         r = option.rect
-        font = option.font
+        from PySide6.QtGui import QFont
+        # A copy: option.font is the row's own font, and editing it shrank the names too (7.4 pt)
+        font = QFont(option.font)
         font.setPointSizeF(max(6.5, font.pointSizeF() * 0.82))
         text = compact_size(size) if size is not None else ""
         from PySide6.QtGui import QFontMetrics
@@ -379,6 +381,8 @@ class ColumnsView(QColumnView):
             holder.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             holder.setFrameShape(QFrame.Shape.NoFrame)
         self.updatePreviewWidget.connect(lambda idx: self.preview.show_path(self.path_of(idx)))
+        self.updatePreviewWidget.connect(      # the preview column just opened: bring it into view
+            lambda _idx: QTimer.singleShot(0, lambda: self._align(self.currentIndex())))
         for col in self.findChildren(QListView):      # the drives column was made in setModel,
             col.setItemDelegate(self._delegate)       # with Qt's delegate (which draws arrows)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -655,12 +659,9 @@ class ColumnsView(QColumnView):
             self.fileChosen.emit(p)
 
     # ----- keyboard -----------------------------------------------------------------------
-    THIRD = 2                         # the column you're in sits at most this many columns in
-
     def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):
-        """Instead of Qt's (which keeps the newest column at the right edge): keep the column
-        you're in at the third place from the left, older columns sliding off to the left, so
-        the folder you're in and what's in it have the room on the right."""
+        """Like Finder: the columns stay put, and the view scrolls only as far as it must to
+        show the newest column (see _align)."""
         if not index.isValid():
             return
         col = self.column_for(index.parent())
@@ -674,11 +675,22 @@ class ColumnsView(QColumnView):
         col = self.column_for(index.parent()) if index.isValid() else None
         if col is None:
             return
+        # Like Finder: columns stay where they are. Scroll only when something would be cut
+        # off: right just far enough to show the last open column (a folder's contents or the
+        # preview), left only when the current column itself is hidden past the left edge.
         hb = self.horizontalScrollBar()
-        w = col.width() or 230
-        target = max(0, col.x() + hb.value() - self.THIRD * w)
+        view_w = self.viewport().width()
+        right = max((c.x() + c.width() for c in self.viewport().findChildren(QAbstractItemView)
+                     if c.parentWidget() is self.viewport() and c.isVisible()), default=0)
+        left = col.x()
+        target = hb.value()
+        if right > view_w:
+            target += right - view_w
+        if left - (target - hb.value()) < 0:     # never push the current column out of sight
+            target = hb.value() + left
+        target = max(0, target)
         self._want_x = target
-        if target > hb.maximum():                # past the last column: room to slide left
+        if target > hb.maximum():                # Qt's range catches up a moment later
             hb.setMaximum(target)
         if not hasattr(self, "_hanim"):
             hb.rangeChanged.connect(self._keep_range)
@@ -696,7 +708,7 @@ class ColumnsView(QColumnView):
 
     def _keep_range(self, _lo, hi):
         """Qt recomputes the scroll range from the columns' total width; keep the extra room
-        that holds the current column in third place."""
+        that shows the newest column."""
         want = getattr(self, "_want_x", 0)
         if want > hi:
             self.horizontalScrollBar().setMaximum(want)

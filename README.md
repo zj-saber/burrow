@@ -51,7 +51,7 @@ A tabbed file manager for Windows, written in Python with Qt (PySide6).
 - **Type to search, Everything-fast**: start typing in any folder (list or columns view) and Burrow searches it and all its subfolders through Everything, with Everything's syntax (several words, `*`, `ext:`). Esc goes back. Without Everything, typing filters the folder as before.
 - **Columns view works like the list**: Space plays video, F2 renames in place, drag and drop, Enter goes into folders, Ctrl+wheel icon size, mouse back/forward, tag dots.
 - **Thumbnails and River views**: a picture grid, or photos at one height in flowing rows, each as wide as its picture with a small name along the bottom (River, for photo folders). Windows' own thumbnails, made in the background; the icon-size slider scales them (View ▸ Thumbnails / River, Ctrl+Shift+7 / 8).
-- **Columns that keep their place**: the column you're in stays third from the left, older ones slide away, and searching shows its results beside the columns instead of replacing them.
+- **Columns that keep their place**: like Finder, columns stay where they are and the view scrolls only as far as it must to show a new column; searching shows its results beside the columns instead of replacing them.
 - **Progress at a glance**: a skinny pill next to the item count while Burrow copies, moves, extracts or zips (hover it for the details); it fills as the copy goes, and glides while an archiver works in its own window.
 - **Folder contents in the preview**: select a folder and the preview pane lists what's inside (folders first, with sizes); double-click to open. Settings ▸ Preview ▸ Folder contents.
 - **Crash log**: if Burrow ever crashes or hits an error, the reason is kept in `%APPDATA%\Burrow\crash.log`, so it can be fixed.
@@ -59,7 +59,7 @@ A tabbed file manager for Windows, written in Python with Qt (PySide6).
 - **Cloud sync status**: a Status column in synced folders (OneDrive, iCloud, Dropbox…) with Explorer's markers (cloud = online-only, green check = on this device, solid = always kept), sortable, read from the files without downloading anything. It only appears in synced folders.
 - **Save view**: the toolbar's Save view remembers a folder's view (list, columns, thumbnails or river, with its columns and sort), or makes it the default everywhere.
 - **Folder sizes remembered**: sizes from Everything are kept between runs and show the moment a folder opens.
-- **Preview column**: in columns view the selected file is previewed in the last column, like macOS Finder: its picture, kind, size and details, video and music playing right there, with Open and Quick Look. The side pane steps aside in columns view and comes back in the other views.
+- **Preview column**: in columns view the selected file is previewed in the last column, like macOS Finder: its picture (or a text file's first lines), kind, size and details, video and music playing right there, with Open and Quick Look. The side pane steps aside in columns view and comes back in the other views.
 - **Studio colors**: paper-white surfaces, hairline borders and a soft blue selection, in light and dark (Settings ▸ General ▸ Colors).
 - **Forest colors**: light green by day, deep forest green at night, matching the green folder icon. Works with the window materials (Mica, Mica Alt, Acrylic) and their tint, now down to *Clear* (most see-through).
 - **Drag bookmarks** up and down the sidebar to reorder them.
