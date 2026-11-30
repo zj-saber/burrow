@@ -437,6 +437,14 @@ class FolderView(QWidget):
     def apply_theme(self, c: dict):
         """Style sheets go on the header and filter box only, never on the list itself."""
         self.tree.header().setStyleSheet(theme.header_qss(c))
+        if getattr(self, "icon_px", None) and getattr(self, "_roomy", None) not in (None, theme.ROOMY):
+            self.set_icon_size(self.icon_px)            # Spacing changed: new row heights
+        self._roomy = theme.ROOMY
+        bars = theme.scrollbar_qss(c)
+        for v in self.item_views():                     # the bars only, never the list itself
+            if v is not None:
+                v.verticalScrollBar().setStyleSheet(bars)
+                v.horizontalScrollBar().setStyleSheet(bars)
         self.filter_edit.setStyleSheet(theme.field_qss(c))
         self.model.meta_color = QColor(c["dim"])
         self.tree.hover_color = theme.hover_color(c, int(self.config.get("hover_strength")))
@@ -450,6 +458,8 @@ class FolderView(QWidget):
         self.set_icon_size(self.config.get("icon_size") or 16)
 
     def row_height(self) -> int:
+        if theme.ROOMY:
+            return max(32, self.fontMetrics().height() + 16, self.icon_px + 10)
         return max(24, self.fontMetrics().height() + 10, self.icon_px + 8)
 
     def set_icon_size(self, px: int):
@@ -604,6 +614,9 @@ class FolderView(QWidget):
         from .thumbs import ThumbView
         v = ThumbView(self, river, self)
         v.hover_color = self.tree.hover_color
+        bars = theme.scrollbar_qss(theme.colors())          # Minimal's thin bars
+        v.verticalScrollBar().setStyleSheet(bars)
+        v.horizontalScrollBar().setStyleSheet(bars)
         v.set_size(self.icon_px)
         self._lay.insertWidget(2, v, 1)
         return v

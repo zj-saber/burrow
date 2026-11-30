@@ -63,6 +63,9 @@ A tabbed file manager for Windows, written in Python with Qt (PySide6).
 - **Studio colors**: paper-white surfaces, hairline borders and a soft blue selection, in light and dark (Settings ▸ General ▸ Colors).
 - **Forest colors**: light green by day, deep forest green at night, matching the green folder icon. Works with the window materials (Mica, Mica Alt, Acrylic) and their tint, now down to *Clear* (most see-through).
 - **Drag bookmarks** up and down the sidebar to reorder them.
+- **Minimal colors**: white surfaces and a soft grey sidebar like macOS, with hairline borders and thin scroll bars. Pick an accent: White, Beige, Light green, Light blue, Light pink, Navy blue, Forest green or Brown leather, each in light and dark (Settings ▸ General ▸ Colors / Accent).
+- **Roomy spacing**: taller rows, more padding and an airier sidebar, with any colors (Settings ▸ General ▸ Spacing).
+- **Simple toolbar**: one slim row with back, forward, up, the path, search, sort, the views and the menu; the button row, menu bar and status-bar icons go away (Settings ▸ General ▸ Toolbar). Everything stays in the ☰ menu and on its shortcut.
 - **Smooth scrolling**: the list, thumbnails and river glide with the mouse wheel; only what comes into view is drawn.
 - **Previews never block changes**: a file on show in the preview pane, Quick Look or the preview column can be deleted, renamed or moved; the preview lets go first (PDFs are never held open).
 - **Light on resources**: in the tray Burrow gives its memory back to Windows (about 1 MB resident, 56 MB committed) and uses no CPU. Drives are noticed through Windows' device notifications instead of polling, the photo/PDF viewer and EPUB reader load on first use, and the install leaves out Qt parts it never loads (86 MB).

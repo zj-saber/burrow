@@ -179,7 +179,19 @@ class SettingsDialog(QDialog):
         self.palette = QComboBox()
         for key, label in _theme.PALETTE_NAMES.items():
             self.palette.addItem(label, key)
-        self.palette.setCurrentIndex(max(self.palette.findData(config.get("palette")), 0))
+        pal = str(config.get("palette"))
+        self.palette.setCurrentIndex(max(self.palette.findData("minimal" if pal.startswith("minimal") else pal), 0))
+        self.accent = QComboBox()                # Minimal's accent
+        for key, (label, _a, _w) in _theme.MINIMAL_ACCENTS.items():
+            self.accent.addItem(label, key)
+        self.accent.setCurrentIndex(max(self.accent.findData(pal.partition("-")[2] or "white"), 0))
+        self.accent.setEnabled(self.palette.currentData() == "minimal")
+        self.palette.currentIndexChanged.connect(
+            lambda: self.accent.setEnabled(self.palette.currentData() == "minimal"))
+        self.spacing = QComboBox()
+        for label, key in (("Standard", "standard"), ("Roomy (more space, less clutter)", "roomy")):
+            self.spacing.addItem(label, key)
+        self.spacing.setCurrentIndex(max(self.spacing.findData(config.get("spacing")), 0))
         self.date_fmt = QComboBox()
         now = datetime.now()
         for fmt in DATE_FORMATS:
@@ -187,6 +199,15 @@ class SettingsDialog(QDialog):
         self.date_fmt.setCurrentIndex(max(self.date_fmt.findData(config.get("date_format")), 0))
         f.addRow("Theme:", self.theme)
         f.addRow("Colors:", self.palette)
+        f.addRow("Accent:", self.accent)
+        f.addRow("Spacing:", self.spacing)
+        self.toolbar_style = QComboBox()
+        for label, key in (("Full (all buttons)", "full"), ("Simple (one slim row)", "simple")):
+            self.toolbar_style.addItem(label, key)
+        self.toolbar_style.setCurrentIndex(max(self.toolbar_style.findData(config.get("toolbar_style")), 0))
+        self.toolbar_style.setToolTip("Simple keeps back, forward, up, the path, search, sort, the views and the "
+                                      "menu in one row. Everything else stays in the ☰ menu and on its shortcut.")
+        f.addRow("Toolbar:", self.toolbar_style)
         from . import backdrop as _bd
         self.backdrop = QComboBox()
         for label, data in [(v, k) for k, v in _bd.NAMES.items()]:
@@ -425,7 +446,10 @@ class SettingsDialog(QDialog):
             "new_tab_path": self.new_tab.text().strip(),
             "date_format": self.date_fmt.currentData(),
             "theme": self.theme.currentData(),
-            "palette": self.palette.currentData(),
+            "palette": (f"minimal-{self.accent.currentData()}" if self.palette.currentData() == "minimal"
+                        else self.palette.currentData()),
+            "spacing": self.spacing.currentData(),
+            "toolbar_style": self.toolbar_style.currentData(),
             "win_e_opens": self.win_e_opens.currentData(),
             "backdrop": self.backdrop.currentData(),
             "backdrop_tint": self.backdrop_tint.currentData(),

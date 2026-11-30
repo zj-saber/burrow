@@ -48,7 +48,10 @@ class _SidebarDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)
-        s.setHeight(max(s.height(), 26))
+        if theme.ROOMY:                        # room above headings, taller rows
+            s.setHeight(max(s.height(), 42 if index.data(KIND_ROLE) == "section" else 34))
+        else:
+            s.setHeight(max(s.height(), 26))
         return s
 
     def paint(self, painter, option, index):
@@ -63,13 +66,16 @@ class _SidebarDelegate(QStyledItemDelegate):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(self.select if selected else self.hover)
-            painter.drawRoundedRect(QRectF(opt.rect).adjusted(0, 1, -2, -1), 6, 6)
+            r, m = theme.pad(6, 8), theme.pad(1, 2)
+            painter.drawRoundedRect(QRectF(opt.rect).adjusted(0, m, -2, -m), r, r)
             painter.restore()
         if selected:
             opt.palette.setColor(QPalette.ColorRole.Text, self.seltext)
             opt.palette.setColor(QPalette.ColorRole.HighlightedText, self.seltext)
         opt.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus)
-        opt.rect = opt.rect.adjusted(4, 0, 0, 0)
+        opt.rect = opt.rect.adjusted(theme.pad(4, 8), 0, 0, 0)
+        if theme.ROOMY and index.data(KIND_ROLE) == "section":
+            opt.rect = opt.rect.adjusted(0, 10, 0, 0)       # headings sit low, near their items
         eject = self.show_eject and index.data(EJECT_ROLE)
         if eject:
             opt.rect = opt.rect.adjusted(0, 0, -EJECT_W, 0)
@@ -320,7 +326,8 @@ class Sidebar(QTreeWidget):
         self.rebuild()
 
     def apply_theme(self, c: dict):
-        self.setStyleSheet(theme.sidebar_qss(c))
+        self.setStyleSheet(theme.sidebar_qss(c) + theme.scrollbar_qss(c))
+        self.setIndentation(theme.pad(14, 18))
         self._delegate.select = QColor(c["select"])
         self._delegate.hover = QColor(c["chip"])
         self._delegate.seltext = QColor(c["seltext"])

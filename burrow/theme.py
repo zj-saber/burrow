@@ -133,12 +133,65 @@ _FOREST = {      # matches the forest green folder icon: light green by day, dee
     },
 }
 
+def _mix(a: str, b: str, t: float) -> str:
+    """The color t of the way from a to b (hex)."""
+    a, b = QColor(a), QColor(b)
+    return QColor(round(a.red() + (b.red() - a.red()) * t), round(a.green() + (b.green() - a.green()) * t),
+                  round(a.blue() + (b.blue() - a.blue()) * t)).name()
+
+
+# Minimal: white (or graphite) surfaces like macOS Finder, a soft grey sidebar, hairline
+# borders that almost disappear, and one accent that tints the selection and, faintly, the
+# sidebar. Light accents give pastel selections; dark accents give deep, rich ones.
+MINIMAL_ACCENTS = {        # key: (name, accent, how much it warms the surfaces)
+    "white": ("White", "#8e8e93", 0.0),
+    "beige": ("Beige", "#c2a57a", 0.10),
+    "green": ("Light green", "#79b88a", 0.07),
+    "blue": ("Light blue", "#6aa7e0", 0.06),
+    "pink": ("Light pink", "#e391aa", 0.07),
+    "navy": ("Navy blue", "#1f3a68", 0.05),
+    "forest": ("Forest green", "#2f5d3a", 0.06),
+    "leather": ("Brown leather", "#7b4a2b", 0.12),
+}
+
+
+def _minimal(accent: str, warm: float) -> dict:
+    """Light and dark color sets for one Minimal accent."""
+    deep = QColor(accent).lightnessF() < 0.45
+    light = {
+        "window": _mix("#f5f5f7", accent, warm * 0.6), "base": "#ffffff",
+        "panel": _mix("#f0f0f3", accent, warm + 0.03), "text": "#1d1d1f", "dim": "#86868b",
+        "border": _mix("#ececef", accent, warm * 0.5), "accent": accent,
+        "select": _mix("#ffffff", accent, 0.20 if deep else 0.32),
+        "select_inactive": _mix("#ffffff", "#8e8e93", 0.14), "hover": _mix("#ffffff", accent, 0.06),
+        "chip": _mix("#ededf0", accent, warm * 0.6 + 0.03),
+        "seltext": accent if deep else _mix("#1d1d1f", accent, 0.25),
+    }
+    lit = _mix(accent, "#ffffff", 0.45 if deep else 0.1)        # deep accents need light on dark
+    dark = {
+        "window": _mix("#232325", accent, warm * 0.4), "base": "#1c1c1e",
+        "panel": _mix("#29292c", accent, warm * 0.5 + 0.03), "text": "#f5f5f7", "dim": "#98989d",
+        "border": _mix("#2f2f32", accent, warm * 0.3), "accent": lit,
+        "select": _mix("#1c1c1e", accent if deep else lit, 0.55 if deep else 0.38),
+        "select_inactive": _mix("#1c1c1e", "#ffffff", 0.09), "hover": _mix("#1c1c1e", "#ffffff", 0.05),
+        "chip": _mix("#2c2c2f", accent, 0.05), "seltext": "#ffffff",
+    }
+    return {"light": light, "dark": dark}
+
+
 PALETTES = {"burrow": _BURROW, "forest": _FOREST, "studio": _STUDIO, "primary": _PRIMARY, "greyscale": _GREYSCALE, "sepia": _SEPIA,
             "oled": _OLED, "calm": _CALM}
-PALETTE_NAMES = {"burrow": "Burrow (cool blue)", "forest": "Forest (light green / deep green)", "studio": "Studio (clean, warm neutral)", "primary": "Primary (warm, inspired by the Obsidian theme)",
+PALETTES.update({f"minimal-{k}": _minimal(a, w) for k, (_n, a, w) in MINIMAL_ACCENTS.items()})
+PALETTE_NAMES = {"burrow": "Burrow (cool blue)", "minimal": "Minimal (clean, like macOS)", "forest": "Forest (light green / deep green)", "studio": "Studio (clean, warm neutral)", "primary": "Primary (warm, inspired by the Obsidian theme)",
                  "greyscale": "Greyscale", "sepia": "Sepia", "oled": "OLED black (always dark)",
                  "calm": "Calm (easy on the eyes)"}
 _current: dict = dict(_BURROW["light"], name="light", palette="burrow")
+ROOMY = False                      # Settings > Spacing: more room around everything
+
+
+def pad(standard, roomy):
+    """The standard or the roomy measurement, by the Spacing setting."""
+    return roomy if ROOMY else standard
 _default_font = None
 
 
@@ -188,6 +241,8 @@ def _palette(c: dict) -> QPalette:
 def apply(app, mode: str, palette: str = "burrow") -> dict:
     """Apply light/dark and a color set to the whole app."""
     global _current, _default_font
+    if palette == "minimal":
+        palette = "minimal-white"
     pal = PALETTES.get(palette, _BURROW)
     name = pal.get("only") or resolve(mode)
     _current = dict(pal[name], name=name, palette=palette if palette in PALETTES else "burrow")
@@ -214,7 +269,7 @@ GLYPHS = {
     "settings": "", "inspector": "", "menu": "", "add": "",
     "sidebar": "", "close": "", "chevron": "", "chevron_down": "",
     "play": "", "pause": "", "volume": "", "mute": "",
-    "chevron_up": "",
+    "chevron_up": "", "search": "",
     # command bar
     "new": "", "new_folder": "", "new_file": "", "cut": "", "copy": "",
     "paste": "", "rename": "", "extract": "", "delete": "", "sort": "",
@@ -269,7 +324,7 @@ def tabstrip_qss(c):
 QTabBar {{ background: transparent; }}
 QTabBar::tab {{
     background: transparent; color: {c['dim']}; border: none;
-    padding: 6px 10px 7px 12px; margin: 0 1px; min-width: 60px; max-width: 220px;
+    padding: {pad("6px 10px 7px 12px", "9px 14px 10px 16px")}; margin: 0 {pad(1, 2)}px; min-width: 60px; max-width: 220px;
     border-top-left-radius: 8px; border-top-right-radius: 8px;
 }}
 QTabBar::tab:selected {{ background: {c['base']}; color: {c['text']}; }}
@@ -287,7 +342,7 @@ def navbar_qss(c):
     """Style for the navigation bar and address field."""
     return f"""
 #navbar {{ background: {c['base']}; border-bottom: 1px solid {c['border']}; }}
-#navbar QToolButton {{ border: none; border-radius: 6px; padding: 5px; background: transparent; color: {c['text']}; }}
+#navbar QToolButton {{ border: none; border-radius: {pad(6, 8)}px; padding: {pad(5, 7)}px; background: transparent; color: {c['text']}; }}
 #navbar QToolButton:hover {{ background: {c['chip']}; }}
 #navbar QToolButton:pressed, #navbar QToolButton:checked {{ background: {c['border']}; }}
 #navbar QToolButton::menu-indicator {{ image: none; width: 0; }}
@@ -318,7 +373,27 @@ def sidebar_qss(c):
     # delegate: Qt's style-sheet item highlight also fills the indentation strip as a
     # separate block beside the row.
     return f"""
-QTreeWidget {{ background: {c['panel']}; border: none; outline: 0; padding: 6px 6px; }}
+QTreeWidget {{ background: {c['panel']}; border: none; outline: 0; padding: {pad("6px 6px", "12px 10px")}; }}
+"""
+
+
+def scrollbar_qss(c) -> str:
+    """Minimal: thin rounded scroll bars without arrows, like macOS. Set on the scroll bar
+    widgets themselves, never on a list, so rows are still painted without style sheets.
+    Empty for the other color sets (Windows-style bars)."""
+    if not str(c.get("palette", "")).startswith("minimal"):
+        return ""
+    handle = _mix(c["base"], c["text"], 0.22)
+    hot = _mix(c["base"], c["text"], 0.40)
+    return f"""
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px 1px; border: none; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 1px 2px; border: none; }}
+QScrollBar::handle {{ background: {handle}; border-radius: 3px; margin: 2px; }}
+QScrollBar::handle:vertical {{ min-height: 28px; }}
+QScrollBar::handle:horizontal {{ min-width: 28px; }}
+QScrollBar::handle:hover {{ background: {hot}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 """
 
 
@@ -327,7 +402,7 @@ def header_qss(c):
 QHeaderView {{ background: {c['base']}; border: none; }}
 QHeaderView::section {{
     background: {c['base']}; color: {c['dim']}; border: none;
-    border-bottom: 1px solid {c['border']}; padding: 5px 8px;
+    border-bottom: 1px solid {c['border']}; padding: {pad("5px 8px", "8px 10px")};
 }}
 QHeaderView::section:hover {{ color: {c['text']}; background: {c['hover']}; }}
 """

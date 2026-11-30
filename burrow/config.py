@@ -90,7 +90,9 @@ DEFAULTS = {
     "new_tab_path": "",
     "date_format": DATE_FORMATS[0],
     "theme": "system",
-    "palette": "burrow",
+    "palette": "burrow",            # "minimal-<accent>" for Minimal
+    "toolbar_style": "full",        # or "simple": one slim row, fewer buttons
+    "spacing": "standard",          # or "roomy": taller rows, more padding, airier sidebar
     "everything_sizes": True,
     "everything_search": True,      # typing searches the open folder and its subfolders
     # feature switches (Settings)

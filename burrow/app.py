@@ -615,8 +615,10 @@ class MainWindow(QMainWindow):
         nb.setContentsMargins(8, 6, 8, 6)
         nb.setSpacing(2)
         for a in (self.act_back, self.act_forward, self.act_up, self.act_refresh):
-            nb.addWidget(self._tool_button(a, self.navbar))
-        nb.addSpacing(6)
+            b = self._tool_button(a, self.navbar)
+            nb.addWidget(b)
+        self.refresh_btn = b
+        self._nav_row = nb
         self.address_area = AddressArea()
         self.address = self.address_area.edit
         self.address.returnPressed.connect(self._address_entered)
@@ -636,7 +638,7 @@ class MainWindow(QMainWindow):
         self.bar_toggle.clicked.connect(lambda: self.set_command_bar(not self.command_bar.isVisible()))
         nb.addWidget(self.bar_toggle)
         nb.addSpacing(8)
-        view_label = QLabel("View")
+        self.view_label = view_label = QLabel("View")
         view_label.setObjectName("viewlabel")
         nb.addWidget(view_label)
         self.preset_combo = QComboBox()
@@ -702,6 +704,20 @@ class MainWindow(QMainWindow):
         self.command_bar = CommandBar(self)
         self.command_bar.setVisible(self.act_command_bar.isChecked())
         self.navbar.layout().insertWidget(0, self.command_bar)
+        # Simple toolbar (Settings): search and sort sit in the address row instead of the
+        # button row, and the view icons move up from the status bar
+        self.search_btn = self._tool_button(self.act_filter, self.navbar)
+        self.search_btn.setToolTip("Search or filter this folder (Ctrl+F)")
+        nb.addWidget(self.search_btn)
+        self.sort_btn = QToolButton(self.navbar)
+        self.sort_btn.setAutoRaise(True)
+        self.sort_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.sort_btn.setToolTip("Sort")
+        self.sort_btn.setMenu(self.command_bar.sort_menu)
+        self.sort_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        nb.addWidget(self.sort_btn)
+        self.search_btn.hide()
+        self.sort_btn.hide()
         nb.addWidget(self._tool_button(self.act_sidebar, self.navbar))
         nb.addWidget(self._tool_button(self.act_inspector, self.navbar))
         self.menu_btn = QToolButton(self.navbar)
@@ -786,7 +802,7 @@ class MainWindow(QMainWindow):
         left.addWidget(self.progress_pill)
         left.addStretch(1)
         g.addLayout(left, 0, 0)
-        mid = QHBoxLayout()
+        mid = self._status_mid = QHBoxLayout()
         mid.setSpacing(6)
         mid.addWidget(self.view_box)
         g.addLayout(mid, 0, 1)
@@ -966,8 +982,9 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self):
         """Recolor the chrome for the current theme (the file lists are themed by palette only)."""
+        theme.ROOMY = self.config.get("spacing") == "roomy"
         c = theme.apply(QApplication.instance(), self.config.get("theme"), self.config.get("palette"))
-        self._theme_key = (self.config.get("theme"), c["name"], self.config.get("palette"))
+        self._theme_key = (self.config.get("theme"), c["name"], self.config.get("palette"), theme.ROOMY)
         if self._translucent():
             from . import backdrop
             c = backdrop.tinted(c, self.config.get("backdrop_tint"))
@@ -1002,6 +1019,8 @@ class MainWindow(QMainWindow):
                           (self.act_sidebar, "sidebar"), (self.act_settings, "settings")):
             act.setIcon(theme.icon(name))
         self.menu_btn.setIcon(theme.icon("menu"))
+        self.act_filter.setIcon(theme.icon("search"))
+        self.sort_btn.setIcon(theme.icon("sort"))
         if theme.icon("add").isNull():          # no icon font: fall back to text
             self.menu_btn.setText("☰")
 
@@ -1643,14 +1662,35 @@ class MainWindow(QMainWindow):
             return
         self.icon_slider.setValue(self.icon_slider.value() + 4 * step)
 
+    def _apply_toolbar_style(self, simple: bool):
+        """Simple: one slim row (back, forward, up, path, search, sort, views, panels, menu).
+        Full: the button row, refresh, view presets, and the view icons in the status bar.
+        Everything that's hidden stays in the menu and on its shortcut."""
+        if simple == getattr(self, "_simple_bar", None):
+            return
+        self._simple_bar = simple
+        self.command_bar.setVisible(not simple and bool(self.config.get("command_bar")))
+        for w in (self.bar_toggle, self.refresh_btn, self.view_label, self.preset_combo):
+            w.setVisible(not simple)
+        self.search_btn.setVisible(simple)
+        self.sort_btn.setVisible(simple)
+        if simple:
+            self._nav_row.insertWidget(self._nav_row.indexOf(self.sort_btn) + 1, self.view_box)
+        else:
+            self._status_mid.addWidget(self.view_box)
+        self.menuBar().setVisible(bool(self.config.get("show_menubar")) and not simple)
+        self._sync_bar_toggle()
+
     def apply_ui_switches(self):
         """Settings switches for the status bar, sidebar dragging, preview handle and keys."""
         c = self.config
-        self.view_box.setVisible(bool(c.get("status_view_toggle")))
+        simple = c.get("toolbar_style") == "simple"
+        self._apply_toolbar_style(simple)
+        self.view_box.setVisible(simple or bool(c.get("status_view_toggle")))
         self.auto_update_chk.setVisible(bool(c.get("status_auto_update")))
         self.update_btn.setVisible(bool(c.get("status_update_button")) and getattr(self, "_update_info", None) is not None)
-        for wdg in (self.icon_small, self.icon_slider, self.icon_big):
-            wdg.setVisible(bool(c.get("status_icon_slider")))
+        for wdg in (self.icon_small, self.icon_slider, self.icon_big):     # Ctrl+wheel still sizes
+            wdg.setVisible(bool(c.get("status_icon_slider")) and not simple)
         self.sidebar.drag_reorder = bool(c.get("sidebar_drag_reorder"))
         self.sidebar.show_eject = bool(c.get("sidebar_eject"))
         from . import marks
@@ -1696,7 +1736,8 @@ class MainWindow(QMainWindow):
         bd = (self.config.get("backdrop"), self.config.get("backdrop_tint"))
         if bd != getattr(self, "_backdrop_key", None):
             self.apply_backdrop()
-        if (self.config.get("theme"), theme.resolve(self.config.get("theme")), self.config.get("palette")) != self._theme_key:
+        if (self.config.get("theme"), theme.resolve(self.config.get("theme")), self.config.get("palette"),
+                self.config.get("spacing") == "roomy") != self._theme_key:
             self.apply_theme()
         bg = (self.config.get("win_e"), self.config.get("run_in_background"))
         if bg != getattr(self, "_bg_key", None):
@@ -2748,6 +2789,7 @@ def main():
     config = Config()
     if config.get("single_instance") and integration.send_to_running([os.path.abspath(a) for a in args]):
         return 0
+    theme.ROOMY = config.get("spacing") == "roomy"
     theme.apply(app, config.get("theme"), config.get("palette"))
     fileops.cleanup_temp()
     paths = [normalize_path(a) for a in args if os.path.isdir(a)]
