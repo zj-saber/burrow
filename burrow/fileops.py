@@ -164,15 +164,44 @@ def open_path(path: str):
         subprocess.Popen(["xdg-open", path])
 
 
-def open_with_dialog(path: str):
-    subprocess.Popen(["rundll32.exe", "shell32.dll,OpenAs_RunDLL", path])
+def open_with_dialog(path: str, hwnd: int = 0):
+    """Windows' own "Open with" chooser. rundll32's OpenAs_RunDLL is ignored on Windows 11
+    (nothing opened), so this asks the shell directly (SHOpenWithDialog). The chooser is modal,
+    so it runs on its own thread and the window keeps answering meanwhile."""
+    path = os.path.normpath(path)
+    if not WIN:
+        return
+    import threading
+    from ctypes import wintypes
+
+    class OPENASINFO(ctypes.Structure):
+        _fields_ = [("pcszFile", wintypes.LPCWSTR), ("pcszClass", wintypes.LPCWSTR), ("oaifInFlags", ctypes.c_int)]
+
+    def run():
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+        info = OPENASINFO(path, None, 0x1 | 0x4)          # OAIF_ALLOW_REGISTRATION | OAIF_EXEC
+        fn = ctypes.windll.shell32.SHOpenWithDialog
+        fn.argtypes = [wintypes.HWND, ctypes.POINTER(OPENASINFO)]
+        hr = fn(hwnd or None, ctypes.byref(info))
+        # 0 = opened; 0x800704C7 = cancelled. Anything else: the old way, as a last resort.
+        if hr not in (0, -2147023673):
+            subprocess.Popen(["rundll32.exe", "shell32.dll,OpenAs_RunDLL", path])
+    threading.Thread(target=run, daemon=True, name="open-with").start()
 
 
 def show_in_explorer(path: str, select: bool):
     if select:
         subprocess.Popen(["explorer.exe", "/select,", os.path.normpath(path)])
-    else:
-        subprocess.Popen(["explorer.exe", path])
+        return
+    if WIN and not path.lower().startswith("shell:"):
+        try:
+            # Explorer's own "explore" verb: plain "explorer.exe <folder>" follows the folder's
+            # default verb, which opens Burrow again when Burrow is the default folder app
+            os.startfile(os.path.normpath(path), "explore")
+            return
+        except OSError:
+            pass
+    subprocess.Popen(["explorer.exe", path])
 
 
 def open_terminal(path: str):

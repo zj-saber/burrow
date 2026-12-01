@@ -1969,7 +1969,7 @@ class MainWindow(QMainWindow):
     def open_with(self):
         es = [e for e in self._selected() if not e.is_dir]
         if es:
-            fileops.open_with_dialog(es[0].path)
+            fileops.open_with_dialog(es[0].path, int(self.winId()))
 
     def clip_selected(self, cut):
         es = self._selected()

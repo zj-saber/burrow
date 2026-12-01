@@ -110,6 +110,8 @@ run.bat [folder]
 
 The first run creates a `.venv` and installs PySide6. Settings are saved in `%APPDATA%\Burrow\settings.json`.
 
+Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%urrow-tests` and never touch your settings or the registry.
+
 ## Shortcuts
 
 Burrow uses Windows Explorer's keys by default (*Settings ▸ General ▸ Keyboard shortcuts* switches back to Burrow classic).
