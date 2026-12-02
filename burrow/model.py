@@ -373,6 +373,37 @@ def list_shares(server: str) -> list[Entry]:
             for name in places.list_shares(server)]
 
 
+_EXACT_ICONS: dict = {}
+
+
+def exact_icon(icon, side: int, dpr: float):
+    """The same icon holding one picture of exactly this size. Windows' icons come at 16/32/48
+    px, so the list resized one for every name on every repaint (~0.2 ms each, five repaints
+    while a folder opens); this one is drawn as is."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QIcon
+    key = (icon.cacheKey(), side, round(dpr * 100))
+    ic = _EXACT_ICONS.get(key)
+    if ic is None:
+        if len(_EXACT_ICONS) > 2000:
+            _EXACT_ICONS.clear()
+        ic = _EXACT_ICONS[key] = QIcon(icon.pixmap(QSize(side, side), dpr))
+    return ic
+
+
+_F = Qt.ItemFlag
+_FLAG_ROOT = _F.ItemIsDropEnabled
+_FLAGS = {}                                  # (editable, folder) -> flags, built once
+for _edit in (False, True):
+    for _dir in (False, True):
+        _f = _F.ItemIsEnabled | _F.ItemIsSelectable | _F.ItemIsDragEnabled | _F.ItemNeverHasChildren
+        if _edit:
+            _f |= _F.ItemIsEditable
+        if _dir:
+            _f |= _F.ItemIsDropEnabled
+        _FLAGS[(_edit, _dir)] = _f
+
+
 class DirModel(QAbstractTableModel):
     """The table behind a file list: entries, sorting (natural, folders first) and renaming."""
     renameFailed = Signal(str)
@@ -561,15 +592,13 @@ class DirModel(QAbstractTableModel):
         return None
 
     def flags(self, index):
+        """Qt asks this for every row (twice) the first time a folder is laid out, so the answer
+        is looked up, not built: Python enum arithmetic here cost ~90 ms in a 5,000-item folder.
+        ItemNeverHasChildren also spares Qt asking hasChildren() of every row."""
         if not index.isValid():
-            return Qt.ItemFlag.ItemIsDropEnabled
+            return _FLAG_ROOT
         e = self.entries[index.row()]
-        f = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsDragEnabled
-        if index.column() == 0 and not e.is_drive:
-            f |= Qt.ItemFlag.ItemIsEditable
-        if e.is_dir:
-            f |= Qt.ItemFlag.ItemIsDropEnabled
-        return f
+        return _FLAGS[(index.column() == 0 and not e.is_drive, e.is_dir)]
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
         """Inline rename, refusing names Windows won't accept or that already exist."""

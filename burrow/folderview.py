@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHeaderView, QLabel, Q
 
 from . import dialogs, everything, fileops, marks, places, tags, theme
 from .config import COLUMN_TITLES, COLUMNS, DEFAULT_WIDTHS, Config
-from .model import DRIVES, ENTRY_ROLE, NETWORK, DirModel, Entry, FilterProxy, cloud_state
+from .model import DRIVES, ENTRY_ROLE, NETWORK, DirModel, Entry, FilterProxy, cloud_state, exact_icon
 
 
 _HOVER = QStyle.StateFlag.State_MouseOver
@@ -97,6 +97,13 @@ class RowDelegate(QStyledItemDelegate):
 
 class NameDelegate(RowDelegate):
     """Inline rename that pre-selects the name without its extension, like Explorer."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if not option.icon.isNull():          # a ready-sized icon: no resizing on every repaint
+            w = option.widget
+            option.icon = exact_icon(option.icon, option.decorationSize.width(),
+                                     w.devicePixelRatioF() if w is not None else 1.0)
 
     def setEditorData(self, editor, index):
         """Start renaming with the name selected but not the extension, like Explorer."""

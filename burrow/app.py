@@ -418,7 +418,7 @@ class MainWindow(QMainWindow):
 
         self.inspector_timer = QTimer(self)
         self.inspector_timer.setSingleShot(True)
-        self.inspector_timer.setInterval(120)
+        self.inspector_timer.setInterval(60)     # still skips files while a held arrow key repeats (~33 ms)
         self.inspector_timer.timeout.connect(self._update_inspector)
         self._feature_key = tuple(config.get(k) for k in self.FEATURE_KEYS)
         self.apply_feature_switches()

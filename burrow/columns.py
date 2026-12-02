@@ -53,6 +53,14 @@ class _RowDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self.height = height
 
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if not option.icon.isNull():          # a ready-sized icon: no resizing on every repaint
+            from .model import exact_icon
+            w = option.widget
+            option.icon = exact_icon(option.icon, option.decorationSize.width(),
+                                     w.devicePixelRatioF() if w is not None else 1.0)
+
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)
         return QSize(s.width(), max(s.height(), self.height))
@@ -410,7 +418,7 @@ class ColumnsView(QColumnView):
         # the cursor rests a moment, so arrowing quickly down a list never reads every folder
         self._peek_timer = QTimer(self)
         self._peek_timer.setSingleShot(True)
-        self._peek_timer.setInterval(80)
+        self._peek_timer.setInterval(50)
         self._peek_timer.timeout.connect(self._peek)
         self._pending_in = None                 # a folder → was pressed on while still loading
         self.fs.directoryLoaded.connect(self._dir_loaded)
