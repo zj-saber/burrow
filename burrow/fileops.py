@@ -121,14 +121,28 @@ def release_files(paths: list[str]):
         release_hook(paths)
 
 
-def delete_paths(paths: list[str], hwnd: int = 0, permanent: bool = False) -> tuple[bool, bool]:
-    """Send to the Recycle Bin (or delete permanently). Returns (succeeded, user_aborted)."""
+# SHFileOperation's answers that mean "not allowed": access denied (plain and its DE_ forms)
+NEEDS_ADMIN_CODES = {5, 0x78, 0x10000 | 5}
+
+
+def delete_paths(paths: list[str], hwnd: int = 0, permanent: bool = False,
+                 release: bool = True) -> tuple[bool, bool]:
+    """Send to the Recycle Bin (or delete permanently). Returns (succeeded, user_aborted).
+    This waits until Windows is done: from the window, use delete_paths_async."""
+    res, aborted = _shell_delete(paths, hwnd, permanent, release, quiet=False)
+    return res == 0, aborted
+
+
+def _shell_delete(paths, hwnd, permanent, release, quiet) -> tuple[int, bool]:
+    """Windows' own delete. quiet: no error dialogs of its own (Burrow handles "access
+    denied" itself and offers to delete as administrator). Returns (Windows' code, aborted)."""
     paths = [os.path.abspath(p) for p in paths]
-    release_files(paths)
+    if release:
+        release_files(paths)
     if not WIN:
         for p in paths:
             shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
-        return True, False
+        return 0, False
     joined = "\0".join(paths) + "\0\0"
     buf = ctypes.create_unicode_buffer(joined, len(joined) + 1)
     op = _SHFILEOPSTRUCTW()
@@ -139,9 +153,96 @@ def delete_paths(paths: list[str], hwnd: int = 0, permanent: bool = False) -> tu
     flags = 0x10                       # FOF_NOCONFIRMATION (we already asked)
     if not permanent:
         flags |= 0x40 | 0x4000         # FOF_ALLOWUNDO | FOF_WANTNUKEWARNING
+    if quiet:
+        flags |= 0x400                 # FOF_NOERRORUI: report "access denied" instead of asking
     op.fFlags = flags
     res = _shell32.SHFileOperationW(ctypes.byref(op))
-    return res == 0, bool(op.fAnyOperationsAborted)
+    return res, bool(op.fAnyOperationsAborted)
+
+
+def delete_paths_async(paths: list[str], permanent: bool, done):
+    """Delete on a thread of its own, so the window keeps working (browse, open, copy) while
+    Windows empties a big folder; done(code, aborted, left) is called on the window's thread
+    afterwards: Windows' code (0 = done), whether you cancelled, and the items still there.
+    Previews let go of the files first, here, on the window's thread. Windows shows its own
+    progress (and any "too big for the Recycle Bin" question) in an unowned window: one owned
+    by Burrow's would tie the two threads together again. Its "you need administrator
+    permission" dialog is left out: the caller offers Delete as administrator instead."""
+    paths = [os.path.abspath(p) for p in paths]
+    release_files(paths)
+
+    def work():
+        if WIN:
+            ctypes.windll.ole32.CoInitializeEx(None, 0x2)          # the shell's dialogs need COM
+        res, aborted = _shell_delete(paths, 0, permanent, release=False, quiet=True)
+        return res, aborted, [p for p in paths if os.path.lexists(p)]
+
+    from . import places
+    places.run_async(work, lambda r: done(*r) if isinstance(r, tuple) else done(-1, False, paths))
+
+
+def _self_command() -> tuple[str, list[str]]:
+    """Burrow itself, as a program and its first arguments (the exe, or Python + Burrow.pyw)."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, []
+    exe = sys.executable
+    pyw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Burrow.pyw")
+    return (pyw if os.path.isfile(pyw) else exe), [script]
+
+
+def delete_as_admin_async(paths: list[str], permanent: bool, done):
+    """Delete these with administrator rights: a second Burrow started through Windows'
+    administrator prompt deletes them and exits; done(code) on the window's thread after.
+    code: 0 done, 1223 you said no at the prompt, anything else Windows' answer."""
+    import json
+    import tempfile
+    from . import places
+    fd, listfile = tempfile.mkstemp(prefix="burrow-delete-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"paths": [os.path.abspath(p) for p in paths], "permanent": bool(permanent)}, f)
+    exe, args = _self_command()
+    params = subprocess.list2cmdline(args + ["--delete-elevated", listfile])
+
+    def work():
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+        info = _SHELLEXECUTEINFOW()
+        info.cbSize = ctypes.sizeof(info)
+        info.fMask = 0x40 | 0x100           # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+        info.lpVerb = "runas"
+        info.lpFile = exe
+        info.lpParameters = params
+        info.nShow = 0
+        try:
+            if not _shell32.ShellExecuteExW(ctypes.byref(info)):
+                return ctypes.GetLastError() or 1223
+            k32 = ctypes.windll.kernel32
+            k32.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)
+            code = ctypes.c_ulong()
+            k32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+            k32.CloseHandle(info.hProcess)
+            return code.value
+        finally:
+            try:
+                os.remove(listfile)
+            except OSError:
+                pass
+
+    places.run_async(work, lambda r: done(r if isinstance(r, int) else -1))
+
+
+def run_elevated_delete(listfile: str) -> int:
+    """The administrator copy started by delete_as_admin_async: delete, report, exit."""
+    import json
+    try:
+        with open(listfile, encoding="utf-8") as f:
+            job = json.load(f)
+    except (OSError, ValueError):
+        return 2
+    if WIN:
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+    res, _aborted = _shell_delete(job["paths"], 0, job.get("permanent", False), release=False, quiet=True)
+    return res
 
 
 def show_properties(path: str, hwnd: int = 0) -> bool:

@@ -2207,15 +2207,67 @@ class MainWindow(QMainWindow):
             if dont.isChecked():
                 self.config.set("confirm_delete", False)
         v = self.view()
+        where = v.path
         row = v.tree.currentIndex().row()
-        ok, aborted = fileops.delete_paths([e.path for e in es], int(self.winId()), permanent)
-        tags.store().deleted([e.path for e in es if not os.path.lexists(e.path)])
-        v.refresh()
-        n = v.proxy.rowCount()
-        if n and row >= 0:
-            v.tree.setCurrentIndex(v.proxy.index(min(row, n - 1), 0))
-        if not ok and not aborted:
-            self.statusBar().showMessage("Some items couldn't be deleted", 6000)
+        paths = [e.path for e in es]
+        tid = self.task_begin(f"Deleting {len(paths)} item(s)" if permanent
+                              else f"Moving {len(paths)} item(s) to the Recycle Bin")
+
+        def done(code, aborted, left):
+            """Deleting ran on its own thread; meanwhile you could browse, so only the
+            folders that held the items are refreshed, and the cursor is put back only if
+            the tab is still showing that folder."""
+            self.task_end(tid)
+            tags.store().deleted([p for p in paths if not os.path.lexists(p)])
+            if left and not aborted and code in fileops.NEEDS_ADMIN_CODES:
+                self._offer_admin_delete(left, permanent)
+            parents = {os.path.normcase(os.path.dirname(p)) for p in paths}
+            for view in self.views():
+                if view.path and os.path.normcase(view.path) in parents:
+                    view.refresh()
+            try:
+                if v.path == where and row >= 0:
+                    n = v.proxy.rowCount()
+                    if n:
+                        v.tree.setCurrentIndex(v.proxy.index(min(row, n - 1), 0))
+            except RuntimeError:                  # that tab was closed meanwhile
+                pass
+            if left and not aborted and code not in fileops.NEEDS_ADMIN_CODES:
+                QMessageBox.warning(self, APP_NAME, f"Windows couldn't delete {len(left)} item(s):\n\n"
+                                    + "\n".join(os.path.basename(p) for p in left[:8])
+                                    + "\n\nThey may be open in another program. Close it and try again.")
+
+        fileops.delete_paths_async(paths, permanent, done)
+
+    def _offer_admin_delete(self, left: list[str], permanent: bool):
+        """Windows said "access denied": ask once, then delete through its administrator prompt."""
+        names = "\n".join(os.path.basename(p) for p in left[:8]) + ("\n…" if len(left) > 8 else "")
+        box = QMessageBox(QMessageBox.Icon.Warning, "Delete",
+                          f"Windows needs administrator permission to delete {len(left)} item(s):\n\n{names}",
+                          QMessageBox.StandardButton.Cancel, self)
+        admin = box.addButton("Delete as administrator", QMessageBox.ButtonRole.AcceptRole)
+        admin.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_VistaShield))
+        box.setDefaultButton(admin)
+        box.exec()
+        if box.clickedButton() is not admin:
+            return
+        tid = self.task_begin(f"Deleting {len(left)} item(s) as administrator")
+
+        def done(code):
+            self.task_end(tid)
+            gone = [p for p in left if not os.path.lexists(p)]
+            tags.store().deleted(gone)
+            parents = {os.path.normcase(os.path.dirname(p)) for p in left}
+            for view in self.views():
+                if view.path and os.path.normcase(view.path) in parents:
+                    view.refresh()
+            if code == 1223:
+                self.statusBar().showMessage("Not deleted: the administrator prompt was declined", 6000)
+            elif len(gone) < len(left):
+                QMessageBox.warning(self, APP_NAME, f"{len(left) - len(gone)} item(s) still couldn't be deleted, even "
+                                    "as administrator. They may be in use, or protected by Windows itself.")
+
+        fileops.delete_as_admin_async(left, permanent, done)
 
     def _create(self, name, is_dir):
         """New folder / text file with a free name, then start renaming it."""
@@ -2776,6 +2828,9 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Burrow.FileManager")
         except (AttributeError, OSError):
             pass
+    if "--delete-elevated" in sys.argv:        # the administrator copy that only deletes
+        i = sys.argv.index("--delete-elevated")
+        return fileops.run_elevated_delete(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")
     _crash_log()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
