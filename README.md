@@ -63,6 +63,8 @@ A tabbed file manager for Windows, written in Python with Qt (PySide6).
 - **Studio colors**: paper-white surfaces, hairline borders and a soft blue selection, in light and dark (Settings ▸ General ▸ Colors).
 - **Forest colors**: light green by day, deep forest green at night, matching the green folder icon. Works with the window materials (Mica, Mica Alt, Acrylic) and their tint, now down to *Clear* (most see-through).
 - **Drag bookmarks** up and down the sidebar to reorder them.
+- **Drag to select**: hold the mouse beside the names (or in empty space) and drag a box over items, like Windows; Ctrl adds to the selection, and the list scrolls when you drag past its edge. Works in thumbnails and River too.
+- **Details first**: the preview pane shows the name and details on top, with the photo, video, folder contents, text or archive under them.
 - **Settings at a glance**: sections with icons and a search box, a plain explanation under every setting, switches, and pictures to choose the theme, colors, accent, spacing and toolbar.
 - **Deleting runs in the background**: keep browsing, opening and copying while a big delete runs; it shows in the progress bar at the bottom. Folders that need administrator permission get one question, *Delete as administrator*, then Windows' administrator prompt. When something can't be deleted, Burrow says why: the program using it (with *Try again*), Windows protection, or a network share.
 - **Minimal colors**: white surfaces and a soft grey sidebar like macOS, with hairline borders and thin scroll bars. Pick an accent: White, Beige, Light green, Light blue, Light pink, Navy blue, Forest green or Brown leather, each in light and dark (Settings ▸ General ▸ Colors / Accent).
@@ -112,7 +114,7 @@ run.bat [folder]
 
 The first run creates a `.venv` and installs PySide6. Settings are saved in `%APPDATA%\Burrow\settings.json`.
 
-Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job), `tests\delete_in_background.py` (browsing while a big delete runs) and `tests\delete_as_admin.py` (folders that need administrator permission) and `tests\delete_failures.py` (why a delete failed: in use, permission, protected, network). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%urrow-tests` and never touch your settings or the registry.
+Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job), `tests\delete_in_background.py` (browsing while a big delete runs) and `tests\delete_as_admin.py` (folders that need administrator permission) and `tests\delete_failures.py` (why a delete failed: in use, permission, protected, network) and `tests\drag_select.py` (drag a box to select). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%urrow-tests` and never touch your settings or the registry.
 
 ## Shortcuts
 

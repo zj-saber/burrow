@@ -192,6 +192,32 @@ class _Extras:
     """Keys, mouse buttons, Ctrl+wheel and drops, the same as in the list (FileTree)."""
     owner = None
     left_closes = False                      # results column: ← ends the search
+    _mq_anchor = None                        # drag-to-select from empty space: Qt selects,
+    _mq_rect = None                          # this draws the box (marquee.py)
+
+    def _mq_offset(self):
+        from PySide6.QtCore import QPoint
+        return QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+
+    def mouseMoveEvent(self, ev):
+        if self._mq_anchor is not None and ev.buttons() & Qt.MouseButton.LeftButton:
+            from . import marquee
+            old = self._mq_rect
+            self._mq_rect = marquee.box(self._mq_anchor, ev.position().toPoint(), self._mq_offset())
+            self.viewport().update((old or self._mq_rect).united(self._mq_rect).adjusted(-2, -2, 2, 2))
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._mq_anchor is not None:
+            self._mq_anchor = self._mq_rect = None
+            self.viewport().update()
+        super().mouseReleaseEvent(ev)
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self._mq_rect is not None:
+            from . import marquee
+            marquee.paint(self.viewport(), self._mq_rect)
 
     def keyPressEvent(self, ev):
         o = self.owner
@@ -230,6 +256,9 @@ class _Extras:
             if e is not None and e.is_dir:
                 self.owner.openInNewTab.emit(e.path)
             return
+        if b == Qt.MouseButton.LeftButton and not self.indexAt(ev.position().toPoint()).isValid():
+            self._mq_anchor = ev.position().toPoint() + self._mq_offset()     # empty space: a box
+            self._mq_rect = None
         super().mousePressEvent(ev)
 
     def wheelEvent(self, ev):
@@ -292,6 +321,8 @@ def _setup(view, owner):
     view.setModel(owner.proxy)
     view.setSelectionModel(owner.tree.selectionModel())     # one selection for every view
     view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+    if isinstance(view, QListView):
+        view.setSelectionRectVisible(False)                   # Burrow draws its own box
     view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)   # like the list
     view.setFrameShape(QListView.Shape.NoFrame)
     view.setMouseTracking(True)

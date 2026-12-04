@@ -4,12 +4,12 @@ from __future__ import annotations
 import os
 import re
 
-from PySide6.QtCore import QFileSystemWatcher, QItemSelection, QItemSelectionModel, QPointF, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QItemSelection, QItemSelectionModel, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHeaderView, QLabel, QLineEdit, QListView, QMenu,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QHeaderView, QLabel, QLineEdit, QListView, QMenu,
                                QStyle, QStyledItemDelegate, QTreeView, QVBoxLayout, QWidget)
 
-from . import dialogs, everything, fileops, marks, places, tags, theme
+from . import dialogs, everything, fileops, marks, marquee, places, tags, theme
 from .config import COLUMN_TITLES, COLUMNS, DEFAULT_WIDTHS, Config
 from .model import DRIVES, ENTRY_ROLE, NETWORK, DirModel, Entry, FilterProxy, cloud_state, exact_icon
 
@@ -187,6 +187,71 @@ class FileTree(QTreeView):
         self.owner = owner
         self.hover_color = QColor(0, 0, 0, 0)       # set by the theme and the Settings slider
         self._hover_row = -1
+        self._mq_anchor = None        # drag-to-select: where the box started (content coordinates)
+        self._mq_rect = None          # the box on screen while it's being drawn
+        self._mq_base = None          # Ctrl+drag adds to what was already selected
+        self._mq_timer = QTimer(self)  # keeps scrolling while the mouse is held past an edge
+        self._mq_timer.setInterval(30)
+        self._mq_timer.timeout.connect(self._mq_autoscroll)
+        self._mq_pos = QPoint()
+
+    # ----- drag to select (a box like Windows') ---------------------------------------------
+    def _mq_offset(self) -> QPoint:
+        return QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+
+    def _mq_starts_here(self, pos) -> bool:
+        """Empty space, or a row outside its name: a drag there draws the box (the name itself
+        drags the files, as before)."""
+        idx = self.indexAt(pos)
+        return not idx.isValid() or idx.column() != 0
+
+    def _mq_update(self, pos):
+        self._mq_pos = QPoint(pos)
+        rect = marquee.box(self._mq_anchor, pos, self._mq_offset())
+        old = self._mq_rect
+        self._mq_rect = rect
+        # rows the box crosses, from the content position (works past the edges while scrolling)
+        model = self.model()
+        n = model.rowCount()
+        sel = QItemSelection()
+        if n and rect.width() > 0:
+            h = max(1, self.rowHeight(model.index(0, 0)))
+            top = rect.top() + self._mq_offset().y()
+            bottom = rect.bottom() + self._mq_offset().y()
+            first, last = max(0, top // h), min(n - 1, bottom // h)
+            if first <= last and top < n * h:
+                sel.select(model.index(first, 0), model.index(last, model.columnCount() - 1))
+        sm = self.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+        if self._mq_base is not None:
+            sel.merge(self._mq_base, QItemSelectionModel.SelectionFlag.Select)
+        sm.select(sel, flags)
+        if not sel.isEmpty():
+            sm.setCurrentIndex(sel.indexes()[-1] if pos.y() >= (self._mq_anchor - self._mq_offset()).y()
+                               else sel.indexes()[0], QItemSelectionModel.SelectionFlag.NoUpdate)
+        vp = self.viewport()
+        vp.update((old or rect).united(rect).adjusted(-2, -2, 2, 2))
+
+    def _mq_autoscroll(self):
+        if self._mq_anchor is None:
+            self._mq_timer.stop()
+            return
+        vp = self.viewport().rect()
+        y = self._mq_pos.y()
+        step = 0
+        if y < vp.top() + 8:
+            step = -max(4, (vp.top() + 8 - y))
+        elif y > vp.bottom() - 8:
+            step = max(4, (y - vp.bottom() + 8))
+        if step:
+            sb = self.verticalScrollBar()
+            sb.setValue(sb.value() + min(abs(step), 60) * (1 if step > 0 else -1))
+            self._mq_update(self._mq_pos)
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self._mq_rect is not None:
+            marquee.paint(self.viewport(), self._mq_rect)
 
     def drawRow(self, painter, option, index):
         """The hovered row gets a lighter version of the selection, across its columns and
@@ -209,9 +274,29 @@ class FileTree(QTreeView):
                 vp.update(0, rect.top(), vp.width(), rect.height())
 
     def mouseMoveEvent(self, ev):
-        idx = self.indexAt(ev.position().toPoint())
+        pos = ev.position().toPoint()
+        if self._mq_anchor is not None and ev.buttons() & Qt.MouseButton.LeftButton:
+            moved = (pos - (self._mq_anchor - self._mq_offset())).manhattanLength()
+            if self._mq_rect is None and moved < QApplication.startDragDistance():
+                return
+            self._mq_update(pos)
+            if not self._mq_timer.isActive():
+                self._mq_timer.start()
+            return
+        idx = self.indexAt(pos)
         self._set_hover(idx.row() if idx.isValid() else -1)
         super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._mq_anchor is not None and ev.button() == Qt.MouseButton.LeftButton:
+            drew = self._mq_rect is not None
+            self._mq_anchor = self._mq_rect = self._mq_base = None
+            self._mq_timer.stop()
+            self.viewport().update()
+            if drew:
+                self.setState(QAbstractItemView.State.NoState)
+                return
+        super().mouseReleaseEvent(ev)
 
     def leaveEvent(self, ev):
         self._set_hover(-1)
@@ -269,6 +354,14 @@ class FileTree(QTreeView):
             if e is not None and e.is_dir:
                 self.owner.openInNewTab.emit(e.path)
             return
+        pos = ev.position().toPoint()
+        mods = ev.modifiers()
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        if b == Qt.MouseButton.LeftButton and not shift and self._mq_starts_here(pos):
+            self._mq_anchor = pos + self._mq_offset()
+            self._mq_rect = None
+            self._mq_base = (QItemSelection(self.selectionModel().selection())
+                             if mods & Qt.KeyboardModifier.ControlModifier else None)
         super().mousePressEvent(ev)
 
     # ----- drag and drop ---------------------------------------------------------

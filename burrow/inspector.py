@@ -41,7 +41,8 @@ def _fmt_time(ts) -> str:
 
 
 class Inspector(QWidget):
-    """The right panel: preview (photo, PDF, video, text, archive, book) and file details."""
+    """The right panel: the file's name and details first, then its preview (photo, PDF, video,
+    folder contents, text, archive, book) under them."""
     detailsToggled = Signal(bool)
     openRequested = Signal(str)      # double-click in a folder's contents: open it
     folder_contents = True           # the window turns this off in columns view (it has its own)
@@ -78,8 +79,8 @@ class Inspector(QWidget):
 
         self.form.setHorizontalSpacing(14)
         self.form.setVerticalSpacing(6)
-        # Two parts with a drag handle between them: the stage (photo / PDF / video, as tall as
-        # you like) and the body (name, details, text, archive, book).
+        # Two parts with a drag handle between them: the body on top (name, details, then text,
+        # archive or book) and the stage under it (photo / PDF / video / folder, as tall as you like).
         from PySide6.QtWidgets import QSplitter
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 16, 12)
@@ -92,10 +93,10 @@ class Inspector(QWidget):
         self.stage_lay.setContentsMargins(0, 0, 0, 4)
         self.stage_lay.setSpacing(4)
         self.body = QWidget()
-        self.split.addWidget(self.stage)
         self.split.addWidget(self.body)
-        self.split.setStretchFactor(0, 3)
-        self.split.setStretchFactor(1, 2)
+        self.split.addWidget(self.stage)
+        self.split.setStretchFactor(0, 2)
+        self.split.setStretchFactor(1, 3)
         self.split.splitterMoved.connect(self._split_moved)
         self.split_ratio = 0.6
         self.stage.hide()
@@ -221,6 +222,19 @@ class Inspector(QWidget):
         v.setWordWrap(True)
         v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.form.addRow(k, v)
+        self._resplit_soon()             # the details grew: the preview under them makes room
+
+    def _resplit_soon(self):
+        """Size details and preview once the rows have settled (coalesced to one pass)."""
+        if not self.stage.isHidden() and not getattr(self, "_resplit_pending", False):
+            self._resplit_pending = True
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, self._resplit_now)
+
+    def _resplit_now(self):
+        self._resplit_pending = False
+        if not self.stage.isHidden():
+            self._apply_split()
 
     def _show_archive(self, on: bool):
         self.archive_tree.setVisible(on)
@@ -729,14 +743,23 @@ class Inspector(QWidget):
         self.stage.setVisible(busy)
         if busy and not was:
             self._apply_split()
+        if busy:
+            self._resplit_soon()             # details may still be filling in
 
     def _apply_split(self):
+        """Sizes for the details (top) and the preview (under them)."""
         total = max(200, self.split.height())
         if self.details.isVisible():
-            top = int(total * self.split_ratio)
+            # the details first, whole; the preview fills the rest (at least 140 px). Drag the
+            # handle for a bigger preview of this file.
+            lay = self.body.layout()           # wrapped lines (long paths) count at this width
+            w = self.body.width() or self.split.width()
+            need = (lay.heightForWidth(w) if lay.hasHeightForWidth() else self.body.sizeHint().height())
+            need = max(need, self.body.sizeHint().height()) + self.split.handleWidth()
+            stage = max(140, total - need)
         else:                                   # details folded: the preview gets almost everything
-            top = total - max(60, self.body.sizeHint().height() if self.body.sizeHint().height() < total // 3 else 90)
-        self.split.setSizes([top, max(60, total - top)])
+            stage = total - max(60, self.body.sizeHint().height() if self.body.sizeHint().height() < total // 3 else 90)
+        self.split.setSizes([max(60, total - stage), stage])
 
     def set_resizable(self, on: bool):
         h = self.split.handle(1)
@@ -747,7 +770,7 @@ class Inspector(QWidget):
     def _split_moved(self, *_):
         sizes = self.split.sizes()
         if sum(sizes) and self.details.isVisible():
-            self.split_ratio = sizes[0] / sum(sizes)
+            self.split_ratio = sizes[1] / sum(sizes)      # the preview's share
             self.splitChanged.emit(self.split_ratio)
 
     def _pop_out(self):
