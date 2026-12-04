@@ -121,10 +121,6 @@ def release_files(paths: list[str]):
         release_hook(paths)
 
 
-# SHFileOperation's answers that mean "not allowed": access denied (plain and its DE_ forms)
-NEEDS_ADMIN_CODES = {5, 0x78, 0x10000 | 5}
-
-
 def delete_paths(paths: list[str], hwnd: int = 0, permanent: bool = False,
                  release: bool = True) -> tuple[bool, bool]:
     """Send to the Recycle Bin (or delete permanently). Returns (succeeded, user_aborted).

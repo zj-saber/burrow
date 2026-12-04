@@ -2207,65 +2207,102 @@ class MainWindow(QMainWindow):
             if dont.isChecked():
                 self.config.set("confirm_delete", False)
         v = self.view()
-        where = v.path
-        row = v.tree.currentIndex().row()
-        paths = [e.path for e in es]
+        self._delete_paths([e.path for e in es], permanent, v, v.path, v.tree.currentIndex().row())
+
+    def _delete_paths(self, paths: list[str], permanent: bool, v=None, where=None, row=-1):
+        """Delete on a thread of its own (the window keeps working), then refresh the folders
+        that held the items. Anything Windows refused is looked into before Burrow says more."""
         tid = self.task_begin(f"Deleting {len(paths)} item(s)" if permanent
                               else f"Moving {len(paths)} item(s) to the Recycle Bin")
 
         def done(code, aborted, left):
-            """Deleting ran on its own thread; meanwhile you could browse, so only the
-            folders that held the items are refreshed, and the cursor is put back only if
-            the tab is still showing that folder."""
+            """Meanwhile you could browse, so only the folders that held the items are
+            refreshed, and the cursor is put back only if the tab still shows that folder."""
             self.task_end(tid)
-            tags.store().deleted([p for p in paths if not os.path.lexists(p)])
-            if left and not aborted and code in fileops.NEEDS_ADMIN_CODES:
-                self._offer_admin_delete(left, permanent)
-            parents = {os.path.normcase(os.path.dirname(p)) for p in paths}
-            for view in self.views():
-                if view.path and os.path.normcase(view.path) in parents:
-                    view.refresh()
+            self._after_delete(paths)
             try:
-                if v.path == where and row >= 0:
+                if v is not None and v.path == where and row >= 0:
                     n = v.proxy.rowCount()
                     if n:
                         v.tree.setCurrentIndex(v.proxy.index(min(row, n - 1), 0))
             except RuntimeError:                  # that tab was closed meanwhile
                 pass
-            if left and not aborted and code not in fileops.NEEDS_ADMIN_CODES:
-                QMessageBox.warning(self, APP_NAME, f"Windows couldn't delete {len(left)} item(s):\n\n"
-                                    + "\n".join(os.path.basename(p) for p in left[:8])
-                                    + "\n\nThey may be open in another program. Close it and try again.")
+            if left and not aborted:
+                self._explain_delete_failure(left, permanent, code)
 
         fileops.delete_paths_async(paths, permanent, done)
 
-    def _offer_admin_delete(self, left: list[str], permanent: bool):
-        """Windows said "access denied": ask once, then delete through its administrator prompt."""
-        names = "\n".join(os.path.basename(p) for p in left[:8]) + ("\n…" if len(left) > 8 else "")
-        box = QMessageBox(QMessageBox.Icon.Warning, "Delete",
-                          f"Windows needs administrator permission to delete {len(left)} item(s):\n\n{names}",
-                          QMessageBox.StandardButton.Cancel, self)
-        admin = box.addButton("Delete as administrator", QMessageBox.ButtonRole.AcceptRole)
-        admin.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_VistaShield))
-        box.setDefaultButton(admin)
-        box.exec()
-        if box.clickedButton() is not admin:
-            return
+    def _after_delete(self, paths: list[str]):
+        tags.store().deleted([p for p in paths if not os.path.lexists(p)])
+        parents = {os.path.normcase(os.path.dirname(p)) for p in paths}
+        for view in self.views():
+            if view.path and os.path.normcase(view.path) in parents:
+                view.refresh()
+
+    def _explain_delete_failure(self, left: list[str], permanent: bool, code: int, after_admin: bool = False):
+        """Find out why each item stayed (in the background: it may look through a big folder),
+        then: offer administrator rights only where they can help, name the program holding a
+        file (with Try again), and say plainly what can't be done from here."""
+        from . import whyfail
+        tid = self.task_begin("Checking why it wasn't deleted")
+
+        def look():
+            return [(p, *whyfail.why(p)) for p in left]
+
+        def show(res):
+            self.task_end(tid)
+            if isinstance(res, Exception):
+                res = [(p, "unknown", None) for p in left]
+            res = [r for r in res if os.path.lexists(r[0])]
+            if not res:
+                return
+            admin = [p for p, why, _d in res if why == "permission"] if not after_admin else []
+            busy = [p for p, why, _d in res if why == "in_use"]
+            lines = [whyfail.explain(p, why, d) for p, why, d in res if p not in admin]
+            more = "\n".join(lines[:8]) + ("\n…" if len(lines) > 8 else "")
+            if admin:
+                names = "\n".join(os.path.basename(p) for p in admin[:8]) + ("\n…" if len(admin) > 8 else "")
+                box = QMessageBox(QMessageBox.Icon.Warning, "Delete",
+                                  f"Windows needs administrator permission to delete {len(admin)} item(s):\n\n{names}",
+                                  QMessageBox.StandardButton.Cancel, self)
+                if more:
+                    box.setInformativeText(more)
+                btn = box.addButton("Delete as administrator", QMessageBox.ButtonRole.AcceptRole)
+                btn.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_VistaShield))
+                box.setDefaultButton(btn)
+                box.exec()
+                if box.clickedButton() is btn:
+                    self._delete_as_admin(admin, permanent)
+                return
+            head = (f"Even as administrator, Windows couldn't delete {len(res)} item(s):" if after_admin
+                    else f"Windows couldn't delete {len(res)} item(s):")
+            if after_admin:
+                more += f"\n\n(Windows' answer: {code:#x})"
+            box = QMessageBox(QMessageBox.Icon.Warning, "Delete", head + "\n\n" + more,
+                              QMessageBox.StandardButton.Close, self)
+            again = None
+            if busy:
+                box.setInformativeText("Close it, then try again.")
+                again = box.addButton("Try again", QMessageBox.ButtonRole.AcceptRole)
+                box.setDefaultButton(again)
+            box.exec()
+            if again is not None and box.clickedButton() is again:
+                self._delete_paths(busy, permanent)
+
+        places.run_async(look, show)
+
+    def _delete_as_admin(self, left: list[str], permanent: bool):
+        """Delete through Windows' administrator prompt (a second Burrow does it and exits)."""
         tid = self.task_begin(f"Deleting {len(left)} item(s) as administrator")
 
         def done(code):
             self.task_end(tid)
-            gone = [p for p in left if not os.path.lexists(p)]
-            tags.store().deleted(gone)
-            parents = {os.path.normcase(os.path.dirname(p)) for p in left}
-            for view in self.views():
-                if view.path and os.path.normcase(view.path) in parents:
-                    view.refresh()
+            self._after_delete(left)
+            rest = [p for p in left if os.path.lexists(p)]
             if code == 1223:
                 self.statusBar().showMessage("Not deleted: the administrator prompt was declined", 6000)
-            elif len(gone) < len(left):
-                QMessageBox.warning(self, APP_NAME, f"{len(left) - len(gone)} item(s) still couldn't be deleted, even "
-                                    "as administrator. They may be in use, or protected by Windows itself.")
+            elif rest:
+                self._explain_delete_failure(rest, permanent, code, after_admin=True)
 
         fileops.delete_as_admin_async(left, permanent, done)
 
