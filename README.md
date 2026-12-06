@@ -114,7 +114,7 @@ run.bat [folder]
 
 The first run creates a `.venv` and installs PySide6. Settings are saved in `%APPDATA%\Burrow\settings.json`.
 
-Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job), `tests\delete_in_background.py` (browsing while a big delete runs) and `tests\delete_as_admin.py` (folders that need administrator permission) and `tests\delete_failures.py` (why a delete failed: in use, permission, protected, network) and `tests\drag_select.py` (drag a box to select). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%urrow-tests` and never touch your settings or the registry.
+Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job), `tests\delete_in_background.py` (browsing while a big delete runs) and `tests\delete_as_admin.py` (folders that need administrator permission) and `tests\delete_failures.py` (why a delete failed: in use, permission, protected, network) and `tests\drag_select.py` (drag a box to select) and `tests\pdf_preview.py` (PDFs really show, in the pane and Quick Look). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%urrow-tests` and never touch your settings or the registry.
 
 ## Shortcuts
 

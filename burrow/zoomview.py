@@ -219,7 +219,20 @@ class ZoomView(QWidget):
             self._pdf_buf = QBuffer(self._pdf)
             self._pdf_buf.setData(QByteArray(data))
             self._pdf_buf.open(QIODevice.OpenModeFlag.ReadOnly)
-            err = self._pdf.load(self._pdf_buf)
+            # Loading from memory finishes in the background and returns nothing (it was read
+            # as a failure, so no PDF showed): wait for it (in memory, a few ms), then ask
+            self._pdf.load(self._pdf_buf)
+            if self._pdf.status() == QPdfDocument.Status.Loading:
+                from PySide6.QtCore import QEventLoop
+                loop = QEventLoop()
+                self._pdf.statusChanged.connect(loop.quit)
+                QTimer.singleShot(5000, loop.quit)
+                while self._pdf.status() == QPdfDocument.Status.Loading:
+                    loop.exec()
+                    if self._pdf.status() == QPdfDocument.Status.Loading:
+                        break                    # gave up after 5 s
+            err = (QPdfDocument.Error.None_ if self._pdf.status() == QPdfDocument.Status.Ready
+                   else self._pdf.error())
         if err != QPdfDocument.Error.None_:
             name = getattr(err, "name", str(err))
             return {"error": "This PDF is password-protected." if "Password" in name else f"Can't open this PDF ({name})."}
