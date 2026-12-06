@@ -46,9 +46,9 @@ def title_for(p: str) -> str:
 
 
 def _exists(p: str) -> bool:
-    """Existence check that never waits on the network: remote paths are checked by the
-    background load instead."""
-    return places.is_special(p) or places.is_remote(p) or os.path.isdir(p)
+    """Existence check that never waits: remote paths, and a local drive that doesn't answer
+    at once (a USB disk spinning up), are checked by the background load instead."""
+    return places.is_special(p) or places.is_remote(p) or places.quick_check(lambda: os.path.isdir(p), True)
 
 
 class RowDelegate(QStyledItemDelegate):
@@ -537,9 +537,11 @@ class FolderView(QWidget):
     def apply_theme(self, c: dict):
         """Style sheets go on the header and filter box only, never on the list itself."""
         self.tree.header().setStyleSheet(theme.header_qss(c))
-        if getattr(self, "icon_px", None) and getattr(self, "_roomy", None) not in (None, theme.ROOMY):
-            self.set_icon_size(self.icon_px)            # Spacing changed: new row heights
-        self._roomy = theme.ROOMY
+        key = (theme.ROOMY, theme.TEXT_SIZE)
+        if getattr(self, "icon_px", None) and getattr(self, "_roomy", None) not in (None, key):
+            self.tree.setFont(QApplication.font())      # Spacing or Text size changed:
+            self.set_icon_size(self.icon_px)            # new row heights
+        self._roomy = key
         bars = theme.scrollbar_qss(c)
         for v in self.item_views():                     # the bars only, never the list itself
             if v is not None:
@@ -958,7 +960,15 @@ class FolderView(QWidget):
             return
         remote = places.is_remote(path) or places.is_server(path)
         if not remote:
-            self._loaded(token, DirModel.fetch(path, hidden), select, current, scroll)
+            # read on a thread; shown at once when the disk answers within 60 ms (nearly always),
+            # otherwise the window stays usable until it does (a USB disk waking takes seconds)
+            done = lambda res: self._loaded(token, res, select, current, scroll)    # noqa: E731
+            if places.run_soon(lambda: DirModel.fetch(path, hidden), done):
+                return
+            if clear:
+                self.model.set_entries(path, [])
+            self.loading = True
+            QTimer.singleShot(300, lambda tk=token: self._show_loading(tk))
             return
         if clear:
             self.model.set_entries(path, [])

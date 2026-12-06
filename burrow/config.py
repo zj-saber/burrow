@@ -92,6 +92,7 @@ DEFAULTS = {
     "theme": "system",
     "palette": "burrow",            # "minimal-<accent>" for Minimal
     "toolbar_style": "full",        # or "simple": one slim row, fewer buttons
+    "text_size": 100,               # percent, on top of Windows' own Text size
     "spacing": "standard",          # or "roomy": taller rows, more padding, airier sidebar
     "everything_sizes": True,
     "everything_search": True,      # typing searches the open folder and its subfolders

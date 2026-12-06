@@ -63,6 +63,58 @@ def run_async(fn, callback):
     threading.Thread(target=work, daemon=True).start()
 
 
+def run_soon(fn, callback, wait: float = 0.06) -> bool:
+    """Run fn() on a thread, but wait up to `wait` seconds for it: if it's done by then,
+    callback(result) runs right here (nothing flickers) and this returns True; otherwise it
+    returns False and callback runs on the GUI thread when fn finishes. For disks that are
+    usually instant but sometimes not (a USB drive spinning up takes seconds): the window
+    never freezes waiting for one."""
+    global _bridge
+    if _bridge is None:
+        _bridge = _Bridge()
+    box: dict = {}
+    lock = threading.Lock()
+    finished = threading.Event()
+
+    def work():
+        try:
+            res = fn()
+        except Exception as ex:          # noqa: BLE001 - handed to the callback
+            res = ex
+        with lock:
+            box["res"] = res
+            late = box.get("late", False)
+        finished.set()
+        if late:
+            _bridge.done.emit(callback, res)
+
+    threading.Thread(target=work, daemon=True).start()
+    finished.wait(wait)
+    with lock:
+        if "res" not in box:
+            box["late"] = True
+            return False
+    callback(box["res"])
+    return True
+
+
+def quick_check(fn, default, wait: float = 0.06):
+    """fn() if it answers within `wait` seconds, else `default` (fn keeps running, ignored).
+    For yes/no questions to a disk that may be asleep."""
+    box: dict = {}
+    finished = threading.Event()
+
+    def work():
+        try:
+            box["res"] = fn()
+        except Exception:                # noqa: BLE001
+            box["res"] = default
+        finished.set()
+
+    threading.Thread(target=work, daemon=True).start()
+    return box["res"] if finished.wait(wait) else default
+
+
 # ----- path classification ------------------------------------------------------------
 TAG_PREFIX = "::tag:"   # tag views: ::tag:red
 

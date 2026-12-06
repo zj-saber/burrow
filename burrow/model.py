@@ -214,9 +214,10 @@ class IconCache:
             key = ("ext", e.ext)
         ic = self._icons.get(key)
         if ic is None:
-            if not e.is_drive and places.is_remote(e.path):
-                # A network file: the shell would read it (and wait out a dropped connection
-                # while drawing). Ask about a local name with the same extension instead.
+            if key[0] == "ext" or (not e.is_drive and places.is_remote(e.path)):
+                # By type, from a made-up local name: the icon is the same, and the shell never
+                # reads the real file (a network file could hang; a sleeping USB disk would have
+                # to spin up just to draw an icon).
                 ic = self._icons.get(("ext", e.ext))
                 if ic is None:
                     import tempfile

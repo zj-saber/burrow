@@ -249,18 +249,47 @@ def apply(app, mode: str, palette: str = "burrow") -> dict:
     if app.style().name().lower() != "fusion":
         app.setStyle("Fusion")
     app.setPalette(_palette(_current))
-    # Interface font: the palette's own (Inter for Primary) when installed, else the system font.
     if _default_font is None:
         _default_font = QFont(app.font())
-    family = _current.get("font")
-    if family and family in QFontDatabase.families():
-        f = QFont(_default_font)
-        f.setFamily(family)
-        app.setFont(f)
-    else:
-        app.setFont(_default_font)
+    app.setFont(ui_font())
     _icon_cache.clear()
     return _current
+
+
+TEXT_SIZE = 100                    # Settings > Appearance > Text size, in percent
+
+
+def windows_text_scale() -> float:
+    """Windows' own Settings > Accessibility > Text size (100-225 %), which Qt ignores."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as k:
+            v = int(winreg.QueryValueEx(k, "TextScaleFactor")[0])
+        return max(1.0, min(2.25, v / 100))
+    except (OSError, ValueError, ImportError):
+        return 1.0
+
+
+def ui_font() -> QFont:
+    """The interface font, chosen to stay sharp and readable on every screen:
+    - the palette's own font when it has one (Inter for Primary), else Windows 11's interface
+      font, Segoe UI Variable (made for small sizes on screens), else Segoe UI;
+    - Windows' size for it (Qt reads it), times Windows' Text size, times Burrow's Text size;
+    - full hinting: letters snap to whole pixels, crisp at 100 % and still clean at 150-200 %
+      (Qt's default lets them fall between pixels, which looks soft at 100 %).
+    Sizes are in points, so each screen draws it at its own scale (per-monitor DPI)."""
+    base = _default_font if _default_font is not None else QFont()
+    f = QFont(base)
+    fams = set(QFontDatabase.families())
+    family = _current.get("font")
+    if family and family in fams:
+        f.setFamily(family)
+    elif "Segoe UI Variable Text" in fams:
+        f.setFamily("Segoe UI Variable Text")
+    size = base.pointSizeF() if base.pointSizeF() > 0 else 9.0
+    f.setPointSizeF(round(size * windows_text_scale() * TEXT_SIZE / 100 * 4) / 4)
+    f.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+    return f
 
 
 # ----- icons drawn from the Windows icon font (crisp, no image files) -----------

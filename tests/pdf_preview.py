@@ -54,9 +54,11 @@ z = w.inspector._zoom
 check("preview pane: shows the PDF", z is not None and z.kind == "pdf" and not z.item.pixmap().isNull(),
       f"(kind {z and z.kind})")
 check("preview pane: 3 pages", z is not None and z._pdf is not None and z._pdf.pageCount() == 3)
-w._space_pressed(); pump(1.5)
-ql = w._quicklook
+from burrow.quicklook import QuickLook
+ql = w._quicklook = QuickLook(w)                 # made first, so it's never put on the screen
 ql.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+ql.activateWindow = lambda: None                 # and never takes the focus from you
+w._space_pressed(); pump(1.5)
 check("Space: Quick Look shows the PDF", ql.isVisible() and ql.stack.currentWidget() is ql.zoom
       and ql.zoom.kind == "pdf" and not ql.zoom.item.pixmap().isNull(), f"(kind {ql.zoom.kind})")
 w._space_pressed(); pump(0.5)

@@ -346,8 +346,17 @@ class Sidebar(QTreeWidget):
         self._timer.stop()                 # hidden in the tray: no wake-ups at all
 
     def _check_drives(self):
-        if self._signature() != getattr(self, "_sig", None):
-            self.rebuild()
+        """Every 30 s: drives come and go. Asked on a thread: a sleeping USB disk can take a
+        moment to give its label and free space, and the window mustn't wait for it."""
+        if getattr(self, "_checking", False):
+            return
+        self._checking = True
+
+        def done(sig):
+            self._checking = False
+            if not isinstance(sig, Exception) and sig != getattr(self, "_sig", None):
+                self.rebuild()
+        places.run_async(self._signature, done)
 
     def highlight(self, path):
         """Select the entry for the folder the active tab shows."""

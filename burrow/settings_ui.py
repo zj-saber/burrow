@@ -36,7 +36,7 @@ G = {
     "places": "\ue80f", "cloud": "\ue753", "drag": "\ue7c2", "eject": "\ue7e7", "arrows": "\ue8ab",
     "views": "\ue8a9", "slider": "\ue9e9", "storage": "\ueda2", "trash": "\ue74d", "shield": "\uea18",
     "open": "\ue8e5", "wink": "\ue765", "tray": "\ue7e8", "pin": "\ue718", "tc": "\ue8c8", "close": "\ue8bb",
-    "ev": "\ue721", "check": "\ue73e", "info": "\ue946",
+    "ev": "\ue721", "check": "\ue73e", "info": "\ue946", "textsize": "\ue8d2",
 }
 
 
@@ -375,6 +375,28 @@ class SettingsDialog(QDialog):
             lambda: self.accent.setEnabled(self.palette.currentData() == "minimal"))
         cur = _palette_colors(f"minimal-{self.accent.currentData()}" if pal.startswith("minimal") else pal, mode)
         # spacing and toolbar
+        self.text_size = combo([("Smaller", 90), ("Standard", 100), ("Large", 112), ("Larger", 125),
+                                ("Largest", 150)], int(config.get("text_size") or 100))
+        self.text_size.setParent(self)
+        self.text_size.hide()
+
+        def text_pic(pct):
+            def paint(p, r):
+                p.fillRect(r, QColor(cur["base"]))
+                f = QFont(T.ui_font())
+                f.setPointSizeF(f.pointSizeF() / max(0.5, T.TEXT_SIZE / 100) * pct / 100)
+                p.setFont(f)
+                p.setPen(QColor(cur["text"]))
+                p.drawText(r.adjusted(8, 6, -4, -4), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+                           "Downloads\nPhotos\nReport.pdf")
+            return paint
+        cur = _palette_colors(f"minimal-{self.accent.currentData()}" if pal.startswith("minimal") else pal, mode)
+        app.add(Row("textsize", "Text size", "Bigger or smaller text everywhere in Burrow. It follows Windows' own Text size "
+                    "too, and stays sharp on every screen.",
+                    below=self._tiles(self.text_size, {v: (lbl, text_pic(v)) for lbl, v in
+                                                       [("Smaller", 90), ("Standard", 100), ("Large", 112),
+                                                        ("Larger", 125), ("Largest", 150)]}, per_row=5,
+                                         tile_w=112)))
         self.spacing = combo([("Standard", "standard"), ("Roomy", "roomy")], config.get("spacing"))
         app.add(Row("spacing", "Spacing", "Roomy gives rows, the sidebar and the toolbar more room to breathe.",
                     below=self._tiles(self.spacing, {
@@ -638,7 +660,7 @@ class SettingsDialog(QDialog):
         self.search.setFocus()
 
     # ----- pictures as choices ----------------------------------------------------------------------
-    def _tiles(self, combo: QComboBox, options: dict, per_row: int = 4) -> QWidget:
+    def _tiles(self, combo: QComboBox, options: dict, per_row: int = 4, tile_w: int = 132) -> QWidget:
         """A row of picture tiles that set combo (which keeps the value, as before)."""
         from PySide6.QtWidgets import QGridLayout
         w = QWidget()
@@ -652,7 +674,7 @@ class SettingsDialog(QDialog):
         for i, (key, opt) in enumerate(options.items()):
             label, paint = opt[0], opt[1]
             tip = opt[2] if len(opt) > 2 else ""
-            t = Tile(label, paint, tip)
+            t = Tile(label, paint, tip, w=tile_w)
             t.setChecked(combo.currentData() == key)
             t.clicked.connect(lambda _=False, key=key: combo.setCurrentIndex(combo.findData(key)))
             grp.addButton(t)
@@ -776,6 +798,7 @@ QLineEdit {{ padding: 5px 9px; border-radius: 7px; border: 1px solid {c['border'
             "palette": (f"minimal-{self.accent.currentData()}" if self.palette.currentData() == "minimal"
                         else self.palette.currentData()),
             "spacing": self.spacing.currentData(),
+            "text_size": int(self.text_size.currentData() or 100),
             "toolbar_style": self.toolbar_style.currentData(),
             "win_e_opens": self.win_e_opens.currentData(),
             "backdrop": self.backdrop.currentData(),

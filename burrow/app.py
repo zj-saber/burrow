@@ -983,8 +983,10 @@ class MainWindow(QMainWindow):
     def apply_theme(self):
         """Recolor the chrome for the current theme (the file lists are themed by palette only)."""
         theme.ROOMY = self.config.get("spacing") == "roomy"
+        theme.TEXT_SIZE = int(self.config.get("text_size") or 100)
         c = theme.apply(QApplication.instance(), self.config.get("theme"), self.config.get("palette"))
-        self._theme_key = (self.config.get("theme"), c["name"], self.config.get("palette"), theme.ROOMY)
+        self._theme_key = (self.config.get("theme"), c["name"], self.config.get("palette"), theme.ROOMY,
+                           theme.TEXT_SIZE)
         if self._translucent():
             from . import backdrop
             c = backdrop.tinted(c, self.config.get("backdrop_tint"))
@@ -1737,7 +1739,7 @@ class MainWindow(QMainWindow):
         if bd != getattr(self, "_backdrop_key", None):
             self.apply_backdrop()
         if (self.config.get("theme"), theme.resolve(self.config.get("theme")), self.config.get("palette"),
-                self.config.get("spacing") == "roomy") != self._theme_key:
+                self.config.get("spacing") == "roomy", int(self.config.get("text_size") or 100)) != self._theme_key:
             self.apply_theme()
         bg = (self.config.get("win_e"), self.config.get("run_in_background"))
         if bg != getattr(self, "_bg_key", None):
@@ -2882,6 +2884,7 @@ def main():
     if config.get("single_instance") and integration.send_to_running([os.path.abspath(a) for a in args]):
         return 0
     theme.ROOMY = config.get("spacing") == "roomy"
+    theme.TEXT_SIZE = int(config.get("text_size") or 100)
     theme.apply(app, config.get("theme"), config.get("palette"))
     fileops.cleanup_temp()
     paths = [normalize_path(a) for a in args if os.path.isdir(a)]
