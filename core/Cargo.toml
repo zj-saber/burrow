@@ -1,0 +1,19 @@
+[package]
+name = "burrow_core"
+version = "0.1.0"
+edition = "2024"
+description = "Burrow's fast paths (folder reading, search, sizes, thumbnails), called from Python through ctypes."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# keep unwinding so a panic is caught at the boundary and Burrow falls back to Python
+panic = "unwind"

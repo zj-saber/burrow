@@ -2854,7 +2854,9 @@ def _crash_log():
 
     def hook(kind, value, tb):
         import datetime
-        f.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} Burrow {__import__('burrow').__version__}\n")
+        from . import fastcore
+        f.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} Burrow {__import__('burrow').__version__}"
+                f" ({fastcore.status()})\n")
         f.write("".join(traceback.format_exception(kind, value, tb)))
         sys.__excepthook__(kind, value, tb)
     sys.excepthook = hook
@@ -2907,4 +2909,6 @@ def main():
         app._devwatch = DeviceWatcher(app)
     app._devwatch.changed.connect(_drives_changed)
     QTimer.singleShot(5000, lambda: _startup_chores(win))
+    from . import fastcore                       # Rust core: loaded and self-checked off the window's thread
+    QTimer.singleShot(1500, lambda: places.run_async(fastcore.lib, lambda _res: None))
     return app.exec()

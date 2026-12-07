@@ -13,7 +13,13 @@ $py = ".venv\Scripts\python.exe"
 New-Item -ItemType Directory -Force assets | Out-Null
 & $py tools\make_icon.py assets\burrow.ico
 
-& $py -m PyInstaller --noconfirm --clean --windowed `
+# The Rust core is optional: without Rust installed the exe runs on the Python code alone.
+$core = @()
+if ((& "$PSScriptRoot\tools\build_core.ps1") -eq $true) {
+    $core = @("--add-binary", "burrow\native\burrow_core.dll;burrow\native")
+}
+
+& $py -m PyInstaller --noconfirm --clean --windowed @core `
     --name Burrow `
     --icon assets\burrow.ico `
     --add-data "assets\burrow.ico;assets" `

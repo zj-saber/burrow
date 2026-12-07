@@ -106,7 +106,7 @@ Burrow finds these on its own when they're installed, and works without any of t
 .\install.ps1            # add -Desktop for a desktop shortcut
 ```
 
-`build.ps1` makes `dist\Burrow\Burrow.exe` with PyInstaller. `install.ps1` copies it to `%LOCALAPPDATA%\Programs\Burrow`, adds a Start menu shortcut, and registers Burrow in *Settings ▸ Apps*, where it can be uninstalled. It installs for your user only, so no admin rights are needed.
+`build.ps1` makes `dist\Burrow\Burrow.exe` with PyInstaller. If [Rust](https://rustup.rs) is installed it also builds Burrow's small Rust core (`core\`, the fast paths; see `core\PROGRESS.md`) and bundles it; without Rust, Burrow runs on its Python code alone. `install.ps1` copies it to `%LOCALAPPDATA%\Programs\Burrow`, adds a Start menu shortcut, and registers Burrow in *Settings ▸ Apps*, where it can be uninstalled. It installs for your user only, so no admin rights are needed.
 
 ## Run from source
 
@@ -116,7 +116,7 @@ run.bat [folder]
 
 The first run creates a `.venv` and installs PySide6. Settings are saved in `%APPDATA%\Burrow\settings.json`.
 
-Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job), `tests\delete_in_background.py` (browsing while a big delete runs) and `tests\delete_as_admin.py` (folders that need administrator permission) and `tests\delete_failures.py` (why a delete failed: in use, permission, protected, network) and `tests\drag_select.py` (drag a box to select) and `tests\pdf_preview.py` (PDFs really show, in the pane and Quick Look) and `tests\slow_drive.py` (a slow or sleeping drive never freezes the window). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%\burrow-tests` and never touch your settings or the registry.
+Tests: `tests\sweep_actions.py` (every action, file operation, view, preview and setting), `tests\sweep_menus.py` (every right-click, sidebar, tab, header, toolbar and ☰ menu entry) and `tests\menu_effects.py` (the right-click entries really do their job), `tests\delete_in_background.py` (browsing while a big delete runs) and `tests\delete_as_admin.py` (folders that need administrator permission) and `tests\delete_failures.py` (why a delete failed: in use, permission, protected, network) and `tests\drag_select.py` (drag a box to select) and `tests\pdf_preview.py` (PDFs really show, in the pane and Quick Look) and `tests\slow_drive.py` (a slow or sleeping drive never freezes the window) and `tests\rust_core.py` (the Rust core, and the fallback to Python) and `tests\exe_hidden.py` (the built exe starts and loads the core, on an invisible desktop). Run them with `.venv\Scripts\python.exe -u tests\<name>.py`. They use their own settings and sandbox under `%TEMP%\burrow-tests` and never touch your settings or the registry.
 
 ## Shortcuts
 
