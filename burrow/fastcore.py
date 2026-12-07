@@ -17,8 +17,9 @@ import ctypes
 import os
 import struct
 import threading
+import time
 
-ABI = 3                                  # must match core/src/lib.rs
+ABI = 4                                  # must match core/src/lib.rs
 DLL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native", "burrow_core.dll")
 
 _lock = threading.Lock()
@@ -56,6 +57,13 @@ class Core:
                                                 ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_uint8)]
         dll.burrow_core_search_cancel.restype = None
         dll.burrow_core_search_cancel.argtypes = [ctypes.c_uint64]
+        dll.burrow_core_size_start.restype = ctypes.c_uint64
+        dll.burrow_core_size_start.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32]
+        u64p = ctypes.POINTER(ctypes.c_uint64)
+        dll.burrow_core_size_poll.restype = ctypes.c_int32
+        dll.burrow_core_size_poll.argtypes = [ctypes.c_uint64, u64p, u64p, u64p, ctypes.POINTER(ctypes.c_uint8)]
+        dll.burrow_core_size_cancel.restype = None
+        dll.burrow_core_size_cancel.argtypes = [ctypes.c_uint64]
         dll.burrow_core_free.restype = None
         dll.burrow_core_free.argtypes = [_u8p, ctypes.c_size_t]
 
@@ -135,6 +143,32 @@ class Core:
 
     def search_cancel(self, sid: int):
         self._dll.burrow_core_search_cancel(sid)
+
+    def size_start(self, root: str, threads: int = 4) -> int:
+        """Start adding up a folder (bytes, files, folders at any depth; links not followed)
+        in the background. Returns an id for size_poll / size_cancel, 0 if it couldn't."""
+        r = root.encode("utf-8", "surrogatepass")
+        return int(self._dll.burrow_core_size_start(r, len(r), threads))
+
+    def size_poll(self, sid: int):
+        """(bytes, files, folders, finished) so far. Once finished, the id is forgotten."""
+        b, f, d = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64(); done = ctypes.c_uint8()
+        if self._dll.burrow_core_size_poll(sid, ctypes.byref(b), ctypes.byref(f), ctypes.byref(d),
+                                           ctypes.byref(done)) != 0:
+            return 0, 0, 0, True
+        return b.value, f.value, d.value, bool(done.value)
+
+    def size_cancel(self, sid: int):
+        self._dll.burrow_core_size_cancel(sid)
+
+    def dir_size(self, root: str, threads: int = 4) -> int:
+        """Bytes in a folder at any depth, waiting for the answer (for worker threads)."""
+        sid = self.size_start(root, threads)
+        while True:
+            b, _f, _d, done = self.size_poll(sid)
+            if done:
+                return b
+            time.sleep(0.005)
 
     def panic_is_caught(self) -> bool:
         return self._dll.burrow_core_selftest_panic() == 99

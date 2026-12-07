@@ -45,7 +45,13 @@ today's Python app use and test them meanwhile.
        (tests/rust_search.py); C:\Windows 5.2 s → 0.9 s, home folder 4.7 s → 1.5 s
        (388k matches). Possible later: use it also when Everything runs but doesn't index
        the folder (USB, network).
-4. [ ] **Folder sizes** – folder sizes and Calculate size.
+4. [x] **Folder sizes** – `core/src/walk.rs` (the shared multi-threaded walker, also used
+       by search now) and `core/src/sizes.rs` (bytes, files, folders; running totals;
+       start / poll / cancel by id; `dir_size` waits). Without Everything, the inspector
+       adds up a selected folder ("so far…" then the total; not for whole drives or network
+       folders), and copy/move totals use it. Same as a plain count (tests/rust_sizes.py);
+       C:\Windows 5.1 s → 0.86 s, home folder 4.1 s → 1.3 s. Left out on purpose: sizes for
+       every subfolder in the list without Everything (would walk whole drives).
 5. [ ] **Thumbnails** – decode and shrink pictures.
 6. [ ] **Measure** – side-by-side timings against File Pilot.
 7. [ ] **Choose the interface toolkit** – e.g. native Win32 (windows-rs), Slint, egui, or Qt

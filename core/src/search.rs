@@ -5,13 +5,11 @@
 //! Links and junctions aren't followed (no loops, no duplicates); folders that can't be
 //! read (access denied) are skipped.
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
-use crate::listing::{self, Item};
-
-const ATTR_REPARSE: u32 = 0x400;
+use crate::listing::Item;
+use crate::walk;
 
 /// What to look for: every word must match the name (case-insensitive). A word with * or ?
 /// matches the whole name as a wildcard pattern; any other word matches anywhere in it.
@@ -110,16 +108,8 @@ impl Search {
     }
 }
 
-struct Queue {
-    dirs: VecDeque<String>,
-    busy: usize,
-}
-
-fn join(dir: &str, name: &str) -> String {
-    if dir.ends_with(['\\', '/']) { format!("{dir}{name}") } else { format!("{dir}\\{name}") }
-}
-
-/// Starts searching `root` and everything under it on `threads` threads.
+/// Starts searching `root` and everything under it on `threads` threads (in the background:
+/// returns at once).
 pub fn start(root: &str, query: Query, show_hidden: bool, limit: usize, threads: usize) -> Arc<Search> {
     let search = Arc::new(Search {
         cancel: AtomicBool::new(false),
@@ -127,79 +117,26 @@ pub fn start(root: &str, query: Query, show_hidden: bool, limit: usize, threads:
         hits: Mutex::new(Vec::new()),
         finished: AtomicBool::new(false),
     });
-    let queue = Arc::new((Mutex::new(Queue { dirs: VecDeque::from([root.to_string()]), busy: 0 }), Condvar::new()));
-    let query = Arc::new(query);
-    let left = Arc::new(AtomicUsize::new(threads.max(1)));
-    for _ in 0..threads.max(1) {
-        let (search, queue, query, left) = (search.clone(), queue.clone(), query.clone(), left.clone());
-        std::thread::spawn(move || {
-            // a panic in one folder mustn't leave the search unfinished forever
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                worker(&search, &queue, &query, show_hidden, limit)
-            }));
-            if ran.is_err() {
-                // it died holding a folder: the others would wait for it forever, so stop all
-                search.cancel();
-                queue.1.notify_all();
-            }
-            if left.fetch_sub(1, Ordering::AcqRel) == 1 {
-                search.finished.store(true, Ordering::Release);
-            }
-        });
-    }
-    search
-}
-
-fn worker(search: &Search, queue: &(Mutex<Queue>, Condvar), query: &Query, show_hidden: bool, limit: usize) {
-    let (lock, cv) = queue;
-    loop {
-        let dir = {
-            let mut q = lock.lock().unwrap();
-            loop {
-                if search.cancelled() {
-                    cv.notify_all();
-                    return;
-                }
-                if let Some(d) = q.dirs.pop_front() {
-                    q.busy += 1;
-                    break d;
-                }
-                if q.busy == 0 {
-                    cv.notify_all(); // nothing queued and nobody working: all done
-                    return;
-                }
-                q = cv.wait(q).unwrap();
-            }
-        };
-        let mut subdirs = Vec::new();
-        let mut mine = Vec::new();
-        if let Ok(items) = listing::list_dir(&dir, show_hidden) {
+    let (s, root) = (search.clone(), root.to_string());
+    std::thread::spawn(move || {
+        walk::run(&root, threads, show_hidden, &s.cancel, |dir, items| {
+            let mut mine = Vec::new();
             for item in items {
-                if search.cancelled() {
-                    break;
-                }
-                let path = join(&dir, &item.name);
-                if item.is_dir() && item.attrs & ATTR_REPARSE == 0 {
-                    subdirs.push(path.clone());
-                }
                 if query.matches(&item.name) {
-                    if search.found.fetch_add(1, Ordering::AcqRel) >= limit {
-                        search.cancel();
+                    if s.found.fetch_add(1, Ordering::AcqRel) >= limit {
+                        s.cancel();
                         break;
                     }
-                    mine.push(Hit { path, item });
+                    mine.push(Hit { path: walk::join(dir, &item.name), item: item.clone() });
                 }
             }
-        }
-        if !mine.is_empty() {
-            search.hits.lock().unwrap().extend(mine);
-        }
-        let mut q = lock.lock().unwrap();
-        q.busy -= 1;
-        // breadth-first: shallow matches turn up before deep ones
-        q.dirs.extend(subdirs);
-        cv.notify_all();
-    }
+            if !mine.is_empty() {
+                s.hits.lock().unwrap().extend(mine);
+            }
+        });
+        s.finished.store(true, Ordering::Release);
+    });
+    search
 }
 
 #[cfg(test)]

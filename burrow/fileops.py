@@ -420,6 +420,10 @@ class CopyJob(QObject):
         try:
             if not os.path.isdir(path) or _is_link(path):
                 return os.path.getsize(path)
+            from . import fastcore
+            core = fastcore.lib()
+            if core is not None:
+                return core.dir_size(path)           # the same count, on a few threads
             total = 0
             for root, dirs, files in os.walk(path):
                 dirs[:] = [d for d in dirs if not _is_link(os.path.join(root, d))]

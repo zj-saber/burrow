@@ -12,9 +12,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub mod listing;
 pub mod search;
+pub mod sizes;
+pub mod walk;
 
 /// Bumped whenever an exported signature changes; Python refuses a DLL with another number.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 4;
 
 /// Result codes.
 pub const OK: i32 = 0;
@@ -260,6 +262,66 @@ pub unsafe extern "C" fn burrow_core_search_take(
 pub extern "C" fn burrow_core_search_cancel(id: u64) {
     let _ = catch_unwind(|| {
         let mut list = SEARCHES.lock().unwrap();
+        if let Some(pos) = list.iter().position(|(i, _)| *i == id) {
+            list[pos].1.cancel();
+            list.remove(pos);
+        }
+    });
+}
+
+// ----- folder sizes -----------------------------------------------------------------------
+static SIZINGS: std::sync::Mutex<Vec<(u64, std::sync::Arc<sizes::Sizing>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Starts adding up a folder (see sizes.rs). Returns an id for burrow_core_size_poll /
+/// _cancel, or 0 if it couldn't start.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn burrow_core_size_start(root: *const u8, root_len: usize, threads: u32) -> u64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(r) = (unsafe { input(root, root_len) }) else { return 0 };
+        let Ok(r) = std::str::from_utf8(r) else { return 0 };
+        let s = sizes::start(r, threads as usize);
+        let id = NEXT_SEARCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        SIZINGS.lock().unwrap().push((id, s));
+        id
+    }))
+    .unwrap_or(0)
+}
+
+/// The totals so far: bytes, files, folders, and *done = 1 once finished (the id is then
+/// forgotten). ERR_ARGS for an unknown id.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn burrow_core_size_poll(
+    id: u64,
+    bytes: *mut u64,
+    files: *mut u64,
+    dirs: *mut u64,
+    done: *mut u8,
+) -> i32 {
+    if bytes.is_null() || files.is_null() || dirs.is_null() || done.is_null() {
+        return ERR_ARGS;
+    }
+    guard(|| {
+        let mut list = SIZINGS.lock().unwrap();
+        let Some(pos) = list.iter().position(|(i, _)| *i == id) else { return ERR_ARGS };
+        let t = list[pos].1.totals();
+        if t.finished {
+            list.remove(pos);
+        }
+        unsafe {
+            *bytes = t.bytes;
+            *files = t.files;
+            *dirs = t.dirs;
+            *done = t.finished as u8;
+        }
+        OK
+    })
+}
+
+/// Stops adding up a folder and forgets it.
+#[unsafe(no_mangle)]
+pub extern "C" fn burrow_core_size_cancel(id: u64) {
+    let _ = catch_unwind(|| {
+        let mut list = SIZINGS.lock().unwrap();
         if let Some(pos) = list.iter().position(|(i, _)| *i == id) {
             list[pos].1.cancel();
             list.remove(pos);

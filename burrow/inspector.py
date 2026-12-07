@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QFormLayout, QHeaderView, QLabel, QPlainTextEdit,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from . import archive, everything, places
+from . import archive, everything, fastcore, places
 from .media import AUDIO_EXTS, VIDEO_EXTS, MediaPreview
 from . import raw
 from .model import CLOUD_ONLY, DRIVES, NETWORK, Entry, attr_string, human_size, icon_cache
@@ -212,9 +212,9 @@ class Inspector(QWidget):
         self.text.clear()
         self._show_text(False)
 
-    def _row(self, label: str, value: str):
+    def _row(self, label: str, value: str) -> QLabel | None:
         if not value:
-            return
+            return None
         k = QLabel(label)
         k.setProperty("role", "key")
         # long paths have no spaces to wrap at: allow breaks after each backslash
@@ -223,6 +223,7 @@ class Inspector(QWidget):
         v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.form.addRow(k, v)
         self._resplit_soon()             # the details grew: the preview under them makes room
+        return v
 
     def _resplit_soon(self):
         """Size details and preview once the rows have settled (coalesced to one pass)."""
@@ -328,7 +329,7 @@ class Inspector(QWidget):
             self._row("Contents", "On a network location")
             return                              # don't scan a share on the GUI thread
         self._folder_counts(folder)
-        self._everything_size(folder)
+        self._folder_size(folder)
         try:
             st = os.stat(folder)
             self._row("Created", _fmt_time(getattr(st, "st_birthtime", None) or st.st_ctime))
@@ -336,12 +337,15 @@ class Inspector(QWidget):
         except OSError:
             pass
 
-    def _everything_size(self, folder: str):
-        """Size of the folder being shown, from Everything; added when the answer arrives."""
+    def _folder_size(self, folder: str):
+        """Size of the folder being shown: from Everything when it's running (added when the
+        answer arrives), else added up by the Rust core in the background, with a running
+        total until it's done. Showing something else stops it."""
         if not self.use_everything:
             return
-        c = everything.client()
+        c = everything.client() if everything.is_running() else None
         if c is None:
+            self._own_size(folder)
             return
         self._shown = folder
 
@@ -349,6 +353,32 @@ class Inspector(QWidget):
             if size is not None and self._shown == folder:
                 self._row("Size", f"{human_size(size)} ({size:,} bytes)")
         c.size_of(folder, got)
+
+    def _own_size(self, folder: str):
+        core = fastcore.lib()
+        if core is None:
+            return
+        sid = core.size_start(folder)
+        if not sid:
+            return
+        self._shown = folder
+        self._size_job = sid
+        label = self._row("Size", "Adding up…")
+        from PySide6.QtCore import QTimer
+
+        def poll():
+            if self._shown != folder or getattr(self, "_size_job", 0) != sid:
+                core.size_cancel(sid)
+                return
+            b, _files, _dirs, done = core.size_poll(sid)
+            try:
+                label.setText(f"{human_size(b)} ({b:,} bytes)" if done else f"{human_size(b)} so far…")
+            except RuntimeError:                 # the row went away with the details
+                core.size_cancel(sid)
+                return
+            if not done:
+                QTimer.singleShot(150, self, poll)
+        QTimer.singleShot(60, self, poll)
 
     def _folder_counts(self, path: str):
         """Count files and folders inside, stopping early on huge folders."""
@@ -396,6 +426,8 @@ class Inspector(QWidget):
         self._row("Location", os.path.dirname(e.path))
         if e.is_dir and not remote:
             self._folder_counts(e.path)
+            if e.size is None and not e.is_drive:
+                self._folder_size(e.path)       # Everything's answer, or added up in the background
         self._row("Created", _fmt_time(e.ctime))
         self._row("Modified", _fmt_time(e.mtime))
         self._row("Accessed", _fmt_time(e.atime))
