@@ -12,7 +12,7 @@ from PySide6.QtCore import (QAbstractTableModel, QFileInfo, QMimeData, QModelInd
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFileIconProvider
 
-from . import places
+from . import fastcore, places
 from .config import COLUMN_TITLES, COLUMNS
 from .places import DRIVES, NETWORK      # pseudo-paths: "This PC" and "Network"
 
@@ -83,12 +83,24 @@ def name_problem(name: str) -> str | None:
     return None
 
 
-_num_re = re.compile(r"(\d+)")
+_num_re = re.compile(r"([0-9]+)")
 
 
-def natural_key(s: str) -> tuple:
-    return tuple((0, int(t), "") if t.isdigit() else (1, 0, t)
-                 for t in _num_re.split(s.lower()) if t)
+def natural_key(s: str) -> bytes:
+    """Sort key for natural name order (file2 before file10), case-insensitive, as bytes so
+    sorting compares them in one step. Must match natural_key() in core/src/listing.rs: runs
+    of digits become 0x01, their length without leading zeros (2 bytes) and those digits;
+    other text 0x02 and its UTF-8 (which keeps code-point order)."""
+    out = []
+    for t in _num_re.split(s.lower()):
+        if not t:
+            continue
+        if "0" <= t[0] <= "9":
+            d = t.lstrip("0")
+            out.append(b"\x01" + len(d).to_bytes(2, "big") + d.encode("ascii"))
+        else:
+            out.append(b"\x02" + t.encode("utf-8", "surrogatepass"))
+    return b"".join(out)
 
 
 def human_size(n) -> str:
@@ -113,6 +125,9 @@ def attr_string(attrs: int) -> str:
     return s
 
 
+_new_object = object.__new__
+
+
 class Entry:
     """One row: a file, folder, drive, share or server, with the facts the columns show."""
     __slots__ = ("name", "path", "is_dir", "size", "mtime", "ctime", "atime", "attrs",
@@ -135,6 +150,17 @@ class Entry:
     def _set_name_keys(self):
         self.ext = "" if self.is_dir else os.path.splitext(self.name)[1][1:].lower()
         self.nkey = natural_key(self.name)
+
+    @classmethod
+    def listed(cls, name, path, is_dir, size, mtime, ctime, atime, attrs, hidden, ext, nkey):
+        """A file or folder from a folder listing, with ext and nkey already worked out
+        (by the Rust core): skips the per-row work of __init__."""
+        e = _new_object(cls)
+        e.name, e.path, e.is_dir, e.size = name, path, is_dir, size
+        e.mtime, e.ctime, e.atime, e.attrs, e.hidden = mtime, ctime, atime, attrs, hidden
+        e.is_drive, e.note, e.kind, e.free, e.ejectable, e.where = False, "", "", None, False, ""
+        e.ext, e.nkey = ext, nkey
+        return e
 
     def renamed(self, name: str, path: str):
         self.name, self.path = name, path
@@ -312,7 +338,24 @@ def icon_cache() -> IconCache:
 
 # ----- listing ----------------------------------------------------------------
 def scan_dir(path: str, show_hidden: bool) -> list[Entry]:
-    """List a folder (os.scandir plus attributes). Safe on a worker thread."""
+    """List a folder, in natural name order when the Rust core read it. Safe on a worker
+    thread. The Rust core reads big folders and network shares in bulk; without it (or for
+    a name it can't carry) the Python code below does the same job."""
+    core = fastcore.lib()
+    if core is not None:
+        got = core.list_dir(path, show_hidden)       # raises OSError like os.scandir
+        if got is not None:
+            names, exts, recs, keys = got
+            prefix = path if path.endswith(("\\", "/")) else path + "\\"
+            listed = Entry.listed
+            out = []
+            for name, ext, (attrs, size, mtime, ctime, atime, ko, kl) in zip(names, exts, recs):
+                is_dir = bool(attrs & 0x10)
+                out.append(listed(name, prefix + name, is_dir, None if is_dir else size,
+                                  mtime, ctime, atime, attrs,
+                                  bool(attrs & (ATTR_HIDDEN | ATTR_SYSTEM)) or name[0] == ".",
+                                  ext, keys[ko:ko + kl]))
+            return out
     out = []
     with os.scandir(path) as it:
         for de in it:

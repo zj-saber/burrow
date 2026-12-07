@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import ctypes
 import os
+import struct
 import threading
 
-ABI = 1                                  # must match core/src/lib.rs
+ABI = 2                                  # must match core/src/lib.rs
 DLL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native", "burrow_core.dll")
 
 _lock = threading.Lock()
@@ -42,6 +43,10 @@ class Core:
                                          ctypes.POINTER(_u8p), ctypes.POINTER(ctypes.c_size_t)]
         dll.burrow_core_selftest_panic.restype = ctypes.c_int32
         dll.burrow_core_selftest_panic.argtypes = []
+        dll.burrow_core_list_dir.restype = ctypes.c_int32
+        dll.burrow_core_list_dir.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint8,
+                                             ctypes.POINTER(_u8p), ctypes.POINTER(ctypes.c_size_t),
+                                             ctypes.POINTER(ctypes.c_uint32)]
         dll.burrow_core_free.restype = None
         dll.burrow_core_free.argtypes = [_u8p, ctypes.c_size_t]
 
@@ -66,6 +71,32 @@ class Core:
     def echo(self, text: str) -> str:
         b = text.encode("utf-8")
         return self._take(lambda o, n: self._dll.burrow_core_echo(b, len(b), o, n)).decode("utf-8")
+
+    def list_dir(self, path: str, show_hidden: bool):
+        """A folder's entries in natural name order, as (names, exts, records, keys): records
+        are (attrs, size, mtime, ctime, atime, key offset, key length) tuples and keys the
+        bytes they point into. Raises OSError like os.scandir; returns None when Python
+        should read the folder instead (a name Windows allows but UTF-8 can't hold)."""
+        b = path.encode("utf-8", "surrogatepass")
+        err = ctypes.c_uint32(0)
+        out = _u8p(); n = ctypes.c_size_t(0)
+        rc = self._dll.burrow_core_list_dir(b, len(b), 1 if show_hidden else 0,
+                                            ctypes.byref(out), ctypes.byref(n), ctypes.byref(err))
+        if rc == 2:
+            raise OSError(0, ctypes.FormatError(err.value).strip().rstrip("."), path, err.value)
+        if rc != 0:
+            return None
+        try:
+            buf = ctypes.string_at(out, n.value)
+        finally:
+            self._dll.burrow_core_free(out, n.value)
+        count, names_at, exts_at, keys_at = struct.unpack_from("<IIII", buf)
+        if not count:
+            return [], [], [], b""
+        names = buf[names_at:exts_at].decode("utf-8").split("\0")
+        exts = buf[exts_at:keys_at].decode("utf-8").split("\0")
+        recs = list(struct.iter_unpack("<IQdddII", buf[16:names_at]))
+        return names, exts, recs, buf[keys_at:]
 
     def panic_is_caught(self) -> bool:
         return self._dll.burrow_core_selftest_panic() == 99

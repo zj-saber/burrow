@@ -1,9 +1,15 @@
-# Rust core: progress
+# Rust port: progress
 
-Burrow's slow paths move into a small Rust library, one part at a time. Each part is
-released on its own, and Burrow falls back to its Python code if the library is missing,
-fails its self-check or errors, so work can stop after any part. To continue: "continue the
-Rust work" and start the first part not marked done.
+**Goal: a full Rust version of Burrow. Nothing is published until it's complete.**
+
+The work is split into small parts, so it can stop after any of them. Each part leaves the
+current Python app working and tested: Burrow falls back to its Python code if the Rust
+library is missing, fails its self-check or errors. To continue: "continue the Rust work",
+then start the first part not marked done.
+
+The real work goes in plain Rust modules (listing, search, sizes, thumbnails…) that the
+future Rust app uses directly. The C-ABI functions in `lib.rs` are a thin layer that lets
+today's Python app use and test them meanwhile.
 
 ## How it fits together
 - `core/` – the Rust crate (`burrow_core`), a plain C-ABI DLL. No Python dependency, so it
@@ -17,15 +23,28 @@ Rust work" and start the first part not marked done.
 - Rules for every exported function: never panic across the boundary (`guard`), text as UTF-8
   pointer + length, results in buffers freed with `burrow_core_free`. Bump `ABI` in both
   `lib.rs` and `fastcore.py` when a signature changes.
-- Tests: `tests/rust_core.py` (the library and the fallbacks), `tests/exe_hidden.py` (the
-  built exe on an invisible desktop: starts, loads the core, no crash).
+- Tests: `tests/rust_core.py` (the library and the fallbacks), `tests/rust_listing.py`
+  (Rust and Python folder listings identical, and timings), `tests/exe_hidden.py` (the
+  built exe on an invisible desktop: starts, loads the core, no crash). Run the suite with
+  BURROW_NO_CORE=1 too, so the Python path stays covered.
 
 ## Parts
 1. [x] **Setup** – crate, loader with fallback, build and bundling, tests. No visible change.
-2. [ ] **Reading folders** – `scan_dir` (model.py) in Rust: FindFirstFileExW with
-       FIND_FIRST_EX_LARGE_FETCH, returning names, sizes, times and attributes in one buffer;
-       sorting too. Compare against the Python path on big folders (10k, 100k files).
+2. [x] **Reading folders** – `core/src/listing.rs`: FindFirstFileExW (basic info, large
+       fetch), natural sort keys as bytes (`natural_key`, mirrored in model.py) and
+       extensions; `scan_dir` uses it and builds rows through `Entry.listed`. Identical to the
+       Python path (tests/rust_listing.py), 2.3–2.6x faster: 100k files 447 → 190 ms, of
+       which ~100 ms is the Rust read and ~70 ms Python building rows (goes away in the Rust
+       app). Rust unit tests: `cargo test` with CARGO_TARGET_DIR set to a short path (this
+       repo's folder is so deep the test exe passes Windows' 260-character limit).
 3. [ ] **Search** – recursive search across threads.
 4. [ ] **Folder sizes** – folder sizes and Calculate size.
 5. [ ] **Thumbnails** – decode and shrink pictures.
-6. [ ] **Measure** – side-by-side timings against File Pilot; decide what else is worth moving.
+6. [ ] **Measure** – side-by-side timings against File Pilot.
+7. [ ] **Choose the interface toolkit** – e.g. native Win32 (windows-rs), Slint, egui, or Qt
+       from Rust; a small prototype window of each candidate before deciding.
+8. [ ] **The Rust app**, screen by screen (to be split into parts once 7 is decided): window
+       and tabs, folder views, sidebar, toolbar and path bar, file operations, right-click
+       menus and drag and drop, previews and Quick Look, Settings and themes, network and
+       cloud drives, tray and updates.
+9. [ ] **Parity check and release** – every feature in the README works; all tests ported.
