@@ -509,6 +509,15 @@ class DirModel(QAbstractTableModel):
         self._sort_entries()
         self.endResetModel()
 
+    def append_entries(self, entries: list[Entry]):
+        """Add rows at the end (search results as they arrive); sort() puts them in order."""
+        if not entries:
+            return
+        n = len(self.entries)
+        self.beginInsertRows(QModelIndex(), n, n + len(entries) - 1)
+        self.entries.extend(entries)
+        self.endInsertRows()
+
     def set_folder_sizes(self, sizes: dict):
         """Fill in folder sizes ({normcased path: bytes}) without reloading the listing."""
         changed = False

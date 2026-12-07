@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QHeaderView, QLabel, QLineEdit, QListView, QMenu,
                                QStyle, QStyledItemDelegate, QTreeView, QVBoxLayout, QWidget)
 
-from . import dialogs, everything, fileops, marks, marquee, places, tags, theme
+from . import dialogs, everything, fastcore, fileops, marks, marquee, places, tags, theme
 from .config import COLUMN_TITLES, COLUMNS, DEFAULT_WIDTHS, Config
 from .model import DRIVES, ENTRY_ROLE, NETWORK, DirModel, Entry, FilterProxy, cloud_state, exact_icon
 
@@ -1123,10 +1123,11 @@ class FolderView(QWidget):
         self.filter_edit.setText(self.filter_edit.text() + text)
 
     def search_on(self) -> bool:
-        """Typing searches subfolders too: on in Settings, a real folder, Everything running."""
+        """Typing searches subfolders too: on in Settings, in a real folder, with Everything
+        running or else Burrow's own search (the Rust core)."""
         p = self.path or ""
         return bool(self.config.get("everything_search")) and not places.is_special(p) \
-            and not places.is_server(p) and everything.is_running()
+            and not places.is_server(p) and (everything.is_running() or fastcore.lib() is not None)
 
     def _column_typed(self, text: str) -> bool:
         """Columns view: typed letters start a search of the deepest open folder."""
@@ -1142,11 +1143,12 @@ class FolderView(QWidget):
         text = self.filter_text().strip()
         if not text or not self.search_on():
             return
-        c = everything.client()
-        if c is None:
-            return
         self._search_token += 1
         token, folder = self._search_token, self.path
+        c = everything.client() if everything.is_running() else None
+        if c is None:
+            self._own_search(text, token, folder)
+            return
 
         def got(results, token=token):
             if token != self._search_token or self.path != folder or not self.filter_text():
@@ -1164,6 +1166,50 @@ class FolderView(QWidget):
                 self.tree.setCurrentIndex(self.proxy.index(0, 0))
             self.selectionChanged.emit()
         c.search_under(folder, text, got)
+
+    def _own_search(self, text: str, token: int, folder: str):
+        """Search subfolders without Everything: the Rust core walks them on a few threads and
+        the matches are added every 100 ms as they turn up. Stops at 2,000 matches, and as
+        soon as the search text, the folder or the tab changes."""
+        core = fastcore.lib()
+        if core is None:
+            return
+        hidden = bool(self.config.get("show_hidden"))
+        sid = core.search_start(folder, text, hidden)
+        if not sid:
+            return
+        first = [True]
+
+        def poll():
+            if token != self._search_token or self.path != folder or not self.filter_text():
+                core.search_cancel(sid)
+                return
+            hits, done = core.search_take(sid)
+            entries = []
+            for path, attrs, size, mtime, ctime, atime in hits:
+                name = os.path.basename(path)
+                is_dir = bool(attrs & 0x10)
+                e = Entry(name, path, is_dir, None if is_dir else size, mtime, ctime, atime, attrs,
+                          bool(attrs & 0x6) or name.startswith("."))
+                rel = os.path.relpath(os.path.dirname(path), folder)
+                e.where = "" if rel == "." else rel
+                entries.append(e)
+            if first[0] and (entries or done):
+                first[0] = False
+                self._searched = True
+                self.model.set_entries(folder, entries)
+                self.proxy.set_filter("")      # the search matched them (words, wildcards)
+                if self.proxy.rowCount():
+                    self.tree.setCurrentIndex(self.proxy.index(0, 0))
+                self.selectionChanged.emit()
+            elif entries:
+                self.model.append_entries(entries)
+            if done:
+                m = self.model
+                m.sort(m.sort_column, Qt.SortOrder.DescendingOrder if m.sort_desc else Qt.SortOrder.AscendingOrder)
+            else:
+                QTimer.singleShot(100, self, poll)
+        QTimer.singleShot(30, self, poll)
 
     def chop_filter(self):
         self.filter_edit.setText(self.filter_edit.text()[:-1])

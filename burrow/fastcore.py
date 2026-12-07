@@ -18,7 +18,7 @@ import os
 import struct
 import threading
 
-ABI = 2                                  # must match core/src/lib.rs
+ABI = 3                                  # must match core/src/lib.rs
 DLL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native", "burrow_core.dll")
 
 _lock = threading.Lock()
@@ -47,6 +47,15 @@ class Core:
         dll.burrow_core_list_dir.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint8,
                                              ctypes.POINTER(_u8p), ctypes.POINTER(ctypes.c_size_t),
                                              ctypes.POINTER(ctypes.c_uint32)]
+        dll.burrow_core_search_start.restype = ctypes.c_uint64
+        dll.burrow_core_search_start.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p,
+                                                 ctypes.c_size_t, ctypes.c_uint8, ctypes.c_uint32,
+                                                 ctypes.c_uint32]
+        dll.burrow_core_search_take.restype = ctypes.c_int32
+        dll.burrow_core_search_take.argtypes = [ctypes.c_uint64, ctypes.POINTER(_u8p),
+                                                ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_uint8)]
+        dll.burrow_core_search_cancel.restype = None
+        dll.burrow_core_search_cancel.argtypes = [ctypes.c_uint64]
         dll.burrow_core_free.restype = None
         dll.burrow_core_free.argtypes = [_u8p, ctypes.c_size_t]
 
@@ -97,6 +106,35 @@ class Core:
         exts = buf[exts_at:keys_at].decode("utf-8").split("\0")
         recs = list(struct.iter_unpack("<IQdddII", buf[16:names_at]))
         return names, exts, recs, buf[keys_at:]
+
+    def search_start(self, root: str, text: str, show_hidden: bool, limit: int = 2000,
+                     threads: int = 4) -> int:
+        """Search root and its subfolders for names matching text (every word; * and ?
+        wildcards) on a few threads. Returns an id for search_take / search_cancel, 0 if
+        it couldn't start."""
+        r = root.encode("utf-8", "surrogatepass"); q = text.encode("utf-8", "surrogatepass")
+        return int(self._dll.burrow_core_search_start(r, len(r), q, len(q), 1 if show_hidden else 0,
+                                                      limit, threads))
+
+    def search_take(self, sid: int):
+        """(hits since the last call, finished): hits are (path, attrs, size, mtime, ctime,
+        atime). Once finished, the id is forgotten."""
+        out = _u8p(); n = ctypes.c_size_t(0); done = ctypes.c_uint8(0)
+        if self._dll.burrow_core_search_take(sid, ctypes.byref(out), ctypes.byref(n), ctypes.byref(done)) != 0:
+            return [], True
+        try:
+            buf = ctypes.string_at(out, n.value)
+        finally:
+            self._dll.burrow_core_free(out, n.value)
+        count, paths_at = struct.unpack_from("<II", buf)
+        if not count:
+            return [], bool(done.value)
+        paths = buf[paths_at:].decode("utf-8").split("\0")
+        return ([(p, *r) for p, r in zip(paths, struct.iter_unpack("<IQddd", buf[8:paths_at]))],
+                bool(done.value))
+
+    def search_cancel(self, sid: int):
+        self._dll.burrow_core_search_cancel(sid)
 
     def panic_is_caught(self) -> bool:
         return self._dll.burrow_core_selftest_panic() == 99

@@ -37,7 +37,14 @@ today's Python app use and test them meanwhile.
        which ~100 ms is the Rust read and ~70 ms Python building rows (goes away in the Rust
        app). Rust unit tests: `cargo test` with CARGO_TARGET_DIR set to a short path (this
        repo's folder is so deep the test exe passes Windows' 260-character limit).
-3. [ ] **Search** – recursive search across threads.
+3. [x] **Search** – `core/src/search.rs`: breadth-first walk on 4 threads (shared queue),
+       words AND-ed, `*`/`?` whole-name wildcards, case-insensitive; links and junctions not
+       followed; stops at the limit; start / take (polled every 100 ms) / cancel by id.
+       Used by type-to-search when Everything isn't running (folderview `_own_search`, rows
+       appended with `DirModel.append_entries`, sorted when done). Same hits as a plain walk
+       (tests/rust_search.py); C:\Windows 5.2 s → 0.9 s, home folder 4.7 s → 1.5 s
+       (388k matches). Possible later: use it also when Everything runs but doesn't index
+       the folder (USB, network).
 4. [ ] **Folder sizes** – folder sizes and Calculate size.
 5. [ ] **Thumbnails** – decode and shrink pictures.
 6. [ ] **Measure** – side-by-side timings against File Pilot.

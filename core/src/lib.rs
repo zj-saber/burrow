@@ -11,9 +11,10 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub mod listing;
+pub mod search;
 
 /// Bumped whenever an exported signature changes; Python refuses a DLL with another number.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 
 /// Result codes.
 pub const OK: i32 = 0;
@@ -166,4 +167,102 @@ pub unsafe extern "C" fn burrow_core_list_dir(
         unsafe { give(buf, out, out_len) };
         OK
     })
+}
+
+// ----- search ---------------------------------------------------------------------------
+static SEARCHES: std::sync::Mutex<Vec<(u64, std::sync::Arc<search::Search>)>> = std::sync::Mutex::new(Vec::new());
+static NEXT_SEARCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Starts searching `root` and its subfolders for names matching `query` (see search.rs).
+/// Returns an id for burrow_core_search_take / _cancel, or 0 if it couldn't start.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn burrow_core_search_start(
+    root: *const u8,
+    root_len: usize,
+    query: *const u8,
+    query_len: usize,
+    show_hidden: u8,
+    limit: u32,
+    threads: u32,
+) -> u64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(r), Some(q)) = (unsafe { input(root, root_len) }, unsafe { input(query, query_len) }) else {
+            return 0;
+        };
+        let (Ok(r), Ok(q)) = (std::str::from_utf8(r), std::str::from_utf8(q)) else { return 0 };
+        let q = search::Query::new(q);
+        if q.is_empty() {
+            return 0;
+        }
+        let s = search::start(r, q, show_hidden != 0, limit as usize, threads as usize);
+        let id = NEXT_SEARCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        SEARCHES.lock().unwrap().push((id, s));
+        id
+    }))
+    .unwrap_or(0)
+}
+
+/// Hits found since the last call, as one buffer:
+///   header  <II  count, offset of paths;  records <IQddd per hit: attributes, size, mtime,
+///   ctime, atime;  paths  UTF-8 full paths separated by NUL.
+/// *done is 1 once the search has finished and everything has been taken (the id is then
+/// forgotten). ERR_ARGS for an unknown id.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn burrow_core_search_take(
+    id: u64,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+    done: *mut u8,
+) -> i32 {
+    if out.is_null() || out_len.is_null() || done.is_null() {
+        return ERR_ARGS;
+    }
+    guard(|| {
+        let s = {
+            let list = SEARCHES.lock().unwrap();
+            match list.iter().find(|(i, _)| *i == id) {
+                Some((_, s)) => s.clone(),
+                None => return ERR_ARGS,
+            }
+        };
+        let (hits, finished) = s.take();
+        if finished {
+            SEARCHES.lock().unwrap().retain(|(i, _)| *i != id);
+        }
+        let mut recs = Vec::with_capacity(hits.len() * 36);
+        let mut paths = String::new();
+        for (n, h) in hits.iter().enumerate() {
+            if n > 0 {
+                paths.push('\0');
+            }
+            paths.push_str(&h.path);
+            recs.extend_from_slice(&h.item.attrs.to_le_bytes());
+            recs.extend_from_slice(&h.item.size.to_le_bytes());
+            recs.extend_from_slice(&h.item.mtime.to_le_bytes());
+            recs.extend_from_slice(&h.item.ctime.to_le_bytes());
+            recs.extend_from_slice(&h.item.atime.to_le_bytes());
+        }
+        let mut buf = Vec::with_capacity(8 + recs.len() + paths.len());
+        buf.extend_from_slice(&(hits.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&((8 + recs.len()) as u32).to_le_bytes());
+        buf.extend_from_slice(&recs);
+        buf.extend_from_slice(paths.as_bytes());
+        unsafe {
+            *done = finished as u8;
+            give(buf, out, out_len);
+        }
+        OK
+    })
+}
+
+/// Stops a search and forgets it (its threads finish the folder they're in, then quit).
+#[unsafe(no_mangle)]
+pub extern "C" fn burrow_core_search_cancel(id: u64) {
+    let _ = catch_unwind(|| {
+        let mut list = SEARCHES.lock().unwrap();
+        if let Some(pos) = list.iter().position(|(i, _)| *i == id) {
+            list[pos].1.cancel();
+            list.remove(pos);
+        }
+    });
 }
