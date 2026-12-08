@@ -71,18 +71,7 @@ fn raw_icon(icon: HICON) -> Option<RawIcon> {
         let src = if !ii.hbmColor.is_null() { ii.hbmColor } else { ii.hbmMask };
         GetObjectW(src, size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut _);
         let (w, h) = (bm.bmWidth, if ii.hbmColor.is_null() { bm.bmHeight / 2 } else { bm.bmHeight });
-        let dc = GetDC(null_mut());
-        let read = |hbm: HBITMAP| -> Vec<u8> {
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-            bi.bmiHeader.biWidth = w;
-            bi.bmiHeader.biHeight = -h;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            let mut px = vec![0u8; (w.max(0) * h.max(0) * 4) as usize];
-            GetDIBits(dc, hbm, 0, h as u32, px.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
-            px
-        };
+        let read = |hbm: HBITMAP| bitmap_bgra(hbm, w, h);
         let mut px = if !ii.hbmColor.is_null() { read(ii.hbmColor) } else { vec![0u8; (w.max(0) * h.max(0) * 4) as usize] };
         if px.chunks_exact(4).all(|p| p[3] == 0) {
             // an old-style icon without alpha: the mask says what's see-through
@@ -94,7 +83,6 @@ fn raw_icon(icon: HICON) -> Option<RawIcon> {
         for p in px.chunks_exact_mut(4) {
             p.swap(0, 2); // BGRA -> RGBA
         }
-        ReleaseDC(null_mut(), dc);
         if !ii.hbmColor.is_null() {
             DeleteObject(ii.hbmColor);
         }
@@ -102,6 +90,145 @@ fn raw_icon(icon: HICON) -> Option<RawIcon> {
         DestroyIcon(icon);
         (w > 0 && h > 0).then(|| RawIcon { width: w as u32, height: h as u32, rgba: px })
     }
+}
+
+/// A bitmap's pixels, top row first: B, G, R, A.
+fn bitmap_bgra(hbm: HBITMAP, w: i32, h: i32) -> Vec<u8> {
+    unsafe {
+        let dc = GetDC(null_mut());
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut px = vec![0u8; (w.max(0) * h.max(0) * 4) as usize];
+        GetDIBits(dc, hbm, 0, h as u32, px.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
+        ReleaseDC(null_mut(), dc);
+        px
+    }
+}
+
+/// Windows' own thumbnail of a file (the one Explorer shows, mostly from its cache), about
+/// `px` on its longer side; None when it has none (only an icon).
+pub fn thumbnail(path: &str, px: i32) -> Option<RawIcon> {
+    const IID_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
+    type GetImage = unsafe extern "system" fn(*mut core::ffi::c_void, SIZE, i32, *mut HBITMAP) -> i32;
+    type Release = unsafe extern "system" fn(*mut core::ffi::c_void) -> u32;
+    let w = wide(path);
+    let mut obj: *mut core::ffi::c_void = null_mut();
+    unsafe {
+        if SHCreateItemFromParsingName(w.as_ptr(), null_mut(), &IID_IMAGE_FACTORY, &mut obj) != 0 || obj.is_null() {
+            return None;
+        }
+        let vtbl = *(obj as *const *const usize);
+        let get: GetImage = std::mem::transmute(*vtbl.add(3));
+        let release: Release = std::mem::transmute(*vtbl.add(2));
+        let mut hbm: HBITMAP = null_mut();
+        // SIIGBF_BIGGERSIZEOK | SIIGBF_THUMBNAILONLY
+        let hr = get(obj, SIZE { cx: px, cy: px }, 0x1 | 0x8, &mut hbm);
+        release(obj);
+        if hr != 0 || hbm.is_null() {
+            return None;
+        }
+        let mut bm: BITMAP = std::mem::zeroed();
+        GetObjectW(hbm, size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut _);
+        let (bw, bh) = (bm.bmWidth, bm.bmHeight.abs());
+        let mut rgba = if bw > 0 && bh > 0 { bitmap_bgra(hbm, bw, bh) } else { vec![] };
+        DeleteObject(hbm);
+        if rgba.is_empty() {
+            return None;
+        }
+        let opaque = rgba.chunks_exact(4).all(|p| p[3] == 0); // no alpha at all: a photo
+        for p in rgba.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            if opaque {
+                p[3] = 255;
+            } else if p[3] > 0 && p[3] < 255 {
+                // premultiplied: back to straight
+                let a = p[3] as u32;
+                for c in &mut p[..3] {
+                    *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        Some(RawIcon { width: bw as u32, height: bh as u32, rgba })
+    }
+}
+
+/// On another computer (a share or a mapped network drive).
+pub fn is_remote(path: &str) -> bool {
+    if path.starts_with("\\\\") {
+        return true;
+    }
+    let root: String = path.chars().take(3).collect();
+    let w = wide(&root);
+    unsafe { GetDriveTypeW(w.as_ptr()) == 4 } // DRIVE_REMOTE
+}
+
+/// Icon sizes beyond the small one: Windows' image lists.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IconSize {
+    Small,
+    Large,
+    Huge,
+    Jumbo,
+}
+
+impl IconSize {
+    /// The icon for rows `px` high (the slider): the smallest that's big enough.
+    pub fn for_px(px: i32) -> IconSize {
+        match px {
+            ..=16 => IconSize::Small,
+            17..=32 => IconSize::Large,
+            _ => IconSize::Huge,
+        }
+    }
+}
+
+/// A kind's icon from the system image list (32, 48 or 256 px).
+fn list_icon(probe: &str, attrs: u32, size: IconSize) -> Option<RawIcon> {
+    const IID_IMAGE_LIST: GUID = GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
+    type GetIcon = unsafe extern "system" fn(*mut core::ffi::c_void, i32, u32, *mut HICON) -> i32;
+    type Release = unsafe extern "system" fn(*mut core::ffi::c_void) -> u32;
+    let which = match size {
+        IconSize::Small => 1,
+        IconSize::Large => 0,
+        IconSize::Huge => 2,
+        IconSize::Jumbo => 4,
+    };
+    let index = file_info(probe, attrs, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES)?.iIcon;
+    let mut list: *mut core::ffi::c_void = null_mut();
+    unsafe {
+        if SHGetImageList(which, &IID_IMAGE_LIST, &mut list) != 0 || list.is_null() {
+            return None;
+        }
+        let vtbl = *(list as *const *const usize);
+        let get: GetIcon = std::mem::transmute(*vtbl.add(10));
+        let release: Release = std::mem::transmute(*vtbl.add(2));
+        let mut icon: HICON = null_mut();
+        let hr = get(list, index, 1, &mut icon); // ILD_TRANSPARENT
+        release(list);
+        if hr != 0 {
+            return None;
+        }
+        raw_icon(icon)
+    }
+}
+
+/// Whether a jumbo icon is really a small one in a big empty square (kinds without a big icon).
+fn mostly_empty(i: &RawIcon) -> bool {
+    let (w, h) = (i.width as usize, i.height as usize);
+    let (mut maxx, mut maxy) = (0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if i.rgba[(y * w + x) * 4 + 3] > 8 {
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    maxx < w / 4 && maxy < h / 4
 }
 
 fn file_info(path: &str, attrs: u32, flags: u32) -> Option<SHFILEINFOW> {
@@ -143,6 +270,25 @@ impl Kinds {
             .unwrap_or_else(|| format!("{} File", ext.to_uppercase()));
         self.types.lock().unwrap().insert(ext.to_string(), t.clone());
         t
+    }
+
+    /// A kind's icon at another size than the list's small one.
+    pub fn icon_at(&self, ext: &str, is_dir: bool, size: IconSize) -> Option<Arc<RawIcon>> {
+        if size == IconSize::Small {
+            return self.icon(ext, is_dir);
+        }
+        let key = format!("{}@{size:?}", icon_key(ext, is_dir));
+        if let Some(i) = self.icons.lock().unwrap().get(&key) {
+            return Some(i.clone());
+        }
+        let (probe, attrs) = if is_dir { ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY) } else { (format!("file.{ext}"), FILE_ATTRIBUTE_NORMAL) };
+        let mut raw = list_icon(&probe, attrs, size);
+        if size == IconSize::Jumbo && raw.as_ref().is_none_or(mostly_empty) {
+            raw = list_icon(&probe, attrs, IconSize::Huge);
+        }
+        let raw = Arc::new(raw?);
+        self.icons.lock().unwrap().insert(key, raw.clone());
+        Some(raw)
     }
 
     pub fn icon(&self, ext: &str, is_dir: bool) -> Option<Arc<RawIcon>> {

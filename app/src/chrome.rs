@@ -193,6 +193,15 @@ pub fn bar_hover() {
 
 /// A menu's entries: the command bar's (new, sort, view), ☰ and the menu bar's (main, file,
 /// edit, view_menu, go, tools), and the address bar's folded crumbs.
+/// List, Thumbnails, River (the one showing checked).
+fn views(s: &State) -> Vec<MenuItem> {
+    use crate::grid::Mode;
+    [("view_list", "List", "Ctrl+Shift+6", Mode::List), ("view_thumbs", "Thumbnails", "Ctrl+Shift+7", Mode::Thumbs), ("view_river", "River (photos)", "Ctrl+Shift+8", Mode::River)]
+        .into_iter()
+        .map(|(id, text, keys, m)| MenuItem { checked: s.grid.mode == m, ..item(id, text, keys) })
+        .collect()
+}
+
 pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
     let has_sel = s.sel.count() > 0;
     let on = |m: MenuItem, enabled: bool| MenuItem { enabled, ..m };
@@ -216,7 +225,11 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             v.extend([sep(), check(item("sort_asc", "Ascending", ""), s.sort_asc), check(item("sort_desc", "Descending", ""), !s.sort_asc)]);
             v
         }
-        "view" => vec![check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden), check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown())],
+        "view" => {
+            let mut v = views(s);
+            v.extend([sep(), check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden), check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown())]);
+            v
+        }
         "main" => vec![sub("file", "File"), sub("edit", "Edit"), sub("view_menu", "View"), sub("go", "Go"), sub("tools", "Tools")],
         "file" => vec![
             item("new_tab", "New tab", "Ctrl+T"),
@@ -244,9 +257,10 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             ]);
             v
         }
-        "view_menu" => vec![
-            check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()),
-            sep(),
+        "view_menu" => [
+            views(s),
+            vec![sep(), check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()), sep()],
+            vec![
             check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
             sep(),
             item("refresh", "Refresh", "F5"),
@@ -254,7 +268,9 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             check(item("toolbar", "Toolbar", ""), ui.get_command_bar()),
             check(item("menubar", "Menu bar", ""), ui.get_menubar_shown()),
             check(item("fullscreen", "Full screen", "F11"), ui.window().is_fullscreen()),
-        ],
+            ],
+        ]
+        .concat(),
         "go" => vec![
             on(item("back", "Back", "Alt+Left"), s.history.can_back()),
             on(item("forward", "Forward", "Alt+Right"), s.history.can_forward()),

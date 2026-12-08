@@ -16,10 +16,13 @@ mod fileops;
 mod files;
 mod find;
 mod folder;
+mod grid;
+mod imgsize;
 mod menu;
 mod selection;
 mod settings;
 mod shell;
+mod thumbs;
 mod watch;
 
 use std::cell::RefCell;
@@ -89,6 +92,8 @@ struct Tab {
     /// a folder it was on its way to (or one restored at start, not read yet): opened when
     /// the tab shows
     opening: Option<String>,
+    /// List, Thumbnails or River
+    mode: grid::Mode,
 }
 
 /// What a tab that just showed needs next.
@@ -138,6 +143,7 @@ struct State {
     files: files::Files,
     chrome: chrome::Chrome,
     find: find::Find,
+    grid: grid::Grid,
 }
 
 thread_local! {
@@ -256,6 +262,7 @@ fn loaded(generation: u64, result: Loaded) {
                     ui.set_find_open(false);
                     s.message = None; // an old message is about somewhere else
                     s.message_timer.stop();
+                    thumbs::drop_queue();
                 }
                 if !new_folder {
                     // folder sizes already known stay (no flicker while fresh ones come)
@@ -284,6 +291,7 @@ fn loaded(generation: u64, result: Loaded) {
                     ui.invoke_show_row(ui.get_current());
                 }
                 watch(s);
+                grid::read_shapes(s);
                 if !s.filter.is_empty() && !p.refresh {
                     find::filter_changed(s);
                 }
@@ -409,12 +417,12 @@ fn refresh() {
     }
 }
 
-fn image(s: &mut State, ext: &str, is_dir: bool) -> slint::Image {
-    let key = shell::icon_key(ext, is_dir);
+fn image(s: &mut State, ext: &str, is_dir: bool, size: shell::IconSize) -> slint::Image {
+    let key = format!("{}@{size:?}", shell::icon_key(ext, is_dir));
     if let Some(i) = s.images.get(&key) {
         return i.clone();
     }
-    let img = shell::KINDS.icon(ext, is_dir).map(|r| r.image()).unwrap_or_default();
+    let img = shell::KINDS.icon_at(ext, is_dir, size).map(|r| r.image()).unwrap_or_default();
     s.images.insert(key, img.clone());
     img
 }
@@ -450,6 +458,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     if n > 0 && s.sel.count() == 0 {
         s.sel.only(current);
     }
+    let size = shell::IconSize::for_px(s.grid.icon_px);
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
     let rows: Vec<RowData> = view
@@ -462,7 +471,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 kind: e.type_name.as_str().into(),
                 modified: shell::local_time(e.mtime).into(),
-                icon: image(s, &e.ext, e.is_dir),
+                icon: image(s, &e.ext, e.is_dir, size),
                 is_dir: e.is_dir,
                 selected: s.sel.is_selected(row),
                 name_w: e.name_w,
@@ -478,6 +487,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     ui.set_sort_asc(s.sort_asc);
     update_status(s, ui);
     files::after_show(s, ui);
+    grid::layout(s, ui);
 }
 
 /// After the selection changed: redraws only the rows whose state changed.
@@ -491,6 +501,7 @@ fn sync_selection(s: &mut State, ui: &MainWindow) {
             }
         }
     }
+    grid::tiles(s, ui);
     update_status(s, ui);
     probe(s, ui);
 }
@@ -566,7 +577,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -582,6 +593,7 @@ fn probe(s: &State, ui: &MainWindow) {
         names.join("|"),
         s.rows.iter().map(|r| r.size.to_string()).collect::<Vec<_>>().join("|"),
         find::probe_lines(s),
+        grid::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
         menu_line(ui),
@@ -692,8 +704,9 @@ fn stash(s: &mut State, ui: &MainWindow) {
         history: std::mem::take(&mut s.history),
         space: s.space.take(),
         keep,
-        scroll: ui.get_list_y(),
+        scroll: if s.grid.mode == grid::Mode::List { ui.get_list_y() } else { ui.get_grid_y() },
         opening,
+        mode: s.grid.mode,
     };
     s.view.clear();
 }
@@ -707,12 +720,20 @@ fn unstash(s: &mut State, ui: &MainWindow) -> Shown {
     s.filter = t.filter;
     s.history = t.history;
     s.space = t.space;
+    s.grid.mode = t.mode;
+    ui.set_view_mode(t.mode.index());
     ui.set_active_tab(s.active as i32);
     ui.set_filter(s.filter.as_str().into());
     show_chrome(s, ui);
     show(s, ui, &t.keep, 0);
-    ui.set_list_y(t.scroll);
+    if s.grid.mode == grid::Mode::List {
+        ui.set_list_y(t.scroll);
+    } else {
+        ui.set_grid_y(t.scroll);
+        grid::tiles(s, ui);
+    }
     watch(s);
+    grid::read_shapes(s);
     if !s.filter.is_empty() {
         find::filter_changed(s); // its search, again
     }
@@ -757,17 +778,20 @@ fn new_tab(path: String, activate: bool) {
     let go = with(|s, ui| {
         let at = s.active + 1;
         s.tab_rows.insert(at, tab_data(&path));
+        let mode = grid::Mode::from_name(&s.settings.string("view_mode"));
         if activate {
             stash(s, ui);
             s.tabs.insert(at, Tab::default());
             s.active = at;
+            s.grid.mode = mode;
+            ui.set_view_mode(mode.index());
             ui.set_active_tab(at as i32);
             ui.set_filter(SharedString::new());
             show_chrome(s, ui);
             show(s, ui, &Keep::default(), 0);
             ui.invoke_focus_list();
         } else {
-            s.tabs.insert(at, Tab { opening: Some(path.clone()), ..Tab::default() });
+            s.tabs.insert(at, Tab { opening: Some(path.clone()), mode, ..Tab::default() });
         }
         session_changed(s);
         probe(s, ui);
@@ -889,7 +913,11 @@ fn main() {
     ui.set_menubar_shown(settings.bool("show_menubar", false));
     ui.set_paste_ok(clipboard::has_files());
     ui.set_active_tab(current as i32);
-    let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), ..Tab::default() }).collect();
+    let start_mode = grid::Mode::from_name(&settings.string("view_mode"));
+    let icon_px = (settings.int("icon_size", 16) as i32).clamp(16, 64);
+    ui.set_view_mode(start_mode.index());
+    ui.set_icon_size(icon_px as f32);
+    let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), mode: start_mode, ..Tab::default() }).collect();
     tabs[current] = Tab::default();
     let start = paths[current].clone();
     STATE.with(|s| {
@@ -923,8 +951,12 @@ fn main() {
             files: files::Files::default(),
             chrome: chrome::Chrome::default(),
             find: find::Find::default(),
+            grid: grid::Grid::new(start_mode, icon_px),
         })
     });
+
+    with(|s, ui| ui.set_tiles(ModelRc::from(s.grid.tiles.clone())));
+    thumbs::on_arrival(grid::arrived);
 
     // the sidebar shows at once; drive names and icons follow (a sleeping disk can take seconds)
     ui.set_places(places_model(shell::places(false)));
@@ -1129,6 +1161,14 @@ fn main() {
     ui.on_address_focus_changed(chrome::focus_changed);
     ui.on_sub_close(menu::sub_close);
     ui.on_start_drag(menu::start_drag);
+    ui.on_view_mode_chosen(|i| grid::set_mode(grid::Mode::from_index(i)));
+    ui.on_icon_size_chosen(grid::set_icon_size);
+    ui.on_icon_wheel(grid::wheel);
+    ui.on_tile_at(grid::tile_at);
+    ui.on_tile_rect(|i, _| grid::tile_rect(i));
+    ui.on_grid_changed(grid::changed);
+    ui.on_grid_key(grid::key);
+    ui.on_box_rect(grid::box_rect);
     menu::warm_up();
     // the window exists once the event loop runs
     files::later(menu::accept_drops);

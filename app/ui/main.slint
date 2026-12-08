@@ -1,6 +1,6 @@
 // Burrow's main window. Colors are the "Burrow" theme of the Python app; light or dark
 // follows Windows.
-import { LineEdit, ListView, ScrollView, Palette } from "std-widgets.slint";
+import { LineEdit, ListView, ScrollView, Palette, Slider } from "std-widgets.slint";
 
 export struct RowData {
     name: string,
@@ -12,6 +12,29 @@ export struct RowData {
     selected: bool,
     name-w: length,
     place: string,
+}
+
+// A picture in Thumbnails or River (only the ones on screen, and a little around them):
+// `index` is its row in the list; x, y, w, h where it is in the scrolled area.
+export struct TileData {
+    index: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    name: string,
+    icon: image,
+    thumb: image,
+    has-thumb: bool,
+    is-dir: bool,
+    selected: bool,
+}
+
+export struct TileRect {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
 }
 
 export struct PlaceData {
@@ -93,6 +116,134 @@ component NavButton inherits Rectangle {
             Tip.text = root.tip;
             Tip.x = root.absolute-position.x;
             Tip.y = root.absolute-position.y + root.height + 4px;
+        }
+    }
+}
+
+// Thumbnails: the picture fitted in a square with the name under it. River: the picture is
+// the whole tile, its name along the bottom.
+component Tile inherits Rectangle {
+    in property <TileData> t;
+    in property <bool> river;
+    in property <bool> current;
+    in property <bool> hovered;
+    in property <bool> lit;                 // files dragged over this folder
+    in property <bool> focused;
+    in property <length> pic;               // Thumbnails: the square's side
+    x: t.x;
+    y: t.y;
+    width: t.w;
+    height: t.h;
+    if !river: Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 8px;
+        background: lit ? Theme.accent.with-alpha(0.22)
+            : t.selected ? (focused ? Theme.select : Theme.select-inactive)
+            : hovered ? Theme.hover : transparent;
+        border-width: lit || (current && !t.selected && focused) ? 1px : 0px;
+        border-color: Theme.accent.with-alpha(0.6);
+    }
+    // the picture (or the icon until there is one)
+    Rectangle {
+        x: river ? 0px : (parent.width - pic) / 2;
+        y: river ? 0px : 6px;
+        width: river ? parent.width : pic;
+        height: river ? parent.height : pic;
+        border-radius: 6px;
+        clip: true;
+        background: river && !t.has-thumb ? #80808020 : transparent;
+        if t.has-thumb: Image {
+            width: parent.width;
+            height: parent.height;
+            source: t.thumb;
+            image-fit: river ? cover : contain;
+        }
+        if !t.has-thumb: Image {
+            property <length> side: min(parent.width, parent.height) * (t.is-dir ? 0.62 : 0.5);
+            x: (parent.width - side) / 2;
+            y: (parent.height - side) / 2;
+            width: side;
+            height: side;
+            source: t.icon;
+            image-fit: contain;
+        }
+        // River: a small name over a shade along the bottom
+        if river && parent.height >= 40px && parent.width >= 36px: Rectangle {
+            y: parent.height - 30px;
+            height: 30px;
+            background: @linear-gradient(180deg, #00000000 0%, #00000096 100%);
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                y: 12px;
+                height: 16px;
+                text: t.name;
+                font-size: 10px;
+                color: #ffffffeb;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if river && (t.selected || lit): Rectangle {
+            background: Theme.accent.with-alpha(0.35);
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+        if river && !t.selected && !lit && hovered: Rectangle {
+            background: #ffffff22;
+        }
+        if river && current && !t.selected && focused: Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.8);
+        }
+    }
+    if !river: Text {
+        x: 6px;
+        y: 6px + pic + 4px;
+        width: parent.width - 12px;
+        height: 18px;
+        text: t.name;
+        color: t.selected ? Theme.seltext : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A small button in the status bar (the views).
+component StatusButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> checked;
+    callback clicked();
+    width: 24px;
+    height: 20px;
+    border-radius: 4px;
+    background: checked ? Theme.accent.with-alpha(0.18) : touch.has-hover ? Theme.hover : transparent;
+    Text {
+        text: glyph;
+        font-family: Theme.icons;
+        font-size: 12px;
+        color: checked ? Theme.accent : Theme.dim;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { Tip.text = ""; root.clicked(); }
+        changed has-hover => { if !self.has-hover && Tip.text == root.tip { Tip.text = ""; } }
+    }
+    Timer {
+        interval: 700ms;
+        running: touch.has-hover && !touch.pressed && root.tip != "" && Tip.text == "";
+        triggered => {
+            Tip.text = root.tip;
+            Tip.x = root.absolute-position.x - 60px;
+            Tip.y = root.absolute-position.y - 30px;
         }
     }
 }
@@ -469,7 +620,19 @@ export component MainWindow inherits Window {
     in-out property <bool> address-editing;
     in-out property <[string]> completions;
     in-out property <int> completion-focus: -1;
-    property <length> row-h: 28px;
+    // the view: 0 list, 1 Thumbnails, 2 River; the icon size (the slider in the status bar)
+    in property <int> view-mode;
+    in-out property <float> icon-size: 16;
+    property <length> icon-px: icon-size * 1px;
+    property <length> row-h: max(28px, icon-px + 10px);
+    // Thumbnails and River: the tiles on screen, how tall all of them are, the square's side
+    in property <[TileData]> tiles;
+    in property <length> grid-h;
+    in property <length> pic-side: 96px;
+    in property <int> layout-gen;           // bumped when the tiles move (re-asks tile-rect)
+    in-out property <length> grid-y <=> grid.content-y;
+    out property <length> grid-vw: grid.visible-width;
+    out property <length> grid-vh: grid.visible-height;
     property <length> w-size: 90px;
     property <length> w-kind: 170px;
     property <length> w-date: 140px;
@@ -528,6 +691,15 @@ export component MainWindow inherits Window {
     callback address-typed(string);
     callback address-focus-changed();       // typing in the address bar began or ended
     callback sub-close();                   // Esc or Left in an open submenu
+    // views
+    callback view-mode-chosen(int);         // the status bar's buttons
+    callback icon-size-chosen(int);         // the slider (px)
+    callback icon-wheel(int);               // Ctrl+wheel: +1 / -1
+    pure callback tile-at(length, length) -> int;          // the tile at a point (content coordinates)
+    pure callback tile-rect(int, int) -> TileRect;         // tile i (and layout-gen)
+    callback grid-changed();                // scrolled or resized
+    callback grid-key(string, bool, bool);  // an arrow, Home, End, PageUp/Down: key, ctrl, shift
+    callback box-rect(length, length, length, length);     // the box (content coordinates)
 
     title: window-title;
     preferred-width: 1200px;
@@ -542,6 +714,15 @@ export component MainWindow inherits Window {
     // Scrolls the list just enough to show row i.
     public function show-row(i: int) {
         if i < 0 { return; }
+        if view-mode != 0 {
+            let r = root.tile-rect(i, layout-gen);
+            if r.y < -grid.content-y {
+                grid.content-y = -r.y;
+            } else if r.y + r.h > -grid.content-y + grid.visible-height {
+                grid.content-y = -(r.y + r.h - grid.visible-height);
+            }
+            return;
+        }
         if i * row-h < -list.content-y {
             list.content-y = -i * row-h;
         } else if (i + 1) * row-h > -list.content-y + list.visible-height {
@@ -551,6 +732,7 @@ export component MainWindow inherits Window {
 
     public function scroll-top() {
         list.content-y = 0;
+        grid.content-y = 0;
     }
 
     public function focus-list() {
@@ -625,7 +807,8 @@ export component MainWindow inherits Window {
 
     // Shift+F10 or the menu key: the menu opens under the current row
     function key-menu() {
-        let y = current >= 0 ? min(list.visible-height, max(0px, list.content-y + (current + 1) * row-h)) : 0px;
+        let y = current < 0 ? 0px : view-mode != 0 ? min(grid.visible-height, max(0px, scroll-y + root.tile-rect(current, layout-gen).y + root.tile-rect(current, layout-gen).h))
+            : min(list.visible-height, max(0px, list.content-y + (current + 1) * row-h));
         root.context-menu(current, mouse.absolute-position.x + 40px, mouse.absolute-position.y + y, true);
     }
 
@@ -634,7 +817,7 @@ export component MainWindow inherits Window {
         let lx = x - mouse.absolute-position.x;
         let ly = y - mouse.absolute-position.y;
         if lx < 0 || ly < 0 || lx > mouse.width || ly > mouse.height { return -2; }
-        let r = row-at(ly);
+        let r = item-at(lx, ly);
         return r >= 0 && rows[r].is-dir ? r : -1;
     }
 
@@ -682,7 +865,9 @@ export component MainWindow inherits Window {
 
     // ----- the mouse over the list
     property <length> name-col-w: list.visible-width - 8px - w-size - w-kind - w-date;
-    property <int> hover-row: mouse.has-hover && !dragging ? row-at(mouse.mouse-y) : -1;
+    property <int> hover-row: mouse.has-hover && !dragging ? item-at(mouse.mouse-x, mouse.mouse-y) : -1;
+    // how far the list (or the tiles) is scrolled: 0 or less
+    property <length> scroll-y: view-mode != 0 ? grid.content-y : list.content-y;
     property <bool> dragging;
     property <length> drag-x0;
     property <length> drag-y0;              // in list content coordinates
@@ -693,6 +878,12 @@ export component MainWindow inherits Window {
     property <bool> press-shift;
     property <bool> drag-started;           // a name is being dragged (Windows carries it)
 
+    // the row (list) or tile under a point of the list's area
+    function item-at(x: length, y: length) -> int {
+        if view-mode != 0 { return root.tile-at(x, y - grid.content-y); }
+        return row-at(y);
+    }
+
     function row-at(y: length) -> int {
         if y - list.content-y < 0 { return -1; }
         let r = floor((y - list.content-y) / row-h);
@@ -701,15 +892,23 @@ export component MainWindow inherits Window {
 
     // where row i's icon and name end (clicks beyond start a box instead)
     function name-end(i: int) -> length {
-        return 4px + 8px + 16px + 8px + min(rows[i].name-w, max(0px, name-col-w - 40px)) + 6px;
+        return 4px + 8px + icon-px + 8px + min(rows[i].name-w, max(0px, name-col-w - 40px)) + 6px;
     }
 
     function update-box() {
-        let y1 = mouse.mouse-y - list.content-y;
+        let y1 = mouse.mouse-y - scroll-y;
+        if view-mode != 0 {
+            root.box-rect(min(drag-x0, mouse.mouse-x), min(drag-y0, y1), max(drag-x0, mouse.mouse-x), max(drag-y0, y1));
+            return;
+        }
         root.box-rows(floor(min(drag-y0, y1) / row-h), floor(max(drag-y0, y1) / row-h));
     }
 
     function scroll-by(dy: length) {
+        if view-mode != 0 {
+            grid.content-y = max(-max(0px, grid.content-height - grid.visible-height), min(0px, grid.content-y + dy));
+            return;
+        }
         list.content-y = max(-max(0px, list.content-height - list.visible-height), min(0px, list.content-y + dy));
     }
 
@@ -933,7 +1132,7 @@ export component MainWindow inherits Window {
             Rectangle { height: 1px; background: Theme.border; }
 
             // column headers
-            Rectangle {
+            if root.view-mode == 0: Rectangle {
                 height: 28px;
                 HorizontalLayout {
                     padding-left: 4px;
@@ -958,6 +1157,16 @@ export component MainWindow inherits Window {
                         if e.text == "i" || e.text == "I" { root.menu-chosen("invert"); return accept; }
                         if e.text == "q" || e.text == "Q" { root.menu-chosen("quit"); return accept; }
                         if e.text == "f" || e.text == "F" { root.open-find(); return accept; }
+                    }
+                    if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
+                        if e.text == "6" || e.text == "^" { root.view-mode-chosen(0); return accept; }
+                        if e.text == "7" || e.text == "&" { root.view-mode-chosen(1); return accept; }
+                        if e.text == "8" || e.text == "*" { root.view-mode-chosen(2); return accept; }
+                    }
+                    if view-mode != 0 && !e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow
+                            || e.text == Key.RightArrow || e.text == Key.Home || e.text == Key.End || e.text == Key.PageUp || e.text == Key.PageDown) {
+                        root.grid-key(e.text, e.modifiers.control, e.modifiers.shift);
+                        return accept;
                     }
                     if e.modifiers.alt && !e.modifiers.control {
                         if e.text == Key.Home { root.menu-chosen("home"); return accept; }
@@ -999,7 +1208,7 @@ export component MainWindow inherits Window {
                     reject
                 }
                 list := ListView {
-                    visible: !root.loading;
+                    visible: !root.loading && root.view-mode == 0;
                     for r[i] in rows: Rectangle {
                         height: row-h;
                         Rectangle {
@@ -1019,8 +1228,9 @@ export component MainWindow inherits Window {
                                     spacing: 8px;
                                     Image {
                                         source: r.icon;
-                                        width: 16px;
-                                        height: 16px;
+                                        width: icon-px;
+                                        height: icon-px;
+                                        y: (parent.height - icon-px) / 2;
                                         image-fit: contain;
                                     }
                                     Text {
@@ -1045,6 +1255,27 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+                grid := ScrollView {
+                    x: list.x;
+                    y: list.y;
+                    width: list.width;
+                    height: list.height;
+                    visible: !root.loading && root.view-mode != 0;
+                    content-width: self.visible-width;
+                    content-height: max(root.grid-h, self.visible-height);
+                    changed visible-width => { root.grid-changed(); }
+                    changed visible-height => { root.grid-changed(); }
+                    changed content-y => { root.grid-changed(); }
+                    for t in root.tiles: Tile {
+                        t: t;
+                        river: root.view-mode == 2;
+                        pic: root.pic-side;
+                        current: t.index == root.current;
+                        hovered: t.index == root.hover-row;
+                        lit: t.index == root.drop-row;
+                        focused: keys.has-focus;
+                    }
+                }
                 if rows.length == 0 || root.loading: Text {
                     text: root.loading ? root.loading-text : root.filter != "" ? "No names contain “" + root.filter + "”" : root.empty-text;
                     color: Theme.dim;
@@ -1060,9 +1291,9 @@ export component MainWindow inherits Window {
                     clip: true;
                     if root.dragging: Rectangle {
                         x: min(root.drag-x0, mouse.mouse-x);
-                        y: min(root.drag-y0, mouse.mouse-y - list.content-y) + list.content-y;
+                        y: min(root.drag-y0, mouse.mouse-y - root.scroll-y) + root.scroll-y;
                         width: abs(mouse.mouse-x - root.drag-x0);
-                        height: abs(mouse.mouse-y - list.content-y - root.drag-y0);
+                        height: abs(mouse.mouse-y - root.scroll-y - root.drag-y0);
                         background: Theme.accent.with-alpha(0.14);
                         border-width: 1px;
                         border-color: Theme.accent.with-alpha(0.7);
@@ -1072,29 +1303,29 @@ export component MainWindow inherits Window {
                 mouse := TouchArea {
                     x: list.x;
                     y: list.y;
-                    width: list.visible-width;
-                    height: list.visible-height;
+                    width: root.view-mode != 0 ? grid.visible-width : list.visible-width;
+                    height: root.view-mode != 0 ? grid.visible-height : list.visible-height;
                     enabled: !root.loading;
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
-                            let r = row-at(self.mouse-y);
+                            let r = item-at(self.mouse-x, self.mouse-y);
                             if r >= 0 && rows[r].is-dir { root.open-row-in-tab(r); }
                         }
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
                             keys.focus();
-                            root.context-menu(row-at(self.mouse-y), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                            root.context-menu(item-at(self.mouse-x, self.mouse-y), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
                         }
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                             keys.focus();
                             root.drag-started = false;
-                            root.press-row = row-at(self.mouse-y);
-                            root.press-on-name = root.press-row >= 0 && self.mouse-x <= name-end(root.press-row);
+                            root.press-row = item-at(self.mouse-x, self.mouse-y);
+                            root.press-on-name = root.press-row >= 0 && (root.view-mode != 0 || self.mouse-x <= name-end(root.press-row));
                             root.press-ctrl = e.modifiers.control;
                             root.press-shift = e.modifiers.shift;
                             root.drag-x0 = self.mouse-x;
-                            root.drag-y0 = self.mouse-y - list.content-y;
+                            root.drag-y0 = self.mouse-y - root.scroll-y;
                             root.dragging = false;
                             root.press-deferred = false;
                             if root.press-on-name {
@@ -1124,13 +1355,13 @@ export component MainWindow inherits Window {
                     }
                     moved => {
                         if self.pressed && root.press-on-name && !root.drag-started
-                            && (abs(self.mouse-x - root.drag-x0) > 6px || abs(self.mouse-y - list.content-y - root.drag-y0) > 6px) {
+                            && (abs(self.mouse-x - root.drag-x0) > 6px || abs(self.mouse-y - root.scroll-y - root.drag-y0) > 6px) {
                             root.drag-started = true;
                             root.press-deferred = false;
                             root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                         if self.pressed && !root.press-on-name {
-                            if !root.dragging && (abs(self.mouse-x - root.drag-x0) > 4px || abs(self.mouse-y - list.content-y - root.drag-y0) > 4px) {
+                            if !root.dragging && (abs(self.mouse-x - root.drag-x0) > 4px || abs(self.mouse-y - root.scroll-y - root.drag-y0) > 4px) {
                                 root.dragging = true;
                                 root.box-start(root.press-ctrl);
                             }
@@ -1141,6 +1372,10 @@ export component MainWindow inherits Window {
                         if root.press-row >= 0 && !root.dragging { root.activate(root.press-row); }
                     }
                     scroll-event(e) => {
+                        if e.modifiers.control {
+                            if e.delta-y != 0 { root.icon-wheel(e.delta-y > 0 ? 1 : -1); }
+                            return accept;
+                        }
                         scroll-by(e.delta-y);
                         if root.dragging { update-box(); }
                         accept
@@ -1148,12 +1383,13 @@ export component MainWindow inherits Window {
                 }
                 // renaming in place: a box over the row's name
                 edit-box := Rectangle {
-                    property <length> row-y: list.y + list.content-y + root.edit-row * row-h;
+                    property <TileRect> tr: root.view-mode != 0 && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px };
+                    property <length> row-y: root.view-mode != 0 ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.edit-row * row-h + (row-h - 28px) / 2;
                     visible: root.edit-row >= 0 && row-y >= list.y - 2px && row-y < list.y + list.visible-height;
-                    x: list.x + 4px + 8px + 16px + 8px - 6px;
+                    x: root.view-mode != 0 ? list.x + tr.x + 4px : list.x + 4px + 8px + icon-px + 8px - 6px;
                     y: row-y + 2px;
-                    width: max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
-                    height: row-h - 4px;
+                    width: root.view-mode != 0 ? max(40px, tr.w - 8px) : max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
+                    height: 24px;
                     background: Theme.base;
                     border-width: 1px;
                     border-color: Theme.accent;
@@ -1184,7 +1420,7 @@ export component MainWindow inherits Window {
                     interval: 30ms;
                     running: root.dragging && (mouse.mouse-y < 24px || mouse.mouse-y > mouse.height - 24px);
                     triggered => {
-                        scroll-by(mouse.mouse-y < 24px ? row-h / 2 : -row-h / 2);
+                        scroll-by(mouse.mouse-y < 24px ? 14px : -14px);
                         update-box();
                     }
                 }
@@ -1286,6 +1522,34 @@ export component MainWindow inherits Window {
                         text: root.status-right;
                         color: Theme.dim;
                         vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        spacing: 2px;
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            StatusButton { glyph: "\u{E8FD}"; tip: "List (Ctrl+Shift+6)"; checked: root.view-mode == 0; clicked => { root.view-mode-chosen(0); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            StatusButton { glyph: "\u{F0E2}"; tip: "Thumbnails (Ctrl+Shift+7)"; checked: root.view-mode == 1; clicked => { root.view-mode-chosen(1); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            StatusButton { glyph: "\u{E8B9}"; tip: "River (photos) (Ctrl+Shift+8)"; checked: root.view-mode == 2; clicked => { root.view-mode-chosen(2); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Text { text: "□"; font-size: 9px; color: Theme.dim; vertical-alignment: center; }
+                        Slider {
+                            width: 100px;
+                            minimum: 16;
+                            maximum: 64;
+                            value <=> root.icon-size;
+                            changed(v) => { root.icon-size-chosen(round(v)); }
+                        }
+                        Text { text: "□"; font-size: 15px; color: Theme.dim; vertical-alignment: center; }
                     }
                 }
             }

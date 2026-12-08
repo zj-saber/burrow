@@ -104,6 +104,21 @@ impl Selection {
         self.base = if ctrl { self.sel.clone() } else { vec![false; self.sel.len()] };
     }
 
+    /// The box (Thumbnails, River) now crosses these rows.
+    pub fn box_items(&mut self, items: impl Iterator<Item = usize>) {
+        self.sel.clone_from(&self.base);
+        let mut first = None;
+        for k in items {
+            if k < self.sel.len() {
+                self.sel[k] = true;
+                first.get_or_insert(k);
+            }
+        }
+        if first.is_some() {
+            self.anchor = first;
+        }
+    }
+
     /// The box now crosses rows first..=last (none if first > last).
     pub fn box_rows(&mut self, first: i64, last: i64) {
         self.sel.clone_from(&self.base);

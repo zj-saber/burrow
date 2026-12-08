@@ -18,6 +18,8 @@ pub struct Entry {
     pub place: String,
     /// a folder whose size is known (Everything's), shown in the Size column
     pub sized: bool,
+    /// only in the cloud (OneDrive…): reading it would download it
+    pub cloud: bool,
 }
 
 impl Entry {
@@ -30,6 +32,7 @@ impl Entry {
             name_w: 0.0,
             place: String::new(),
             sized: false,
+            cloud: item.attrs & (0x1000 | 0x40000 | 0x400000) != 0,
             ext,
             is_dir,
             size: item.size,

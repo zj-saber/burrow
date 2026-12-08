@@ -252,6 +252,27 @@ def drag(hwnd, x0, y0, x1, y1):
     mouse(hwnd, 0x0202, x1, y1)
 
 
+def ctrl_wheel(hwnd, x, y, notches):
+    """Ctrl+wheel at a client point (+: away from you)."""
+    c = u32.MapVirtualKeyW(0x11, 0) << 16
+    pt = W.POINT(x, y); u32.ClientToScreen(hwnd, ctypes.byref(pt))
+    u32.PostMessageW(hwnd, 0x0100, 0x11, 1 | c)
+    mouse(hwnd, 0x0200, x, y, 8)
+    for _ in range(abs(notches)):                                      # one message a notch, as a wheel sends
+        u32.PostMessageW(hwnd, 0x020A, ((120 if notches > 0 else -120) & 0xFFFF) << 16 | 8, (pt.y << 16) | (pt.x & 0xFFFF))
+    u32.PostMessageW(hwnd, 0x0101, 0x11, 1 | c | (3 << 30))
+
+
+def tiles_of(p):
+    """name -> (x, y, w, h) of the tiles in the probe."""
+    out = {}
+    for part in p.get("tile_rects", "").split("|"):
+        if ":" in part:
+            name, r = part.rsplit(":", 1)
+            out[name] = tuple(int(v) for v in r.split(","))
+    return out
+
+
 def shift_key(hwnd, vk):
     scan = u32.MapVirtualKeyW(0x10, 0) << 16
     u32.PostMessageW(hwnd, 0x0100, 0x10, 1 | scan)
@@ -349,7 +370,8 @@ try:
         key(hwnd, 0x08)
         p = wait_probe(lambda p: p["folder"] == sandbox and p["current"] == "beta")
         check("probe: back in the sandbox with beta selected", p.get("current") == "beta", str(p.get("folder")))
-        check("a folder's size remembered from Everything shows", p.get("dir_sizes") == "alpha:123456" and p.get("sizes", "").startswith("121 KB||"), p.get("sizes"))
+        p = wait_probe(lambda p: p["dir_sizes"] == "alpha:123456")
+        check("a folder's size remembered from Everything shows", p.get("dir_sizes") == "alpha:123456" and p.get("sizes", "").startswith("121 KB||"), f"{p.get('dir_sizes')} / {p.get('sizes')}")
         check("probe: 8 items in natural order", p.get("names") == "alpha|beta|Gamma 9|Gamma 10|notes.txt|photo.jpg|report2.pdf|report10.pdf", p.get("names"))
 
         # the folder is watched: changes made elsewhere show up, the selection stays
@@ -697,8 +719,8 @@ try:
         p = wait_probe(lambda p: p["address_editing"] == "1")
         check("F4 makes it a text field", p.get("address_editing") == "1", p.get("address_editing"))
         type_text(hwnd, os.path.join(sandbox, "al"))
-        p = wait_probe(lambda p: p["completions"] != "")
-        check("typing suggests the folders it could go on to", p.get("completions") == os.path.join(sandbox, "alpha"), p.get("completions"))
+        p = wait_probe(lambda p: p["completions"] != "")                 # (as typed: a posted Shift can go missing here)
+        check("typing suggests the folders it could go on to", p.get("completions", "").lower() == os.path.join(sandbox, "alpha").lower(), p.get("completions"))
         key(hwnd, 0x28); key(hwnd, 0x0D)                               # Down, Enter
         p = wait_probe(lambda p: p["folder"] == alpha)
         check("Down picks one and Enter goes there", p.get("folder") == alpha and p.get("address_editing") == "0", p.get("folder"))
@@ -741,8 +763,8 @@ try:
         key(hwnd, 0x28); key(hwnd, 0x28); key(hwnd, 0x27)              # View
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...View has the bars", "toolbar*,menubar,fullscreen" in p.get("menu", ""), p.get("menu"))
-        for _ in range(3):
-            key(hwnd, 0x28)                                            # Show hidden files, Refresh, Toolbar
+        for _ in range(6):
+            key(hwnd, 0x28)                                            # Thumbnails, River, sidebar, hidden files, Refresh, Toolbar
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["toolbar"] == "0")
         check("View ▸ Toolbar hides the command bar", p.get("toolbar") == "0" and p.get("menu") == "", p.get("menu"))
@@ -785,6 +807,56 @@ try:
         key(hwnd, 0x1B)                                                # Esc: the folder again
         p = wait_probe(lambda p: p["searched"] == "0" and "alpha" in p["names"].split("|") and p["find_open"] == "0")
         check("Esc brings the folder back", p.get("filter") == "" and p.get("names", "").startswith("alpha|beta|"), p.get("names"))
+
+        # Thumbnails and River: pictures of a folder's photos (a wide one, a tall one, a square)
+        from PySide6.QtGui import QImage, QColor
+        pics = os.path.join(out, "rs_app_pics")
+        shutil.rmtree(pics, ignore_errors=True)
+        os.makedirs(os.path.join(pics, "sub"))
+        for name, w, h, col in (("wide.jpg", 400, 200, "#d04030"), ("tall.jpg", 200, 400, "#3070d0"), ("square.png", 300, 300, "#30a050")):
+            img = QImage(w, h, QImage.Format_RGB32); img.fill(QColor(col)); img.save(os.path.join(pics, name))
+        open(os.path.join(pics, "notes.txt"), "w").write("n")
+        go(hwnd, pics)
+        p = wait_probe(lambda p: p["folder"] == pics)
+        ctrl_shift_key(hwnd, ord("7"))                                 # Ctrl+Shift+7
+        p = wait_probe(lambda p: p["view"] == "thumbs" and p["tiles"] == "5")
+        check("Ctrl+Shift+7 shows Thumbnails", p.get("view") == "thumbs" and p.get("tiles") == "5", f"{p.get('view')} {p.get('tiles')}")
+        p = wait_probe(lambda p: p["thumbs_shown"] == "3", 8)
+        check("...with the photos' pictures (the others keep their icons)", p.get("thumbs_shown") == "3", p.get("thumbs_shown"))
+        tl = tiles_of(p)
+        check("...in a grid of equal tiles", len({r[2:] for r in tl.values()}) == 1 and tl.get("sub", (9, 9))[:2] == (4, 4), p.get("tile_rects"))
+        sq = tl.get("square.png", (0, 0, 0, 0))
+        click(hwnd, int((LIST_X + sq[0] + sq[2] / 2) * s), int((LIST_Y - 28 + sq[1] + sq[3] / 2) * s))
+        p = wait_probe(lambda p: p["selected"] == "square.png")
+        check("a click on a tile selects it", p.get("selected") == "square.png", p.get("selected"))
+        key(hwnd, 0x27)                                                # Right
+        p = wait_probe(lambda p: p["current"] == "tall.jpg")
+        check("Right moves to the next tile", p.get("current") == "tall.jpg" and p.get("selected") == "tall.jpg", p.get("current"))
+        key(hwnd, 0x24); key(hwnd, 0x0D)                               # Home, Enter: the folder opens
+        p = wait_probe(lambda p: p["folder"] == os.path.join(pics, "sub"))
+        check("Enter on a folder's tile opens it (still in Thumbnails)", p.get("folder") == os.path.join(pics, "sub") and p.get("view") == "thumbs", p.get("folder"))
+        key(hwnd, 0x25, alt=True)
+        p = wait_probe(lambda p: p["folder"] == pics)
+        ctrl_shift_key(hwnd, ord("8"))                                 # Ctrl+Shift+8: River
+        p = wait_probe(lambda p: p["view"] == "river" and abs(tiles_of(p).get("wide.jpg", (0, 0, 1, 1))[2] / tiles_of(p).get("wide.jpg", (0, 0, 1, 1))[3] - 2) < 0.1)
+        tl = tiles_of(p)
+        wide, tall = tl.get("wide.jpg", (0, 0, 1, 1)), tl.get("tall.jpg", (0, 0, 1, 1))
+        check("River: each picture as wide as its shape", p.get("view") == "river" and abs(wide[2] / wide[3] - 2) < 0.1 and abs(tall[2] / tall[3] - 0.5) < 0.1, p.get("tile_rects"))
+        h0 = wide[3]
+        ctrl_wheel(hwnd, int((LIST_X + 300) * s), int((LIST_Y + 100) * s), 2)
+        p = wait_probe(lambda p: p["icon_px"] == "24")
+        check("Ctrl+wheel makes them bigger", p.get("icon_px") == "24" and tiles_of(p).get("wide.jpg", (0, 0, 0, 0))[3] > h0, f"{p.get('icon_px')} {p.get('tile_rects')}")
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_river.png"))
+        ctrl_shift_key(hwnd, ord("7"))
+        p = wait_probe(lambda p: p["view"] == "thumbs" and p["thumbs_shown"] == "3")
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_thumbs.png"))
+        ctrl_wheel(hwnd, int((LIST_X + 300) * s), int((LIST_Y + 100) * s), -2)
+        p = wait_probe(lambda p: p["icon_px"] == "16")
+        ctrl_shift_key(hwnd, ord("6"))
+        p = wait_probe(lambda p: p["view"] == "list" and p["tiles"] == "0")
+        check("Ctrl+Shift+6 goes back to the list", p.get("view") == "list" and p.get("tiles") == "0" and p.get("icon_px") == "16", f"{p.get('view')} {p.get('icon_px')}")
+        key(hwnd, 0x25, alt=True)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
 
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))

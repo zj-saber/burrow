@@ -242,7 +242,26 @@ today's Python app use and test them meanwhile.
               `tests\rs_app.py` searches the subfolders with Ctrl+F, opens a folder found,
               clears with Esc, and shows a remembered folder size. Later parts: folder sizes
               in the Inspector (11).
-       9. [ ] Columns view, thumbnails and River views, icon size slider.
+       9. [ ] Columns view, thumbnails and River views, icon size slider. In two parts:
+          a. [x] Thumbnails, River, the icon size slider. The status bar has the view
+              buttons (List, Thumbnails, River; also in View ▾ and ☰ ▸ View; Ctrl+Shift+6,
+              7, 8) and the slider (16 to 64 px, Ctrl+wheel 4 px a notch; `icon_size`,
+              `ctrl_wheel_icon_size`): list rows grow with it, with Windows' 32 or 48 px
+              icons. Each tab keeps its view; new tabs open the last one chosen
+              (`view_mode`). Thumbnails: a grid of pictures with names; River: photos at
+              one height, each as wide as its picture, rows filled to the width exactly,
+              the shapes read from the files' headers (JPEG with its EXIF turn, PNG, GIF,
+              BMP, WebP) before any picture exists. Pictures: Windows' own thumbnails,
+              JPEGs on this computer decoded by the core; three threads, what's on screen
+              first, ~96 MB kept; never a cloud-only file's bytes. Only the tiles on screen
+              are handed to the window, so 100,000 photos scroll like a few. Clicks, the
+              box, Ctrl/Shift, arrows (up/down to the nearest tile), Page keys, Enter,
+              rename, drag and drop, search and the menus work as in the list. Tests: unit
+              tests for both layouts, the keys, the headers, shrinking; `tests\rs_app.py`
+              switches views by keys, waits for the pictures, clicks and moves among tiles,
+              opens a folder tile, checks River's shapes and Ctrl+wheel (renaming on a
+              tile and drag and drop from tiles are wired but not in the tests yet).
+          b. [ ] Columns view and its preview column.
        10. [ ] Column layouts, view presets, save view, mixed sorting.
        11. [ ] Inspector: details, images, text with syntax colors, folder contents,
                archives, PDF, media, EPUB, RAW; Quick Look; Office previews.
