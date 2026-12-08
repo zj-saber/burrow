@@ -300,3 +300,39 @@ pub fn local_time(unix: f64) -> String {
         format!("{:04}-{:02}-{:02} {:02}:{:02}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute)
     }
 }
+
+/// How wide each name is drawn in the list (logical pixels, the list's 12 px Segoe UI
+/// Variable), measured by Windows. Says whether a click lands on a name or beside it.
+pub fn name_widths<'a>(names: impl Iterator<Item = &'a str>) -> Vec<f32> {
+    const SCALE: i32 = 4; // measured at 4x for sub-pixel precision
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let mut lf: LOGFONTW = std::mem::zeroed();
+        lf.lfHeight = -12 * SCALE;
+        lf.lfWeight = 400;
+        for (i, c) in "Segoe UI Variable Text".encode_utf16().enumerate() {
+            lf.lfFaceName[i] = c;
+        }
+        let font = CreateFontIndirectW(&lf);
+        let old = SelectObject(dc, font);
+        let widths = names
+            .map(|n| {
+                let w: Vec<u16> = n.encode_utf16().collect();
+                let mut size: SIZE = std::mem::zeroed();
+                GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32, &mut size);
+                size.cx as f32 / SCALE as f32
+            })
+            .collect();
+        SelectObject(dc, old);
+        DeleteObject(font);
+        DeleteDC(dc);
+        widths
+    }
+}
+
+/// Free and total bytes on the drive holding `path` (may wait on a network drive).
+pub fn disk_space(path: &str) -> Option<(u64, u64)> {
+    let (mut free, mut total) = (0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(wide(path).as_ptr(), &mut free, &mut total, null_mut()) };
+    (ok != 0).then_some((free, total))
+}

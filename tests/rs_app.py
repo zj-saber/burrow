@@ -5,7 +5,7 @@ its window never appears on your screen or takes focus. Opens a sandbox folder u
 folder, Backspace goes back up (selecting the folder it came from), Alt+Left goes back.
 The window title tells where it is. Also times startup and saves a picture of the window
 to %TEMP%\\burrow-tests\\rs_app.png."""
-import ctypes, os, sys, time, shutil, struct
+import ctypes, os, sys, time, shutil, struct, random
 from ctypes import wintypes as W
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.stdout.reconfigure(encoding="utf-8")
@@ -110,12 +110,18 @@ def ctrl_key(hwnd, vk):
 def type_text(hwnd, text):
     """Each character as a key press with its WM_CHAR (winit reads the text from the WM_CHAR
     that follows a key-down)."""
+    sh = u32.MapVirtualKeyW(0x10, 0) << 16
     for ch in text:
-        vk = u32.VkKeyScanW(ch) & 0xFF
+        code = u32.VkKeyScanW(ch)
+        vk, shift = code & 0xFF, bool(code & 0x100)             # ":" is Shift+";" and so on
         scan = u32.MapVirtualKeyW(vk, 0) << 16
+        if shift:
+            u32.PostMessageW(hwnd, 0x0100, 0x10, 1 | sh)
         u32.PostMessageW(hwnd, 0x0100, vk, 1 | scan)
         u32.PostMessageW(hwnd, 0x0102, ord(ch), 1 | scan)
         u32.PostMessageW(hwnd, 0x0101, vk, 1 | scan | (3 << 30))
+        if shift:
+            u32.PostMessageW(hwnd, 0x0101, 0x10, 1 | sh | (3 << 30))
 
 
 def responsive(hwnd, ms=500):
@@ -150,6 +156,66 @@ def go(hwnd, path):
     key(hwnd, 0x73); time.sleep(0.1)
     type_text(hwnd, path); time.sleep(0.1)
     key(hwnd, 0x0D)
+
+
+u32.GetDpiForWindow.argtypes = [W.HWND]
+u32.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
+# the list's layout (logical px, as in app/ui/main.slint): sidebar 230 + 1, nav bar 48 + 1,
+# column headers 28, rows 28 high; the Size/Type/Date columns are 90/170/140 wide
+LIST_X, LIST_Y, ROW_H = 231, 77, 28
+
+
+def scale(hwnd):
+    """The app's own scale (it opens 1200 logical px wide); on an invisible desktop it can
+    differ from the screen's DPI."""
+    r = W.RECT(); u32.GetClientRect(hwnd, ctypes.byref(r))
+    return r.right / 1200
+
+
+def row_y(hwnd, i):
+    return int((LIST_Y + i * ROW_H + ROW_H / 2) * scale(hwnd))
+
+
+def name_x(hwnd):
+    return int((LIST_X + 4 + 8 + 16 + 8 + 6) * scale(hwnd))      # on a name's first letters
+
+
+def beside_x(hwnd):
+    r = W.RECT(); u32.GetClientRect(hwnd, ctypes.byref(r))
+    return r.right - int((140 + 85) * scale(hwnd))                # in the Type column
+
+
+def mouse(hwnd, msg, x, y, flags=0):
+    u32.PostMessageW(hwnd, msg, flags, (y << 16) | (x & 0xFFFF))
+
+
+def click(hwnd, x, y, ctrl=False, shift=False):
+    mods = (8 if ctrl else 0) | (4 if shift else 0)
+    for vk, on in ((0x11, ctrl), (0x10, shift)):
+        if on:
+            u32.PostMessageW(hwnd, 0x0100, vk, 1 | (u32.MapVirtualKeyW(vk, 0) << 16))
+    mouse(hwnd, 0x0200, x, y, mods)
+    mouse(hwnd, 0x0201, x, y, mods | 1)
+    mouse(hwnd, 0x0202, x, y, mods)
+    for vk, on in ((0x11, ctrl), (0x10, shift)):
+        if on:
+            u32.PostMessageW(hwnd, 0x0101, vk, 1 | (u32.MapVirtualKeyW(vk, 0) << 16) | (3 << 30))
+
+
+def drag(hwnd, x0, y0, x1, y1):
+    mouse(hwnd, 0x0200, x0, y0)
+    mouse(hwnd, 0x0201, x0, y0, 1)
+    for k in range(1, 9):
+        mouse(hwnd, 0x0200, x0 + (x1 - x0) * k // 8, y0 + (y1 - y0) * k // 8, 1)
+        time.sleep(0.02)
+    mouse(hwnd, 0x0202, x1, y1)
+
+
+def shift_key(hwnd, vk):
+    scan = u32.MapVirtualKeyW(0x10, 0) << 16
+    u32.PostMessageW(hwnd, 0x0100, 0x10, 1 | scan)
+    key(hwnd, vk)
+    u32.PostMessageW(hwnd, 0x0101, 0x10, 1 | scan | (3 << 30))
 
 
 def snapshot(hwnd, path):
@@ -247,7 +313,8 @@ try:
         check("Ctrl+H again hides them", "secret.txt" not in p.get("names", "").split("|") and p.get("hidden") == "0")
 
         # a folder that never answers
-        go(hwnd, r"\\192.0.2.1\share")
+        # a new address each run, so Windows can't already know it's unreachable
+        go(hwnd, r'\\192.0.2.' + str(random.randint(1, 254)) + r'\share' + str(os.getpid()))
         time.sleep(0.5)
         check("the window keeps answering while a folder hangs", responsive(hwnd), "")
         # Windows may hang on the share for many seconds, or (if it already knows it's
@@ -256,12 +323,19 @@ try:
         check("...and the list says it's loading (or the share failed quickly)",
               p.get("loading") == "1" or p.get("status", "").startswith("Can't "),
               "(loading)" if p.get("loading") == "1" else repr(p.get("status")))
+        # Backspace (up) while the share hangs: going up must win, and the share mustn't
+        # take over when it finally answers or fails
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == out)
+        check("going somewhere else meanwhile wins", p.get("folder") == out and p.get("loading") == "0", str(p.get("folder")))
+        check("...with the folder it came from selected", p.get("current") == "rs_app_sandbox", p.get("current"))
+        check("...and its title", wait_title(hwnd, "burrow-tests — Burrow"), repr(title(hwnd)))
+        key(hwnd, 0x0D)                                                # back into the sandbox
+        p = wait_probe(lambda p: p["folder"] == sandbox)
         alpha = os.path.join(sandbox, "alpha")
-        go(hwnd, alpha)
+        key(hwnd, 0x24); key(hwnd, 0x0D)                               # Home, Enter: alpha
         p = wait_probe(lambda p: p["folder"] == alpha)
-        check("opening another folder meanwhile wins", p.get("folder") == alpha and p.get("loading") == "0", str(p.get("folder")))
-        check("...showing its contents", p.get("names") == "inner", p.get("names"))
-        check("...and its title", wait_title(hwnd, "alpha — Burrow"), repr(title(hwnd)))
+        check("...then into alpha", p.get("folder") == alpha and p.get("names") == "inner", p.get("names"))
 
         # the open folder is deleted
         inner = os.path.join(alpha, "inner")
@@ -271,7 +345,88 @@ try:
         shutil.rmtree(inner)
         p = wait_probe(lambda p: p["folder"] == alpha, 4.0)
         check("a folder deleted while open moves the window to its parent", p.get("folder") == alpha, str(p.get("folder")))
-        check("the hung folder never took over", probe().get("folder") == alpha and title(hwnd) == "alpha — Burrow", repr(title(hwnd)))
+        check("the hung share never took over", probe().get("folder") == alpha and title(hwnd) == "alpha — Burrow", repr(title(hwnd)))
+        # ----- selection, type to filter, status bar (part 8.3)
+        key(hwnd, 0x08)                                                # up from alpha
+        rows = "alpha|beta|delta|Gamma 9|Gamma 10|added.txt|notes.txt|report2.pdf|report10.pdf"
+        p = wait_probe(lambda p: p["folder"] == sandbox and p["names"] == rows)
+        check("back in the sandbox: 9 rows", p.get("names") == rows, p.get("names"))
+        check("alpha (where it came from) is selected", p.get("selected") == "alpha", p.get("selected"))
+        check("status counts the items", p.get("status", "").startswith("9 items") and "1 selected" in p.get("status", ""), repr(p.get("status")))
+        check("status shows the drive's free space", " free of " in p.get("status_right", ""), repr(p.get("status_right")))
+        nx, bx = name_x(hwnd), beside_x(hwnd)
+        click(hwnd, nx, row_y(hwnd, 6))
+        p = wait_probe(lambda p: p["selected"] == "notes.txt")
+        check("a click on a name selects it", p.get("selected") == "notes.txt" and p.get("current") == "notes.txt", p.get("selected"))
+        click(hwnd, nx, row_y(hwnd, 8), ctrl=True)
+        p = wait_probe(lambda p: p["selected"] == "notes.txt|report10.pdf")
+        check("Ctrl+click adds one", p.get("selected") == "notes.txt|report10.pdf", p.get("selected"))
+        check("...and the status bar says how many and how big", "2 selected · 5 B" in p.get("status", ""), repr(p.get("status")))
+        click(hwnd, nx, row_y(hwnd, 6), ctrl=True)
+        p = wait_probe(lambda p: p["selected"] == "report10.pdf")
+        check("Ctrl+click on a selected one removes it", p.get("selected") == "report10.pdf", p.get("selected"))
+        click(hwnd, nx, row_y(hwnd, 8), ctrl=True)                    # report10 again: the anchor
+        click(hwnd, nx, row_y(hwnd, 5), shift=True)
+        p = wait_probe(lambda p: p["selected"] == "added.txt|notes.txt|report2.pdf|report10.pdf")
+        check("Shift+click selects the range from the last click", p.get("selected") == "added.txt|notes.txt|report2.pdf|report10.pdf", p.get("selected"))
+        click(hwnd, bx, row_y(hwnd, 1))
+        p = wait_probe(lambda p: p["selected"] == "beta")
+        check("a click beside a name selects that row", p.get("selected") == "beta", p.get("selected"))
+        click(hwnd, bx, row_y(hwnd, 14))
+        p = wait_probe(lambda p: p["selected"] == "")
+        check("a click on empty space below the rows clears the selection", p.get("selected") == "", p.get("selected"))
+        drag(hwnd, bx, row_y(hwnd, 2) - 6, bx - 120, row_y(hwnd, 5) + 4)
+        p = wait_probe(lambda p: p["selected"] == "delta|Gamma 9|Gamma 10|added.txt")
+        check("dragging a box from beside the names selects the rows it crosses", p.get("selected") == "delta|Gamma 9|Gamma 10|added.txt", p.get("selected"))
+        drag(hwnd, nx, row_y(hwnd, 7), nx, row_y(hwnd, 8))
+        p = wait_probe(lambda p: p["selected"] == "report2.pdf", 1.0)
+        check("dragging from a name draws no box (it selects that name)", p.get("selected") == "report2.pdf", p.get("selected"))
+        key(hwnd, 0x24)                                                # Home
+        shift_key(hwnd, 0x28); shift_key(hwnd, 0x28)                   # Shift+Down twice
+        p = wait_probe(lambda p: p["selected"] == "alpha|beta|delta")
+        check("Shift+Down extends the selection", p.get("selected") == "alpha|beta|delta" and p.get("current") == "delta", p.get("selected"))
+        ctrl_key(hwnd, ord("A"))
+        p = wait_probe(lambda p: p["selected"] == rows)
+        check("Ctrl+A selects everything", p.get("selected") == rows and "9 selected" in p.get("status", ""), repr(p.get("status")))
+
+        type_text(hwnd, "rep")
+        p = wait_probe(lambda p: p["filter"] == "rep" and p["names"] == "report2.pdf|report10.pdf")
+        check("typing filters the list by name", p.get("names") == "report2.pdf|report10.pdf", p.get("names"))
+        check("...the first match is selected", p.get("selected") == "report2.pdf", p.get("selected"))
+        check("...and the status bar says it's filtered", p.get("status", "").startswith("2 of 9 items (filtered)"), repr(p.get("status")))
+        type_text(hwnd, "ort1")
+        p = wait_probe(lambda p: p["names"] == "report10.pdf")
+        check("more letters narrow it down", p.get("names") == "report10.pdf" and p.get("filter") == "report1", p.get("filter"))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["filter"] == "report")
+        check("Backspace removes a letter (and doesn't go up)", p.get("filter") == "report" and p.get("folder") == sandbox and p.get("names") == "report2.pdf|report10.pdf", p.get("names"))
+        check("...keeping the current row", p.get("current") == "report10.pdf", p.get("current"))
+        type_text(hwnd, "zzz")
+        p = wait_probe(lambda p: p["filter"] == "reportzzz")
+        check("a filter nothing matches leaves the list empty", p.get("items") == "0", p.get("items"))
+        key(hwnd, 0x1B)                                                # Esc
+        p = wait_probe(lambda p: p["filter"] == "" and p["names"] == rows)
+        check("Esc clears the filter", p.get("filter") == "" and p.get("names") == rows, p.get("names"))
+        type_text(hwnd, "gam")
+        p = wait_probe(lambda p: p["filter"] == "gam")
+        key(hwnd, 0x28); key(hwnd, 0x0D)                               # Down, Enter: "Gamma 10"
+        gamma = os.path.join(sandbox, "Gamma 10")
+        p = wait_probe(lambda p: p["folder"] == gamma)
+        check("Enter in a filtered list opens the chosen folder", p.get("folder") == gamma, str(p.get("folder")))
+        check("...and the filter doesn't follow into it", p.get("filter") == "", repr(p.get("filter")))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        y1 = row_y(hwnd, 1)
+        for msg, flags in ((0x0200, 0), (0x0201, 1), (0x0202, 0), (0x0201, 1), (0x0202, 0)):
+            mouse(hwnd, msg, nx, y1, flags)                            # (Slint clicks where the mouse last moved)
+            time.sleep(0.04)
+        p = wait_probe(lambda p: p["folder"] == os.path.join(sandbox, "beta"))
+        check("a double-click opens a folder", p.get("folder") == os.path.join(sandbox, "beta"), str(p.get("folder")))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        click(hwnd, bx, row_y(hwnd, 14))
+        drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))
+        time.sleep(0.3)
         pic = os.path.join(out, "rs_app.png")
         check("picture of the window saved", snapshot(hwnd, pic), pic)
     code = W.DWORD(); k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))

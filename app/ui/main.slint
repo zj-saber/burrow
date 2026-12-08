@@ -9,6 +9,8 @@ export struct RowData {
     modified: string,
     icon: image,
     is-dir: bool,
+    selected: bool,
+    name-w: length,
 }
 
 export struct PlaceData {
@@ -163,6 +165,9 @@ export component MainWindow inherits Window {
     in property <bool> can-forward;
     in property <bool> can-up;
     in property <string> status;
+    in property <string> status-right;
+    in property <string> filter;
+    out property <bool> address-focused: address-edit.has-focus;
     in property <string> empty-text: "This folder is empty";
     in property <bool> loading;
     in property <string> loading-text;
@@ -179,6 +184,18 @@ export component MainWindow inherits Window {
     callback activate(int);
     callback sort-by(int);
     callback toggle-hidden();
+    // selection (rows by index in the list as shown)
+    callback click(int, bool, bool);        // row, ctrl, shift
+    callback moved(int, bool, bool);        // keyboard moved the current row: row, ctrl, shift
+    callback clear-selection();
+    callback toggle(int);
+    callback select-all();
+    callback box-start(bool);               // ctrl
+    callback box-rows(int, int);            // first, last row the box crosses
+    // type to filter
+    callback typed(string) -> bool;
+    callback filter-back();
+    callback clear-filter();
 
     title: window-title;
     preferred-width: 1200px;
@@ -208,14 +225,47 @@ export component MainWindow inherits Window {
         keys.focus();
     }
 
-    function move-to(i: int) {
+    function move-to(i: int, ctrl: bool, shift: bool) {
         if rows.length == 0 { return; }
         current = max(0, min(rows.length - 1, i));
         show-row(current);
+        root.moved(current, ctrl, shift);
     }
 
     function nav(forward: bool) {
         if forward { root.forward(); } else { root.back(); }
+    }
+
+    // ----- the mouse over the list
+    property <length> name-col-w: list.visible-width - 8px - w-size - w-kind - w-date;
+    property <int> hover-row: mouse.has-hover && !dragging ? row-at(mouse.mouse-y) : -1;
+    property <bool> dragging;
+    property <length> drag-x0;
+    property <length> drag-y0;              // in list content coordinates
+    property <int> press-row: -1;
+    property <bool> press-on-name;
+    property <bool> press-deferred;         // pressed a selected name: decide on release
+    property <bool> press-ctrl;
+    property <bool> press-shift;
+
+    function row-at(y: length) -> int {
+        if y - list.content-y < 0 { return -1; }
+        let r = floor((y - list.content-y) / row-h);
+        return r < rows.length ? r : -1;
+    }
+
+    // where row i's icon and name end (clicks beyond start a box instead)
+    function name-end(i: int) -> length {
+        return 4px + 8px + 16px + 8px + min(rows[i].name-w, max(0px, name-col-w - 40px)) + 6px;
+    }
+
+    function update-box() {
+        let y1 = mouse.mouse-y - list.content-y;
+        root.box-rows(floor(min(drag-y0, y1) / row-h), floor(max(drag-y0, y1) / row-h));
+    }
+
+    function scroll-by(dy: length) {
+        list.content-y = max(-max(0px, list.content-height - list.visible-height), min(0px, list.content-y + dy));
     }
 
     HorizontalLayout {
@@ -249,7 +299,7 @@ export component MainWindow inherits Window {
         }
         Rectangle { width: 1px; background: Theme.border; }
 
-        // ----- address bar, list, status
+        // ----- address bar, list, filter, status
         VerticalLayout {
             Rectangle {
                 height: 48px;
@@ -289,44 +339,39 @@ export component MainWindow inherits Window {
                     if e.modifiers.alt && e.text == Key.LeftArrow { root.back(); return accept; }
                     if e.modifiers.alt && e.text == Key.RightArrow { root.forward(); return accept; }
                     if e.modifiers.alt && e.text == Key.UpArrow { root.up(); return accept; }
-                    if e.text == Key.UpArrow { move-to(current - 1); return accept; }
-                    if e.text == Key.DownArrow { move-to(current + 1); return accept; }
-                    if e.text == Key.Home { move-to(0); return accept; }
-                    if e.text == Key.End { move-to(rows.length - 1); return accept; }
-                    if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1)); return accept; }
-                    if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1)); return accept; }
+                    if e.text == Key.UpArrow { move-to(current - 1, e.modifiers.control, e.modifiers.shift); return accept; }
+                    if e.text == Key.DownArrow { move-to(current + 1, e.modifiers.control, e.modifiers.shift); return accept; }
+                    if e.text == Key.Home { move-to(0, e.modifiers.control, e.modifiers.shift); return accept; }
+                    if e.text == Key.End { move-to(rows.length - 1, e.modifiers.control, e.modifiers.shift); return accept; }
+                    if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
+                    if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
-                    if e.text == Key.Backspace { root.up(); return accept; }
+                    if e.text == Key.Escape { if root.filter != "" { root.clear-filter(); } return accept; }
+                    if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
                     if e.text == Key.F5 { root.refresh(); return accept; }
                     if e.modifiers.control && (e.text == "h" || e.text == "H") { root.toggle-hidden(); return accept; }
-                    if e.text == Key.F4 || (e.modifiers.control && e.text == "l") || (e.modifiers.alt && e.text == "d") {
+                    if e.modifiers.control && (e.text == "a" || e.text == "A") { root.select-all(); return accept; }
+                    if e.modifiers.control && e.text == " " { if current >= 0 { root.toggle(current); } return accept; }
+                    if e.text == Key.F4 || (e.modifiers.control && (e.text == "l" || e.text == "L")) || (e.modifiers.alt && (e.text == "d" || e.text == "D")) {
                         address-edit.focus();
                         address-edit.select-all();
                         return accept;
                     }
+                    if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.typed(e.text) { return accept; }
                     reject
                 }
                 list := ListView {
                     visible: !root.loading;
                     for r[i] in rows: Rectangle {
                         height: row-h;
-                        row-touch := TouchArea {
-                            clicked => {
-                                root.current = i;
-                                keys.focus();
-                            }
-                            double-clicked => { root.activate(i); }
-                            pointer-event(e) => {
-                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
-                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
-                            }
-                        }
                         Rectangle {
                             x: 4px;
                             width: parent.width - 8px;
                             border-radius: 5px;
-                            background: i == root.current ? (keys.has-focus ? Theme.select : Theme.select-inactive)
-                                : row-touch.has-hover ? Theme.hover : transparent;
+                            background: r.selected ? (keys.has-focus ? Theme.select : Theme.select-inactive)
+                                : i == root.hover-row ? Theme.hover : transparent;
+                            border-width: i == root.current && !r.selected && keys.has-focus ? 1px : 0px;
+                            border-color: Theme.accent.with-alpha(0.6);
                             HorizontalLayout {
                                 HorizontalLayout {
                                     horizontal-stretch: 1;
@@ -341,7 +386,7 @@ export component MainWindow inherits Window {
                                     }
                                     Text {
                                         text: r.name;
-                                        color: i == root.current ? Theme.seltext : Theme.text;
+                                        color: r.selected ? Theme.seltext : Theme.text;
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
@@ -354,10 +399,128 @@ export component MainWindow inherits Window {
                     }
                 }
                 if rows.length == 0 || root.loading: Text {
-                    text: root.loading ? root.loading-text : root.empty-text;
+                    text: root.loading ? root.loading-text : root.filter != "" ? "No names contain “" + root.filter + "”" : root.empty-text;
                     color: Theme.dim;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                }
+                // the drag box
+                Rectangle {
+                    x: list.x;
+                    y: list.y;
+                    width: list.visible-width;
+                    height: list.visible-height;
+                    clip: true;
+                    if root.dragging: Rectangle {
+                        x: min(root.drag-x0, mouse.mouse-x);
+                        y: min(root.drag-y0, mouse.mouse-y - list.content-y) + list.content-y;
+                        width: abs(mouse.mouse-x - root.drag-x0);
+                        height: abs(mouse.mouse-y - list.content-y - root.drag-y0);
+                        background: Theme.accent.with-alpha(0.14);
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.7);
+                    }
+                }
+                // one layer takes the list's mouse input (the scroll bar stays free)
+                mouse := TouchArea {
+                    x: list.x;
+                    y: list.y;
+                    width: list.visible-width;
+                    height: list.visible-height;
+                    enabled: !root.loading;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            keys.focus();
+                            root.press-row = row-at(self.mouse-y);
+                            root.press-on-name = root.press-row >= 0 && self.mouse-x <= name-end(root.press-row);
+                            root.press-ctrl = e.modifiers.control;
+                            root.press-shift = e.modifiers.shift;
+                            root.drag-x0 = self.mouse-x;
+                            root.drag-y0 = self.mouse-y - list.content-y;
+                            root.dragging = false;
+                            root.press-deferred = false;
+                            if root.press-on-name {
+                                root.current = root.press-row;
+                                if root.press-ctrl || root.press-shift || !rows[root.press-row].selected {
+                                    root.click(root.press-row, root.press-ctrl, root.press-shift);
+                                } else {
+                                    root.press-deferred = true;
+                                }
+                            }
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                            if root.dragging {
+                                root.dragging = false;
+                            } else if root.press-on-name {
+                                if root.press-deferred { root.click(root.press-row, false, false); }
+                            } else if root.press-row >= 0 {
+                                root.current = root.press-row;
+                                root.click(root.press-row, root.press-ctrl, root.press-shift);
+                            } else if !root.press-ctrl {
+                                root.clear-selection();
+                            }
+                            root.press-deferred = false;
+                        }
+                    }
+                    moved => {
+                        if self.pressed && !root.press-on-name {
+                            if !root.dragging && (abs(self.mouse-x - root.drag-x0) > 4px || abs(self.mouse-y - list.content-y - root.drag-y0) > 4px) {
+                                root.dragging = true;
+                                root.box-start(root.press-ctrl);
+                            }
+                            if root.dragging { update-box(); }
+                        }
+                    }
+                    double-clicked => {
+                        if root.press-row >= 0 && !root.dragging { root.activate(root.press-row); }
+                    }
+                    scroll-event(e) => {
+                        scroll-by(e.delta-y);
+                        if root.dragging { update-box(); }
+                        accept
+                    }
+                }
+                // dragging the box against the top or bottom edge scrolls the list
+                Timer {
+                    interval: 30ms;
+                    running: root.dragging && (mouse.mouse-y < 24px || mouse.mouse-y > mouse.height - 24px);
+                    triggered => {
+                        scroll-by(mouse.mouse-y < 24px ? row-h / 2 : -row-h / 2);
+                        update-box();
+                    }
+                }
+            }
+
+            // type-to-filter bar
+            if root.filter != "": Rectangle {
+                height: 32px;
+                background: Theme.window;
+                Rectangle { y: 0; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: "\u{E71C}";
+                        font-family: Theme.icons;
+                        font-size: 12px;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.filter;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Backspace removes a letter · Esc clears";
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                    }
                 }
             }
 
@@ -365,13 +528,22 @@ export component MainWindow inherits Window {
             Rectangle {
                 height: 26px;
                 background: Theme.window;
-                Text {
-                    x: 12px;
-                    text: root.status;
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    width: parent.width - 24px;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Text {
+                        text: root.status;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.status-right;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }

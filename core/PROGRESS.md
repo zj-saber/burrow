@@ -24,7 +24,7 @@ today's Python app use and test them meanwhile.
   pointer + length, results in buffers freed with `burrow_core_free`. Bump `ABI` in both
   `lib.rs` and `fastcore.py` when a signature changes.
 - Build tools: `tools/rust_env.ps1` (Rust's own LLVM dlltool and rust-lld, short target
-  folders), used by `appuild.ps1` and `protouild.ps1`.
+  folders), used by `app\build.ps1` and `proto\build.ps1`.
 - Tests: `tests/rust_core.py` (the library and the fallbacks), `tests/rust_listing.py`
   (Rust and Python folder listings identical, and timings), `tests/exe_hidden.py` (the
   built exe on an invisible desktop: starts, loads the core, no crash). Run the suite with
@@ -117,9 +117,8 @@ today's Python app use and test them meanwhile.
               F5, mouse side buttons), details list (Windows icons and type names cached
               per extension, name/size/type/modified, folders first, natural sort, click a
               header to sort), Enter/double-click opens, Up selects the folder you came
-              from, light/dark from Windows. `appuild.ps1` builds, `appuild.ps1 test`
-              runs the unit tests (sorting, sizes, paths, history); `tests
-s_app.py` drives
+              from, light/dark from Windows. `app\build.ps1` builds, `app\build.ps1 test`
+              runs the unit tests (sorting, sizes, paths, history); `tests\rs_app.py` drives
               the real window on an invisible desktop with posted keys. Measured (busy PC,
               same run): ready in 130 ms (today's Burrow 674 ms), 15 MB private; 100k files
               322 ms vs 603 ms, 72 vs 141 MB. The extra ~75 ms over the bare Slint prototype
@@ -134,7 +133,20 @@ s_app.py` drives
               folder deleted while open moves to its nearest parent. Ctrl+H shows hidden
               files. `BURROW_PROBE=<file>` makes the app write what it shows, for tests.
               Ready for input in ~115 ms even on 100k files (the list follows); idle CPU 0.
-       3. [ ] Selection (Ctrl/Shift, drag a box), type to filter, status bar.
+       3. [x] Selection with Explorer's rules: click, Ctrl+click toggles, Shift+click
+              selects from the anchor, Ctrl+Shift adds the range; arrows, Home/End and
+              PgUp/PgDn move (Shift extends, Ctrl only moves, Ctrl+Space toggles), Ctrl+A.
+              A box dragged from beside the names (or from empty space) selects the rows
+              it crosses, Ctrl+drag adds, and the list scrolls when the box nears an edge;
+              clicking empty space clears. Typing filters the list (Backspace removes a
+              letter, Esc clears); Enter opens every selected file (15 at most, with a
+              message) and the first folder. Status bar: items, "N of M (filtered)",
+              selected count and size, hidden files shown, free space on the right;
+              messages fade after 6 s. A failing slow load no longer overwrites the
+              address bar while you type in it. Unit tests cover the selection rules;
+              `tests\rs_app.py` clicks, Ctrl/Shift-clicks, drags boxes, filters and
+              double-clicks on the invisible desktop (4 runs in a row, all OK). Still
+              ~115 ms to ready on 100k files, idle CPU 0.
        4. [ ] Tabs: new, close, reopen, middle-click, restore at start; settings file.
        5. [ ] File operations: cut/copy/paste (Explorer's clipboard), delete and permanent
               delete, rename in place, new folder/text file, progress pill, TeraCopy.

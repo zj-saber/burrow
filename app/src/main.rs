@@ -7,16 +7,18 @@
 #![windows_subsystem = "windows"]
 
 mod folder;
+mod selection;
 mod shell;
 mod watch;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 use burrow_core::listing::{self, ListError};
 use folder::{Column, Entry, History};
+use selection::Selection;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 slint::include_modules!();
@@ -25,6 +27,10 @@ slint::include_modules!();
 const LOADING_AFTER: Duration = Duration::from_millis(200);
 /// Changes in the open folder are gathered for this long, then it's read once.
 const REFRESH_EVERY: Duration = Duration::from_millis(250);
+/// How long a message stays in the status bar before the counts come back.
+const MESSAGE_FOR: Duration = Duration::from_secs(6);
+/// Opening more files than this at once needs a smaller selection (as Explorer asks).
+const OPEN_AT_ONCE: usize = 15;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Undo {
@@ -33,9 +39,22 @@ enum Undo {
     Forward,
 }
 
+/// What to select once a folder shows: names (lower-case), and which one is current.
+#[derive(Default, Clone)]
+struct Keep {
+    current: Option<String>,
+    selected: HashSet<String>,
+}
+
+impl Keep {
+    fn one(name: &str) -> Keep {
+        Keep { current: Some(name.to_lowercase()), selected: HashSet::from([name.to_lowercase()]) }
+    }
+}
+
 struct Pending {
     path: String,
-    select: Option<String>,
+    keep: Keep,
     record: bool,
     undo: Undo,
     /// re-reading the open folder (F5, a change, hidden files): keeps the scroll position
@@ -43,7 +62,7 @@ struct Pending {
 }
 
 enum Loaded {
-    Folder(Vec<Entry>),
+    Folder(Vec<Entry>, Option<(u64, u64)>),
     File,
     Missing,
     Error(String),
@@ -52,18 +71,26 @@ enum Loaded {
 struct State {
     ui: slint::Weak<MainWindow>,
     folder: String,
+    /// every entry of the folder, sorted
     entries: Vec<Entry>,
+    /// the entries shown (filtered), as indexes into `entries`; row i of the list is view[i]
+    view: Vec<usize>,
+    sel: Selection,
+    filter: String,
     rows: Rc<VecModel<RowData>>,
     images: HashMap<String, slint::Image>,
     history: History,
     sort_col: Column,
     sort_asc: bool,
     show_hidden: bool,
+    space: Option<(u64, u64)>,
+    message: Option<String>,
     generation: u64,
     pending: Option<Pending>,
     watcher: Option<(String, watch::Watcher)>,
     loading_timer: Timer,
     refresh_timer: Timer,
+    message_timer: Timer,
 }
 
 thread_local! {
@@ -81,21 +108,25 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
     })
 }
 
-/// Reads a folder (on a background thread). Type names and icons for its kinds are looked up
-/// here too, so the window thread only copies pixels it already has.
+/// Reads a folder (on a background thread). Type names, icons and name widths are worked out
+/// here too, so the window thread only copies what it's given.
 fn load(path: &str, show_hidden: bool, col: Column, asc: bool) -> Loaded {
     match listing::list_dir(path, show_hidden) {
         Ok(items) => {
             let kinds = &shell::KINDS;
             let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| kinds.type_name(ext, dir))).collect();
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             for e in &entries {
                 if seen.insert(shell::icon_key(&e.ext, e.is_dir)) {
                     kinds.icon(&e.ext, e.is_dir);
                 }
             }
+            let widths = shell::name_widths(entries.iter().map(|e| e.name.as_str()));
+            for (e, w) in entries.iter_mut().zip(widths) {
+                e.name_w = w;
+            }
             folder::sort(&mut entries, col, asc);
-            Loaded::Folder(entries)
+            Loaded::Folder(entries, shell::disk_space(path))
         }
         Err(e) => {
             let p = std::path::Path::new(path);
@@ -114,7 +145,7 @@ fn load(path: &str, show_hidden: bool, col: Column, asc: bool) -> Loaded {
 }
 
 /// Asks for a folder; the answer arrives in `loaded`.
-fn request(path: String, select: Option<String>, record: bool, undo: Undo, refresh: bool) {
+fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
     let (generation, hidden, col, asc) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;
@@ -131,7 +162,7 @@ fn request(path: String, select: Option<String>, record: bool, undo: Undo, refre
                 })
             });
         }
-        s.pending = Some(Pending { path: path.clone(), select, record, undo, refresh });
+        s.pending = Some(Pending { path: path.clone(), keep, record, undo, refresh });
         (generation, s.show_hidden, s.sort_col, s.sort_asc)
     });
     std::thread::spawn(move || {
@@ -156,14 +187,21 @@ fn loaded(generation: u64, result: Loaded) {
         s.loading_timer.stop();
         ui.set_loading(false);
         match result {
-            Loaded::Folder(entries) => {
-                if p.record && !s.folder.eq_ignore_ascii_case(&p.path) && !s.folder.is_empty() {
+            Loaded::Folder(entries, space) => {
+                let new_folder = !s.folder.eq_ignore_ascii_case(&p.path);
+                if p.record && new_folder && !s.folder.is_empty() {
                     let from = s.folder.clone();
                     s.history.visit(&from);
                 }
-                let keep = p.select.clone();
+                if new_folder {
+                    s.filter.clear(); // a filter belongs to the folder it was typed in
+                    ui.set_filter(SharedString::new());
+                    s.message = None; // an old message is about somewhere else
+                    s.message_timer.stop();
+                }
                 s.folder = p.path.clone();
                 s.entries = entries;
+                s.space = space;
                 ui.set_folder(p.path.as_str().into());
                 ui.set_address(p.path.as_str().into());
                 ui.set_window_title(format!("{} — Burrow", folder::display_name(&p.path)).into());
@@ -171,7 +209,7 @@ fn loaded(generation: u64, result: Loaded) {
                 ui.set_can_forward(s.history.can_forward());
                 ui.set_can_up(folder::parent(&p.path).is_some());
                 let old_current = ui.get_current();
-                show(s, ui, keep.as_deref(), if p.refresh { old_current } else { 0 });
+                show(s, ui, &p.keep, if p.refresh { old_current } else { 0 });
                 if !p.refresh {
                     ui.invoke_scroll_top();
                     ui.invoke_show_row(ui.get_current());
@@ -187,7 +225,9 @@ fn loaded(generation: u64, result: Loaded) {
                 Next::Nothing
             }
             Loaded::File if !p.refresh => {
-                ui.set_address(s.folder.as_str().into());
+                if !ui.get_address_focused() {
+                    ui.set_address(s.folder.as_str().into());
+                }
                 probe(s, ui);
                 Next::Open(p.path)
             }
@@ -207,7 +247,7 @@ fn loaded(generation: u64, result: Loaded) {
                 Next::Nothing
             }
             Loaded::Error(msg) if s.folder.is_empty() => {
-                ui.set_status(format!("Can't open {}: {msg}", p.path).into());
+                message(s, ui, format!("Can't open {}: {msg}", p.path));
                 let home = shell::home();
                 if home.eq_ignore_ascii_case(&p.path) { Next::Nothing } else { Next::Request(home) }
             }
@@ -219,12 +259,14 @@ fn loaded(generation: u64, result: Loaded) {
     });
     match next {
         Next::Nothing => {}
-        Next::Request(path) => request(path, None, false, Undo::None, true),
-        Next::Open(path) => {
-            if let Err(e) = shell::open(&path) {
-                with(|_, ui| ui.set_status(format!("Can't open {path}: {e}").into()));
-            }
-        }
+        Next::Request(path) => request(path, Keep::default(), false, Undo::None, true),
+        Next::Open(path) => open_file(&path),
+    }
+}
+
+fn open_file(path: &str) {
+    if let Err(e) = shell::open(path) {
+        with(|s, ui| message(s, ui, format!("Can't open {path}: {e}")));
     }
 }
 
@@ -241,8 +283,10 @@ fn fail(s: &mut State, ui: &MainWindow, undo: Undo, path: &str, msg: String) {
     }
     ui.set_can_back(s.history.can_back());
     ui.set_can_forward(s.history.can_forward());
-    ui.set_address(s.folder.as_str().into());
-    ui.set_status(msg.into());
+    if !ui.get_address_focused() {
+        ui.set_address(s.folder.as_str().into()); // (never under the user's typing)
+    }
+    message(s, ui, msg);
     probe(s, ui);
 }
 
@@ -260,7 +304,7 @@ fn refresh() {
     if busy {
         return; // a folder is being opened: it will be read fresh anyway
     }
-    let (path, keep) = with(|s, ui| (s.folder.clone(), current_name(s, ui)));
+    let (path, keep) = with(|s, ui| (s.folder.clone(), keep_now(s, ui)));
     if !path.is_empty() {
         request(path, keep, false, Undo::None, true);
     }
@@ -276,66 +320,153 @@ fn image(s: &mut State, ext: &str, is_dir: bool) -> slint::Image {
     img
 }
 
-/// Puts the entries (already sorted) into the list and selects `select` (by name), else the
-/// row at `fallback` (or the last one).
-fn show(s: &mut State, ui: &MainWindow, select: Option<&str>, fallback: i32) {
-    let entries = std::mem::take(&mut s.entries);
-    let rows: Vec<RowData> = entries
-        .iter()
-        .map(|e| RowData {
-            name: e.name.as_str().into(),
-            size: if e.is_dir { SharedString::new() } else { folder::human_size(e.size).into() },
-            kind: e.type_name.as_str().into(),
-            modified: shell::local_time(e.mtime).into(),
-            icon: image(s, &e.ext, e.is_dir),
-            is_dir: e.is_dir,
-        })
-        .collect();
-    s.entries = entries;
-    let n = rows.len() as i32;
-    s.rows.set_vec(rows);
-    let current = select
-        .and_then(|name| s.entries.iter().position(|e| e.name.eq_ignore_ascii_case(name)))
-        .map(|i| i as i32)
-        .unwrap_or(fallback.min(n - 1).max(0));
-    ui.set_current(if n == 0 { -1 } else { current });
-    ui.set_sort_col(s.sort_col.index());
-    ui.set_sort_asc(s.sort_asc);
-    let (dirs, files) = s.entries.iter().fold((0, 0), |(d, f), e| if e.is_dir { (d + 1, f) } else { (d, f + 1) });
-    let mut status = match n {
-        0 => String::new(),
-        _ => format!("{n} item{}  ·  {dirs} folder{}, {files} file{}", plural(n as usize), plural(dirs), plural(files)),
-    };
-    if s.show_hidden {
-        status.push_str(if status.is_empty() { "Hidden files shown" } else { "  ·  hidden files shown" });
+/// The current row and the selected rows, by name, to find them again after a change.
+fn keep_now(s: &State, ui: &MainWindow) -> Keep {
+    let name = |i: usize| s.view.get(i).map(|&e| s.entries[e].name.to_lowercase());
+    Keep {
+        current: usize::try_from(ui.get_current()).ok().and_then(name),
+        selected: s.sel.indices().filter_map(name).collect(),
     }
-    ui.set_status(status.into());
 }
 
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
+/// Shows the folder's entries (already sorted) that match the filter, selecting what `keep`
+/// names; with nothing to keep, the row at `fallback` is current and selected.
+fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
+    let needle = s.filter.to_lowercase();
+    s.view = (0..s.entries.len()).filter(|&i| folder::matches(&s.entries[i].name, &needle)).collect();
+    let n = s.view.len();
+    s.sel.reset(n);
+    let mut current = None;
+    for (row, &e) in s.view.iter().enumerate() {
+        let lower = s.entries[e].name.to_lowercase();
+        if keep.selected.contains(&lower) {
+            s.sel.set(row, true);
+        }
+        if keep.current.as_deref() == Some(lower.as_str()) {
+            current = Some(row);
+        }
+    }
+    let current = current.unwrap_or_else(|| (fallback.max(0) as usize).min(n.saturating_sub(1)));
+    if n > 0 && s.sel.count() == 0 {
+        s.sel.only(current);
+    }
+    let view = std::mem::take(&mut s.view);
+    let entries = std::mem::take(&mut s.entries);
+    let rows: Vec<RowData> = view
+        .iter()
+        .enumerate()
+        .map(|(row, &i)| {
+            let e = &entries[i];
+            RowData {
+                name: e.name.as_str().into(),
+                size: if e.is_dir { SharedString::new() } else { folder::human_size(e.size).into() },
+                kind: e.type_name.as_str().into(),
+                modified: shell::local_time(e.mtime).into(),
+                icon: image(s, &e.ext, e.is_dir),
+                is_dir: e.is_dir,
+                selected: s.sel.is_selected(row),
+                name_w: e.name_w,
+            }
+        })
+        .collect();
+    s.view = view;
+    s.entries = entries;
+    s.rows.set_vec(rows);
+    ui.set_current(if n == 0 { -1 } else { current as i32 });
+    ui.set_sort_col(s.sort_col.index());
+    ui.set_sort_asc(s.sort_asc);
+    update_status(s, ui);
+}
+
+/// After the selection changed: redraws only the rows whose state changed.
+fn sync_selection(s: &mut State, ui: &MainWindow) {
+    for i in 0..s.rows.row_count() {
+        let on = s.sel.is_selected(i);
+        if let Some(mut r) = s.rows.row_data(i) {
+            if r.selected != on {
+                r.selected = on;
+                s.rows.set_row_data(i, r);
+            }
+        }
+    }
+    update_status(s, ui);
+    probe(s, ui);
+}
+
+/// "1,234 items" (or "12 of 1,234 items (filtered)"), what's selected, and the drive's space.
+fn update_status(s: &mut State, ui: &MainWindow) {
+    let (shown, total) = (s.view.len(), s.entries.len());
+    let mut parts = vec![];
+    if total > 0 {
+        let items = if total == 1 { "item" } else { "items" };
+        parts.push(if shown == total {
+            format!("{} {items}", folder::thousands(total))
+        } else {
+            format!("{} of {} {items} (filtered)", folder::thousands(shown), folder::thousands(total))
+        });
+    }
+    let selected: Vec<&Entry> = s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| &s.entries[i]).collect();
+    if !selected.is_empty() {
+        let mut t = format!("{} selected", folder::thousands(selected.len()));
+        let files: Vec<&&Entry> = selected.iter().filter(|e| !e.is_dir).collect();
+        if !files.is_empty() {
+            t.push_str(&format!(" · {}", folder::human_size(files.iter().map(|e| e.size).sum())));
+        }
+        parts.push(t);
+    }
+    if s.show_hidden {
+        parts.push("hidden files shown".into());
+    }
+    let counts = parts.join("     ");
+    ui.set_status(s.message.clone().unwrap_or(counts).into());
+    ui.set_status_right(match s.space {
+        Some((free, total)) if total > 0 => format!("{} free of {}", folder::human_size(free), folder::human_size(total)).into(),
+        _ => SharedString::new(),
+    });
+}
+
+/// A message in the status bar for a while; then the counts come back.
+fn message(s: &mut State, ui: &MainWindow, text: String) {
+    s.message = Some(text);
+    update_status(s, ui);
+    s.message_timer.start(TimerMode::SingleShot, MESSAGE_FOR, || {
+        with(|s, ui| {
+            s.message = None;
+            update_status(s, ui);
+        })
+    });
 }
 
 fn current_name(s: &State, ui: &MainWindow) -> Option<String> {
-    let i = ui.get_current();
-    if i < 0 {
-        return None;
-    }
-    s.entries.get(i as usize).map(|e| e.name.clone())
+    let i = usize::try_from(ui.get_current()).ok()?;
+    s.view.get(i).map(|&e| s.entries[e].name.clone())
+}
+
+/// Type-to-filter: shows only names containing the text; the first match becomes current.
+fn set_filter(s: &mut State, ui: &MainWindow, text: String, keep: Keep) {
+    s.filter = text;
+    ui.set_filter(s.filter.as_str().into());
+    show(s, ui, &keep, 0);
+    ui.invoke_show_row(ui.get_current());
+    probe(s, ui);
 }
 
 /// For tests (BURROW_PROBE=<file>): what the window shows, written after every change.
 fn probe(s: &State, ui: &MainWindow) {
     let Ok(file) = std::env::var("BURROW_PROBE") else { return };
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
+    let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\nitems={}\ncurrent={}\nhidden={}\nloading={}\nstatus={}\nnames={}\nend=1\n",
+        "folder={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nend=1\n",
         s.folder,
         names.len(),
         current_name(s, ui).unwrap_or_default(),
+        selected.join("|"),
+        s.filter,
         s.show_hidden as u8,
         ui.get_loading() as u8,
         ui.get_status(),
+        ui.get_status_right(),
         names.join("|"),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -351,6 +482,15 @@ fn places_model(v: Vec<shell::Place>) -> ModelRc<PlaceData> {
     ))
 }
 
+/// A character typed into the list starts or extends the filter (not Space on its own,
+/// which will be Quick Look's).
+fn is_filter_text(text: &str, filter_empty: bool) -> bool {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+    let special = ('\u{F700}'..='\u{F8FF}').contains(&c); // Slint's codes for arrows, F-keys…
+    !c.is_control() && !special && !(c == ' ' && filter_empty)
+}
+
 fn main() {
     shell::init_com();
     let ui = MainWindow::new().expect("can't create the window");
@@ -361,17 +501,23 @@ fn main() {
             ui: ui.as_weak(),
             folder: String::new(),
             entries: vec![],
+            view: vec![],
+            sel: Selection::default(),
+            filter: String::new(),
             rows,
             images: HashMap::new(),
             history: History::default(),
             sort_col: Column::Name,
             sort_asc: true,
             show_hidden: false,
+            space: None,
+            message: None,
             generation: 0,
             pending: None,
             watcher: None,
             loading_timer: Timer::default(),
             refresh_timer: Timer::default(),
+            message_timer: Timer::default(),
         })
     });
 
@@ -393,7 +539,7 @@ fn main() {
         let path = folder::normalize(&folder::expand_vars(&typed, |n| std::env::var(n).ok()));
         if !path.is_empty() {
             with(|_, ui| ui.invoke_focus_list());
-            request(path, None, true, Undo::None, false);
+            request(path, Keep::default(), true, Undo::None, false);
         }
     });
     ui.on_back(|| {
@@ -402,7 +548,7 @@ fn main() {
             s.history.back(&cur)
         });
         if let Some(t) = target {
-            request(t, None, false, Undo::Back, false);
+            request(t, Keep::default(), false, Undo::Back, false);
         }
     });
     ui.on_forward(|| {
@@ -411,14 +557,14 @@ fn main() {
             s.history.forward(&cur)
         });
         if let Some(t) = target {
-            request(t, None, false, Undo::Forward, false);
+            request(t, Keep::default(), false, Undo::Forward, false);
         }
     });
     ui.on_up(|| {
         let cur = with(|s, _| s.folder.clone());
         if let Some(p) = folder::parent(&cur) {
             // like Explorer: the folder you came out of is selected
-            request(p, Some(folder::display_name(&cur)), true, Undo::None, false);
+            request(p, Keep::one(&folder::display_name(&cur)), true, Undo::None, false);
         }
     });
     ui.on_refresh(refresh);
@@ -426,21 +572,39 @@ fn main() {
         with(|s, _| s.show_hidden = !s.show_hidden);
         refresh();
     });
-    ui.on_activate(|i| {
-        let target = with(|s, _| s.entries.get(i as usize).map(|e| (burrow_core::walk::join(&s.folder, &e.name), e.is_dir)));
-        match target {
-            Some((path, true)) => request(path, None, true, Undo::None, false),
-            Some((path, false)) => {
-                if let Err(e) = shell::open(&path) {
-                    with(|_, ui| ui.set_status(format!("Can't open {path}: {e}").into()));
+    ui.on_activate(|row| {
+        // the selection if the row is part of it, else just the row: folders open here
+        // (the first of them), files open in their apps
+        let (dirs, files, too_many) = with(|s, ui| {
+            let row = row as usize;
+            let rows: Vec<usize> = if s.sel.is_selected(row) { s.sel.indices().collect() } else { vec![row] };
+            let mut dirs = vec![];
+            let mut files = vec![];
+            for r in rows {
+                if let Some(&i) = s.view.get(r) {
+                    let e = &s.entries[i];
+                    let path = burrow_core::walk::join(&s.folder, &e.name);
+                    if e.is_dir { dirs.push(path) } else { files.push(path) }
                 }
             }
-            None => {}
+            let too_many = files.len() > OPEN_AT_ONCE;
+            if too_many {
+                message(s, ui, format!("{} files selected: select {OPEN_AT_ONCE} or fewer to open them at once", files.len()));
+            }
+            (dirs, files, too_many)
+        });
+        if !too_many {
+            for f in &files {
+                open_file(f);
+            }
+        }
+        if let Some(d) = dirs.into_iter().next() {
+            request(d, Keep::default(), true, Undo::None, false);
         }
     });
     ui.on_sort_by(|i| {
         with(|s, ui| {
-            let keep = current_name(s, ui);
+            let keep = keep_now(s, ui);
             let col = Column::from_index(i);
             if s.sort_col == col {
                 s.sort_asc = !s.sort_asc;
@@ -450,14 +614,96 @@ fn main() {
             }
             let (c, a) = (s.sort_col, s.sort_asc);
             folder::sort(&mut s.entries, c, a);
-            show(s, ui, keep.as_deref(), 0);
+            show(s, ui, &keep, 0);
             ui.invoke_show_row(ui.get_current());
             probe(s, ui);
         })
     });
 
+    // selection
+    ui.on_click(|row, ctrl, shift| {
+        with(|s, ui| {
+            s.sel.click(row as usize, ctrl, shift);
+            sync_selection(s, ui);
+        })
+    });
+    ui.on_moved(|row, ctrl, shift| {
+        with(|s, ui| {
+            s.sel.moved(row as usize, ctrl, shift);
+            sync_selection(s, ui);
+        })
+    });
+    ui.on_clear_selection(|| {
+        with(|s, ui| {
+            s.sel.clear();
+            sync_selection(s, ui);
+        })
+    });
+    ui.on_toggle(|row| {
+        with(|s, ui| {
+            s.sel.toggle(row as usize);
+            sync_selection(s, ui);
+        })
+    });
+    ui.on_select_all(|| {
+        with(|s, ui| {
+            s.sel.all();
+            sync_selection(s, ui);
+        })
+    });
+    ui.on_box_start(|ctrl| with(|s, _| s.sel.box_start(ctrl)));
+    ui.on_box_rows(|first, last| {
+        with(|s, ui| {
+            s.sel.box_rows(first as i64, last as i64);
+            sync_selection(s, ui);
+        })
+    });
+
+    // type to filter
+    ui.on_typed(|text| {
+        with(|s, ui| {
+            if !is_filter_text(&text, s.filter.is_empty()) {
+                return false;
+            }
+            let f = format!("{}{}", s.filter, text);
+            set_filter(s, ui, f, Keep::default());
+            true
+        })
+    });
+    ui.on_filter_back(|| {
+        with(|s, ui| {
+            let mut f = s.filter.clone();
+            f.pop();
+            let keep = Keep { current: current_name(s, ui).map(|n| n.to_lowercase()), selected: HashSet::new() };
+            set_filter(s, ui, f, keep);
+        })
+    });
+    ui.on_clear_filter(|| {
+        with(|s, ui| {
+            let keep = keep_now(s, ui);
+            set_filter(s, ui, String::new(), keep);
+        })
+    });
+
     let start = std::env::args().nth(1).map(|a| folder::normalize(&a)).unwrap_or_else(shell::home);
-    request(start, None, false, Undo::None, false);
+    request(start, Keep::default(), false, Undo::None, false);
     ui.run().expect("the window closed with an error");
     with(|s, _| s.watcher = None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_filter_text;
+
+    #[test]
+    fn what_typing_filters() {
+        assert!(is_filter_text("a", true));
+        assert!(is_filter_text("é", true));
+        assert!(is_filter_text(" ", false)); // a space inside a filter
+        assert!(!is_filter_text(" ", true)); // Space alone is left for Quick Look
+        assert!(!is_filter_text("\u{F700}", true)); // an arrow key
+        assert!(!is_filter_text("\u{8}", true));
+        assert!(!is_filter_text("ab", true));
+        assert!(!is_filter_text("", true));
+    }
 }

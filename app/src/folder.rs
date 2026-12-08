@@ -12,6 +12,8 @@ pub struct Entry {
     pub ext: String,
     pub key: Vec<u8>,
     pub type_name: String,
+    /// how wide the name is drawn (logical px); set by the loader
+    pub name_w: f32,
 }
 
 impl Entry {
@@ -21,6 +23,7 @@ impl Entry {
         Entry {
             key: listing::natural_key(&item.name),
             type_name: type_name(&ext, is_dir),
+            name_w: 0.0,
             ext,
             is_dir,
             size: item.size,
@@ -146,6 +149,24 @@ pub fn expand_vars(s: &str, var: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
+/// Whether a name contains the filter text (case doesn't matter), as type-to-filter uses.
+pub fn matches(name: &str, needle_lower: &str) -> bool {
+    needle_lower.is_empty() || name.to_lowercase().contains(needle_lower)
+}
+
+/// 1234567 -> "1,234,567"
+pub fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Back/forward history: visiting a new folder drops anything ahead.
 #[derive(Default)]
 pub struct History {
@@ -237,6 +258,17 @@ mod tests {
         let var = |n: &str| (n.eq_ignore_ascii_case("userprofile")).then(|| "C:\\Users\\z".to_string());
         assert_eq!(expand_vars("%USERPROFILE%\\Desktop", var), "C:\\Users\\z\\Desktop");
         assert_eq!(expand_vars("100% %NOPE% x", var), "100% %NOPE% x");
+    }
+
+    #[test]
+    fn filter_and_counts() {
+        assert!(matches("Report2.PDF", "port2"));
+        assert!(matches("anything", ""));
+        assert!(!matches("notes.txt", "pdf"));
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(1234567), "1,234,567");
     }
 
     #[test]
