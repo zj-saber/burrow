@@ -51,6 +51,11 @@ impl Selection {
         self.sel.iter_mut().for_each(|s| *s = true);
     }
 
+    /// Ctrl+I: what was selected isn't, and the rest is.
+    pub fn invert(&mut self) {
+        self.sel.iter_mut().for_each(|s| *s = !*s);
+    }
+
     fn range(&mut self, i: usize, add: bool) {
         let a = self.anchor.unwrap_or(i);
         if !add {

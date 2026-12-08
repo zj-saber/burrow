@@ -204,7 +204,27 @@ today's Python app use and test them meanwhile.
               keyboard, runs entries, and checks Copy path. Later parts: Tags, folder colors,
               bookmarks (12, 15), Eject (12), View presets (10); drops on the sidebar and tabs
               (12).
-       7. [ ] Toolbar, address bar breadcrumbs and completion, menus and shortcuts.
+       7. [x] Toolbar, address bar breadcrumbs and completion, menus and shortcuts. The
+              command bar (`command_bar`; the chevron hides it): New ▾, Cut, Copy, Paste,
+              Rename, Extract, Delete (greyed when they wouldn't do anything; Paste looks at
+              the clipboard when the mouse comes over the bar, never by polling), Sort ▾
+              (column and direction), View ▾ (hidden files, sidebar), with tooltips. The
+              address bar shows the path as crumbs (click: go there, middle-click: a new
+              tab, the first ones fold into "…" when it's long); a click beside them, F4,
+              Ctrl+L or Alt+D make it a text field with the folders it could go on to
+              (listed on a thread, Up/Down to pick one), Esc puts the crumbs back. A typed
+              path takes the disk's own spelling; a file's path opens its folder with the
+              file selected. ☰ holds File, Edit, View, Go and Tools (one submenu level,
+              by mouse or arrows); View ▸ Menu bar shows them as a menu bar
+              (`show_menubar`). New keys: Ctrl+I (invert selection), Ctrl+Shift+X
+              (extract), Alt+Home, Alt+B (sidebar), F11 (full screen), Ctrl+Q. Tests: unit
+              tests for crumbs, folding and the disk's spelling; `tests\rs_app.py` types
+              with suggestions, opens a file's path, sorts from the toolbar, walks ☰ by
+              keyboard, hides and shows the toolbar and sidebar. Later parts: the view
+              preset box and Save view (10), view modes in View ▾ (9), Inspector (11),
+              bookmarks, This PC and Network crumbs (12), split panes and New window (13),
+              Settings, the simple toolbar style, and remembering the sidebar (14), the
+              tool buttons and Copy/Move to folder (15), Ctrl+F (8).
        8. [ ] Search (Everything, or the core's own) and folder sizes.
        9. [ ] Columns view, thumbnails and River views, icon size slider.
        10. [ ] Column layouts, view presets, save view, mixed sorting.

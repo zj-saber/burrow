@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod archive;
+mod chrome;
 mod clipboard;
 mod dnd;
 mod fileops;
@@ -132,6 +133,7 @@ struct State {
     settings: Settings,
     save_timer: Timer,
     files: files::Files,
+    chrome: chrome::Chrome,
 }
 
 thread_local! {
@@ -219,6 +221,7 @@ fn loaded(generation: u64, result: Loaded) {
         Nothing,
         Request(String),
         Open(String),
+        Select(String, String),
     }
     let next = with(|s, ui| {
         if s.generation != generation {
@@ -262,7 +265,10 @@ fn loaded(generation: u64, result: Loaded) {
                     ui.set_address(s.folder.as_str().into());
                 }
                 probe(s, ui);
-                Next::Open(p.path)
+                match folder::parent(&p.path) {
+                    Some(dir) => Next::Select(dir, folder::display_name(&p.path)),
+                    None => Next::Open(p.path),
+                }
             }
             Loaded::Missing | Loaded::File if p.refresh || s.folder.is_empty() => {
                 // the open folder was deleted or renamed (or the start folder is gone):
@@ -294,6 +300,7 @@ fn loaded(generation: u64, result: Loaded) {
         Next::Nothing => {}
         Next::Request(path) => request(path, Keep::default(), false, Undo::None, true),
         Next::Open(path) => open_file(&path),
+        Next::Select(dir, name) => request(dir, Keep::one(&name), true, Undo::None, false),
     }
 }
 
@@ -311,7 +318,8 @@ fn watch(s: &mut State) {
 }
 
 /// The address bar, title and buttons for the open folder.
-fn show_chrome(s: &State, ui: &MainWindow) {
+fn show_chrome(s: &mut State, ui: &MainWindow) {
+    chrome::set_crumbs(s, ui);
     let path = s.folder.as_str();
     ui.set_folder(path.into());
     ui.set_address(path.into());
@@ -481,6 +489,7 @@ fn update_status(s: &mut State, ui: &MainWindow) {
         Some((free, total)) if total > 0 => format!("{} free of {}", folder::human_size(free), folder::human_size(total)).into(),
         _ => SharedString::new(),
     });
+    chrome::sync_bar(s, ui);
 }
 
 /// A message in the status bar for a while; then the counts come back.
@@ -515,7 +524,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\n{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\n{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -529,6 +538,7 @@ fn probe(s: &State, ui: &MainWindow) {
         ui.get_status_right(),
         names.join("|"),
         files::probe_lines(s, ui),
+        chrome::probe_lines(s, ui),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -536,17 +546,29 @@ fn probe(s: &State, ui: &MainWindow) {
     let _ = std::fs::write(&file, text);
 }
 
-/// For the probe: the menu's entries ("!" before one that's greyed, "|" a separator).
+/// For the probe: the menu's entries ("!" before one that's greyed, "|" a separator, "*" after
+/// one that's checked), then " > " and the open submenu's.
 fn menu_line(ui: &MainWindow) -> String {
     if !ui.get_menu_shown() {
         return String::new();
     }
-    let items: Vec<String> = ui
-        .get_menu_items()
-        .iter()
-        .map(|m| if m.separator { "|".to_string() } else if m.enabled { m.id.to_string() } else { format!("!{}", m.id) })
-        .collect();
-    items.join(",")
+    let line = |items: ModelRc<MenuItem>| {
+        let v: Vec<String> = items
+            .iter()
+            .map(|m| {
+                if m.separator {
+                    return "|".to_string();
+                }
+                format!("{}{}{}", if m.enabled { "" } else { "!" }, m.id, if m.checked { "*" } else { "" })
+            })
+            .collect();
+        v.join(",")
+    };
+    let mut text = line(ui.get_menu_items());
+    if ui.get_sub_shown() {
+        text = format!("{text} > {}", line(ui.get_sub_items()));
+    }
+    text
 }
 
 /// Ctrl+H, or the menu: hidden files on or off.
@@ -813,6 +835,9 @@ fn main() {
     };
     let tab_rows = Rc::new(VecModel::from(paths.iter().map(|p| tab_data(p)).collect::<Vec<_>>()));
     ui.set_tabs(ModelRc::from(tab_rows.clone()));
+    ui.set_command_bar(settings.bool("command_bar", true));
+    ui.set_menubar_shown(settings.bool("show_menubar", false));
+    ui.set_paste_ok(clipboard::has_files());
     ui.set_active_tab(current as i32);
     let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), ..Tab::default() }).collect();
     tabs[current] = Tab::default();
@@ -846,6 +871,7 @@ fn main() {
             settings,
             save_timer: Timer::default(),
             files: files::Files::default(),
+            chrome: chrome::Chrome::default(),
         })
     });
 
@@ -869,6 +895,18 @@ fn main() {
             with(|_, ui| ui.invoke_focus_list());
             request(path, Keep::default(), true, Undo::None, false);
         }
+    });
+    ui.on_go_typed(|typed| {
+        let path = folder::normalize(&folder::expand_vars(&typed, |n| std::env::var(n).ok()));
+        if path.is_empty() {
+            return;
+        }
+        with(|_, ui| ui.invoke_focus_list());
+        // spelled as on the disk (looked up on a thread: a slow share)
+        std::thread::spawn(move || {
+            let path = fileops::true_case(&path);
+            let _ = slint::invoke_from_event_loop(move || request(path, Keep::default(), true, Undo::None, false));
+        });
     });
     ui.on_back(|| {
         let target = with(|s, _| {
@@ -1026,6 +1064,13 @@ fn main() {
     ui.on_menu_chosen(menu::chosen);
     ui.on_menu_closed(menu::closed);
     ui.on_menu_move(menu::step);
+    ui.on_menu_open_sub(menu::open_sub);
+    ui.on_bar_menu(menu::bar_menu);
+    ui.on_bar_hover(chrome::bar_hover);
+    ui.on_crumbs_resized(chrome::resized);
+    ui.on_address_typed(chrome::typed);
+    ui.on_address_focus_changed(chrome::focus_changed);
+    ui.on_sub_close(menu::sub_close);
     ui.on_start_drag(menu::start_drag);
     menu::warm_up();
     // the window exists once the event loop runs

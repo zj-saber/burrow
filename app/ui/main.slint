@@ -24,7 +24,7 @@ export struct TabData {
     path: string,
 }
 
-// One entry of the right-click menu (or a separator line).
+// One entry of a menu (or a separator line); `submenu`: it opens another menu.
 export struct MenuItem {
     id: string,
     text: string,
@@ -32,6 +32,20 @@ export struct MenuItem {
     enabled: bool,
     checked: bool,
     separator: bool,
+    submenu: bool,
+}
+
+// One piece of the address bar's path.
+export struct Crumb {
+    label: string,
+    path: string,
+}
+
+// The tooltip showing (a button under the mouse for a moment says what it does).
+global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
 }
 
 export global Theme {
@@ -51,6 +65,7 @@ export global Theme {
 
 component NavButton inherits Rectangle {
     in property <string> glyph;
+    in property <string> tip;
     in property <bool> enabled: true;
     callback clicked();
     width: 32px;
@@ -67,7 +82,169 @@ component NavButton inherits Rectangle {
     }
     touch := TouchArea {
         enabled: root.enabled;
+        clicked => { Tip.text = ""; root.clicked(); }
+        changed has-hover => { if !self.has-hover && Tip.text == root.tip { Tip.text = ""; } }
+    }
+    Timer {
+        interval: 700ms;
+        running: touch.has-hover && !touch.pressed && root.tip != "" && Tip.text == "";
+        triggered => {
+            Tip.text = root.tip;
+            Tip.x = root.absolute-position.x;
+            Tip.y = root.absolute-position.y + root.height + 4px;
+        }
+    }
+}
+
+// A command bar button: an icon, with a label for the ones that open a menu.
+component BarButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> menu;
+    callback clicked();
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    background: touch.has-hover && enabled ? Theme.hover : transparent;
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 6px;
+        Text {
+            text: root.glyph;
+            font-family: Theme.icons;
+            font-size: 15px;
+            color: root.enabled ? Theme.text : Theme.dim.with-alpha(0.45);
+            vertical-alignment: center;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.dim.with-alpha(0.45);
+            vertical-alignment: center;
+        }
+        if root.menu: Text {
+            text: "\u{E70D}";
+            font-family: Theme.icons;
+            font-size: 8px;
+            color: Theme.dim;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { Tip.text = ""; root.clicked(); }
+        changed has-hover => { if !self.has-hover && Tip.text == root.tip { Tip.text = ""; } }
+    }
+    Timer {
+        interval: 700ms;
+        running: touch.has-hover && !touch.pressed && root.tip != "" && Tip.text == "";
+        triggered => {
+            Tip.text = root.tip;
+            Tip.x = root.absolute-position.x;
+            Tip.y = root.absolute-position.y + root.height + 4px;
+        }
+    }
+}
+
+component BarSep inherits Rectangle {
+    width: 11px;
+    Rectangle {
+        width: 1px;
+        height: 20px;
+        background: Theme.border;
+    }
+}
+
+// A flat text button: a crumb of the address bar, a menu bar title.
+component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> dim;
+    callback clicked();
+    callback middle-clicked();
+    height: 26px;
+    width: label.preferred-width + 12px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    label := Text {
+        text: root.text;
+        color: root.dim ? Theme.dim : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.middle-clicked(); }
+        }
+    }
+}
+
+// A menu's card: its entries, the one with the focus, and what the mouse does with them.
+component MenuPanel inherits Rectangle {
+    in property <[MenuItem]> items;
+    in property <int> focused;
+    callback pick(int);
+    callback hovered(int);
+    width: 270px;
+    height: lay.preferred-height;
+    background: Theme.base;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000060;
+    TouchArea { }                           // clicks between entries don't close it
+    lay := VerticalLayout {
+        padding: 4px;
+        alignment: start;
+        for m[i] in root.items: Rectangle {
+            height: m.separator ? 9px : 28px;
+            if m.separator: Rectangle {
+                x: 8px;
+                width: parent.width - 16px;
+                height: 1px;
+                background: Theme.border;
+            }
+            if !m.separator: Rectangle {
+                border-radius: 5px;
+                background: i == root.focused && m.enabled ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    Text {
+                        width: 18px;
+                        text: m.checked ? "\u{E73E}" : "";
+                        font-family: Theme.icons;
+                        font-size: 10px;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: m.text;
+                        color: m.enabled ? Theme.text : Theme.dim.with-alpha(0.6);
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: m.submenu ? "\u{E76C}" : m.keys;
+                        font-family: m.submenu ? Theme.icons : "";
+                        font-size: m.submenu ? 9px : 12px;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    enabled: m.enabled;
+                    changed has-hover => { if self.has-hover { root.hovered(i); } }
+                    clicked => { root.pick(i); }
+                }
+            }
+        }
     }
 }
 
@@ -269,12 +446,33 @@ export component MainWindow inherits Window {
     in property <length> menu-y;
     // files dragged over a folder row: that row is lit
     in property <int> drop-row: -1;
+    // a submenu of the menu showing: its entries, the one with the focus, how far down it starts
+    in property <[MenuItem]> sub-items;
+    in-out property <bool> sub-shown;
+    in-out property <int> sub-focus: -1;
+    in property <length> sub-y;
+    // the bars: the command bar (Toolbar), the menu bar, the sidebar
+    in property <bool> command-bar: true;
+    in property <bool> menubar-shown;
+    in property <bool> sidebar-shown: true;
+    in property <bool> has-selection;       // Cut, Copy, Rename, Delete
+    in property <bool> paste-ok;            // files on the clipboard
+    in property <bool> can-extract;         // archives selected (and an archiver found)
+    // the address bar: the path as crumbs (the first ones folded into "…" when it's long),
+    // or the text being typed with folders it could go on to
+    in property <[Crumb]> crumbs;
+    in property <bool> crumbs-folded;
+    out property <length> crumb-area-w: addr.width;
+    in-out property <bool> address-editing;
+    in-out property <[string]> completions;
+    in-out property <int> completion-focus: -1;
     property <length> row-h: 28px;
     property <length> w-size: 90px;
     property <length> w-kind: 170px;
     property <length> w-date: 140px;
 
     callback go(string);
+    callback go-typed(string);              // an address typed (or picked from the suggestions)
     callback back();
     callback forward();
     callback up();
@@ -319,6 +517,13 @@ export component MainWindow inherits Window {
     callback menu-closed();
     callback menu-move(int);                // Up / Down in the menu: -1 / +1
     callback start-drag(length, length);    // a name dragged: where it started
+    callback menu-open-sub(int, bool);      // entry i of the menu: open its submenu (by keyboard)
+    callback bar-menu(string, length, length); // a button's menu (new, sort, view, main, file…), under it
+    callback bar-hover();                   // the mouse came over the command bar
+    callback crumbs-resized();
+    callback address-typed(string);
+    callback address-focus-changed();       // typing in the address bar began or ended
+    callback sub-close();                   // Esc or Left in an open submenu
 
     title: window-title;
     preferred-width: 1200px;
@@ -359,16 +564,60 @@ export component MainWindow inherits Window {
     function menu-close() {
         if !menu-shown { return; }
         menu-shown = false;
+        sub-shown = false;
         keys.focus();
         root.menu-closed();
     }
 
     function menu-pick(i: int) {
         if i < 0 || i >= menu-items.length || menu-items[i].separator || !menu-items[i].enabled { return; }
+        if menu-items[i].submenu { root.menu-open-sub(i, true); return; }
         menu-shown = false;
+        sub-shown = false;
         keys.focus();
         root.menu-chosen(menu-items[i].id);
     }
+
+    function sub-pick(i: int) {
+        if i < 0 || i >= sub-items.length || sub-items[i].separator || !sub-items[i].enabled { return; }
+        menu-shown = false;
+        sub-shown = false;
+        keys.focus();
+        root.menu-chosen(sub-items[i].id);
+    }
+
+    // F4, Ctrl+L, Alt+D or a click on the crumbs: the address as text to type over
+    public function start-address-edit() {
+        address = folder;
+        address-editing = true;
+        address-edit.focus();
+        address-edit.select-all();
+    }
+
+    function stop-address-edit() {
+        address-editing = false;
+        address = folder;
+        keys.focus();
+    }
+
+    function completions-hide() {
+        completions = [];
+        completion-focus = -1;
+    }
+
+    function completion-move(d: int) {
+        completion-focus = max(0, min(completions.length - 1, completion-focus + d));
+        address = completions[completion-focus];
+    }
+
+    changed address-focused => {
+        if !address-focused && address-editing {
+            address-editing = false;
+            address = folder;
+        }
+        root.address-focus-changed();
+    }
+    changed crumb-area-w => { root.crumbs-resized(); }
 
     // Shift+F10 or the menu key: the menu opens under the current row
     function key-menu() {
@@ -460,9 +709,27 @@ export component MainWindow inherits Window {
         list.content-y = max(-max(0px, list.content-height - list.visible-height), min(0px, list.content-y + dy));
     }
 
+    VerticalLayout {
+    // ----- the menu bar (View ▸ Menu bar)
+    if root.menubar-shown: Rectangle {
+        height: 30px;
+        background: Theme.window;
+        HorizontalLayout {
+            padding-left: 6px;
+            alignment: start;
+            for m in [{ id: "file", text: "File" }, { id: "edit", text: "Edit" }, { id: "view_menu", text: "View" },
+                      { id: "go", text: "Go" }, { id: "tools", text: "Tools" }]: VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: m.text;
+                    clicked => { root.bar-menu(m.id, self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+                }
+            }
+        }
+    }
     HorizontalLayout {
         // ----- sidebar
-        Rectangle {
+        if root.sidebar-shown: Rectangle {
             width: 230px;
             background: Theme.window;
             ScrollView {
@@ -491,7 +758,7 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        Rectangle { width: 1px; background: Theme.border; }
+        if root.sidebar-shown: Rectangle { width: 1px; background: Theme.border; }
 
         // ----- tabs, address bar, list, filter, status
         VerticalLayout {
@@ -524,6 +791,48 @@ export component MainWindow inherits Window {
                     NavButton { glyph: "\u{E710}"; clicked => { root.new-tab(); } }
                 }
             }
+            if root.command-bar: Rectangle {
+                height: 40px;
+                background: Theme.window;
+                TouchArea {
+                    changed has-hover => { if self.has-hover { root.bar-hover(); } }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        padding-bottom: 2px;
+                        spacing: 2px;
+                        alignment: start;
+                        BarButton {
+                            glyph: "\u{E710}";
+                            text: "New";
+                            menu: true;
+                            enabled: root.folder != "";
+                            clicked => { root.bar-menu("new", self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+                        }
+                        BarSep { }
+                        BarButton { glyph: "\u{E8C6}"; tip: "Cut (Ctrl+X)"; enabled: root.has-selection; clicked => { root.menu-chosen("cut"); } }
+                        BarButton { glyph: "\u{E8C8}"; tip: "Copy (Ctrl+C)"; enabled: root.has-selection; clicked => { root.menu-chosen("copy"); } }
+                        BarButton { glyph: "\u{E77F}"; tip: "Paste (Ctrl+V)"; enabled: root.paste-ok && root.folder != ""; clicked => { root.menu-chosen("paste"); } }
+                        BarButton { glyph: "\u{E8AC}"; tip: "Rename (F2)"; enabled: root.has-selection; clicked => { root.menu-chosen("rename"); } }
+                        BarButton { glyph: "\u{F012}"; tip: "Extract (Ctrl+Shift+X)"; enabled: root.can-extract; clicked => { root.menu-chosen("extract"); } }
+                        BarButton { glyph: "\u{E74D}"; tip: "Delete (Del)"; enabled: root.has-selection; clicked => { root.menu-chosen("delete"); } }
+                        BarSep { }
+                        BarButton {
+                            glyph: "\u{E8CB}";
+                            text: "Sort";
+                            menu: true;
+                            clicked => { root.bar-menu("sort", self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+                        }
+                        BarButton {
+                            glyph: "\u{E890}";
+                            text: "View";
+                            menu: true;
+                            clicked => { root.bar-menu("view", self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+                        }
+                    }
+                }
+            }
             Rectangle {
                 height: 44px;
                 background: Theme.window;
@@ -531,21 +840,89 @@ export component MainWindow inherits Window {
                     padding: 8px;
                     padding-top: 4px;
                     spacing: 2px;
-                    NavButton { glyph: "\u{E72B}"; enabled: can-back; clicked => { root.back(); } }
-                    NavButton { glyph: "\u{E72A}"; enabled: can-forward; clicked => { root.forward(); } }
-                    NavButton { glyph: "\u{E74A}"; enabled: can-up; clicked => { root.up(); } }
-                    NavButton { glyph: "\u{E72C}"; clicked => { root.refresh(); } }
+                    NavButton { glyph: "\u{E72B}"; tip: "Back (Alt+Left)"; enabled: can-back; clicked => { root.back(); } }
+                    NavButton { glyph: "\u{E72A}"; tip: "Forward (Alt+Right)"; enabled: can-forward; clicked => { root.forward(); } }
+                    NavButton { glyph: "\u{E74A}"; tip: "Up one level (Alt+Up)"; enabled: can-up; clicked => { root.up(); } }
+                    NavButton { glyph: "\u{E72C}"; tip: "Refresh (F5)"; clicked => { root.refresh(); } }
                     Rectangle { width: 6px; }
-                    FocusScope {
+                    addr := Rectangle {
                         horizontal-stretch: 1;
-                        focus-on-click: false;
-                        key-pressed(e) => { root.tab-key(e) ? accept : reject }
-                        address-edit := LineEdit {
+                        FocusScope {
                             width: parent.width;
                             height: parent.height;
-                            text <=> root.address;
-                            accepted(t) => { root.go(t); }
+                            focus-on-click: false;
+                            capture-key-pressed(e) => {
+                                if e.text == Key.Escape {
+                                    if root.completions.length > 0 { root.completions-hide(); } else { root.stop-address-edit(); }
+                                    return accept;
+                                }
+                                if root.completions.length > 0 && (e.text == Key.DownArrow || e.text == Key.UpArrow) {
+                                    root.completion-move(e.text == Key.DownArrow ? 1 : -1);
+                                    return accept;
+                                }
+                                reject
+                            }
+                            key-pressed(e) => { root.tab-key(e) ? accept : reject }
+                            address-edit := LineEdit {
+                                width: parent.width;
+                                height: parent.height;
+                                placeholder-text: "Type a path, or %USERPROFILE%";
+                                text <=> root.address;
+                                edited(t) => { root.address-typed(t); }
+                                accepted(t) => { root.completions-hide(); root.go-typed(t); }
+                            }
                         }
+                        // the path as crumbs, over the text field until it's edited
+                        if !root.address-editing: Rectangle {
+                            border-radius: 6px;
+                            background: Theme.base;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            TouchArea {
+                                mouse-cursor: text;
+                                clicked => { root.start-address-edit(); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                alignment: start;
+                                if root.crumbs-folded: VerticalLayout {
+                                    alignment: center;
+                                    TextButton {
+                                        text: "…";
+                                        clicked => { root.bar-menu("crumbs", self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+                                    }
+                                }
+                                for c[i] in root.crumbs: HorizontalLayout {
+                                    if i > 0 || root.crumbs-folded: Text {
+                                        text: "›";
+                                        width: 14px;
+                                        color: Theme.dim;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        TextButton {
+                                            text: c.label;
+                                            clicked => { root.go(c.path); }
+                                            middle-clicked => { root.open-in-tab(c.path); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { width: 4px; }
+                    NavButton {
+                        glyph: root.command-bar ? "\u{E70E}" : "\u{E70D}";
+                        tip: root.command-bar ? "Hide the toolbar" : "Show the toolbar";
+                        clicked => { root.menu-chosen("toolbar"); }
+                    }
+                    NavButton {
+                        glyph: "\u{E700}";
+                        tip: "Menu";
+                        clicked => { root.bar-menu("main", self.absolute-position.x + self.width, self.absolute-position.y + self.height + 2px); }
                     }
                 }
             }
@@ -571,7 +948,17 @@ export component MainWindow inherits Window {
                     if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
                         if e.text == "c" || e.text == "C" { root.menu-chosen("copy_path"); return accept; }
                         if e.text == "v" || e.text == "V" { root.menu-chosen("paste_tc"); return accept; }
+                        if e.text == "x" || e.text == "X" { root.menu-chosen("extract"); return accept; }
                     }
+                    if e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt {
+                        if e.text == "i" || e.text == "I" { root.menu-chosen("invert"); return accept; }
+                        if e.text == "q" || e.text == "Q" { root.menu-chosen("quit"); return accept; }
+                    }
+                    if e.modifiers.alt && !e.modifiers.control {
+                        if e.text == Key.Home { root.menu-chosen("home"); return accept; }
+                        if e.text == "b" || e.text == "B" { root.menu-chosen("sidebar"); return accept; }
+                    }
+                    if e.text == Key.F11 { root.menu-chosen("fullscreen"); return accept; }
                     if (e.text == Key.F10 && e.modifiers.shift) || e.text == Key.Menu { key-menu(); return accept; }
                     if e.text == Key.Return && e.modifiers.control { root.menu-chosen("open_tab"); return accept; }
                     if e.text == Key.Return && e.modifiers.alt { root.menu-chosen("properties"); return accept; }
@@ -600,8 +987,7 @@ export component MainWindow inherits Window {
                     if e.modifiers.control && (e.text == "a" || e.text == "A") { root.select-all(); return accept; }
                     if e.modifiers.control && e.text == " " { if current >= 0 { root.toggle(current); } return accept; }
                     if e.text == Key.F4 || (e.modifiers.control && (e.text == "l" || e.text == "L")) || (e.modifiers.alt && (e.text == "d" || e.text == "D")) {
-                        address-edit.focus();
-                        address-edit.select-all();
+                        root.start-address-edit();
                         return accept;
                     }
                     if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.typed(e.text) { return accept; }
@@ -893,7 +1279,42 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ----- the right-click menu
+    }
+
+    // ----- folders the typed address could go on to
+    if root.address-editing && root.completions.length > 0: Rectangle {
+        x: addr.absolute-position.x;
+        y: addr.absolute-position.y + addr.height + 2px;
+        width: addr.width;
+        height: comp-lay.preferred-height;
+        background: Theme.base;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000050;
+        comp-lay := VerticalLayout {
+            padding: 4px;
+            for c[i] in root.completions: Rectangle {
+                height: 26px;
+                border-radius: 4px;
+                background: i == root.completion-focus || ct.has-hover ? Theme.hover : transparent;
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: c;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ct := TouchArea {
+                    clicked => { root.completions-hide(); root.go-typed(c); }
+                }
+            }
+        }
+    }
+
+    // ----- menus: right-click, the command bar's, ☰ and the menu bar's (one submenu deep)
     Rectangle {
         visible: root.menu-shown;
         x: 0;
@@ -906,73 +1327,36 @@ export component MainWindow inherits Window {
         }
         menu-keys := FocusScope {
             key-pressed(e) => {
-                if e.text == Key.Escape || e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift) { root.menu-close(); return accept; }
+                if e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift) { root.menu-close(); return accept; }
+                if e.text == Key.Escape || (e.text == Key.LeftArrow && root.sub-shown) {
+                    if root.sub-shown { root.sub-close(); } else { root.menu-close(); }
+                    return accept;
+                }
                 if e.text == Key.UpArrow { root.menu-move(-1); return accept; }
                 if e.text == Key.DownArrow { root.menu-move(1); return accept; }
-                if e.text == Key.Return || e.text == " " { root.menu-pick(root.menu-focus); return accept; }
+                if e.text == Key.RightArrow { if !root.sub-shown { root.menu-open-sub(root.menu-focus, true); } return accept; }
+                if e.text == Key.Return || e.text == " " {
+                    if root.sub-shown && root.sub-focus >= 0 { root.sub-pick(root.sub-focus); } else { root.menu-pick(root.menu-focus); }
+                    return accept;
+                }
                 accept
             }
         }
-        Rectangle {
-            width: 270px;
-            height: menu-layout.preferred-height;
+        menu-card := MenuPanel {
+            items: root.menu-items;
+            focused: root.menu-focus;
             x: max(4px, min(root.menu-x, root.width - self.width - 4px));
             y: root.menu-y + self.height > root.height - 4px ? max(4px, root.menu-y - self.height) : root.menu-y;
-            background: Theme.base;
-            border-radius: 8px;
-            border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 16px;
-            drop-shadow-color: #00000060;
-            TouchArea { }                   // clicks between entries don't close it
-            menu-layout := VerticalLayout {
-                padding: 4px;
-                alignment: start;
-                for m[i] in root.menu-items: Rectangle {
-                    height: m.separator ? 9px : 28px;
-                    if m.separator: Rectangle {
-                        x: 8px;
-                        width: parent.width - 16px;
-                        height: 1px;
-                        background: Theme.border;
-                    }
-                    if !m.separator: Rectangle {
-                        border-radius: 5px;
-                        background: i == root.menu-focus && m.enabled ? Theme.hover : transparent;
-                        HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 12px;
-                            spacing: 6px;
-                            Text {
-                                width: 18px;
-                                text: m.checked ? "\u{E73E}" : "";
-                                font-family: Theme.icons;
-                                font-size: 10px;
-                                color: Theme.text;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: m.text;
-                                color: m.enabled ? Theme.text : Theme.dim.with-alpha(0.6);
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
-                            Text {
-                                text: m.keys;
-                                color: Theme.dim;
-                                vertical-alignment: center;
-                            }
-                        }
-                        TouchArea {
-                            enabled: m.enabled;
-                            changed has-hover => { if self.has-hover { root.menu-focus = i; } }
-                            clicked => { root.menu-pick(i); }
-                        }
-                    }
-                }
-            }
+            hovered(i) => { root.menu-focus = i; root.menu-open-sub(i, false); }
+            pick(i) => { root.menu-pick(i); }
+        }
+        if root.sub-shown: MenuPanel {
+            items: root.sub-items;
+            focused: root.sub-focus;
+            x: menu-card.x + menu-card.width - 4px + self.width > root.width ? max(4px, menu-card.x - self.width + 4px) : menu-card.x + menu-card.width - 4px;
+            y: max(4px, min(menu-card.y + root.sub-y, root.height - self.height - 4px));
+            hovered(i) => { root.sub-focus = i; }
+            pick(i) => { root.sub-pick(i); }
         }
     }
 
@@ -1088,6 +1472,27 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // ----- a button's tooltip
+    if Tip.text != "": Rectangle {
+        x: max(4px, min(Tip.x, root.width - self.width - 4px));
+        y: Tip.y;
+        width: tip-label.preferred-width + 16px;
+        height: 24px;
+        background: Theme.base;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000040;
+        tip-label := Text {
+            text: Tip.text;
+            color: Theme.text;
+            font-size: 11px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
         }
     }
 }

@@ -24,6 +24,41 @@ fn lower(p: &str) -> String {
     p.trim_end_matches('\\').to_lowercase()
 }
 
+/// A typed path as the disk spells it ("c:\users" -> "C:\Users"), so the title, crumbs and
+/// saved tabs read as in Explorer. Parts that can't be looked up stay as typed. Touches the
+/// disk: never on the window's thread.
+pub fn true_case(path: &str) -> String {
+    use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+    let real_name = |p: &str| -> Option<String> {
+        let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+        let h = unsafe { FindFirstFileW(wide(p).as_ptr(), &mut data) };
+        if h as isize == -1 {
+            return None;
+        }
+        unsafe { FindClose(h) };
+        let n = data.cFileName.iter().position(|&c| c == 0).unwrap_or(data.cFileName.len());
+        Some(String::from_utf16_lossy(&data.cFileName[..n]))
+    };
+    let (mut cur, rest) = if let Some(r) = path.strip_prefix(r"\\") {
+        let mut it = r.splitn(3, '\\');
+        let (server, share) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+        (format!(r"\\{server}\{share}"), it.next().unwrap_or(""))
+    } else if path.len() >= 2 && path.as_bytes()[1] == b':' {
+        (path[..2].to_ascii_uppercase(), &path[2..])
+    } else {
+        return path.to_string();
+    };
+    for part in rest.split('\\').filter(|p| !p.is_empty()) {
+        let here = format!(r"{cur}\{part}");
+        let real = if part.contains(['*', '?']) || part == "." || part == ".." { None } else { real_name(&here) };
+        cur = format!(r"{cur}\{}", real.unwrap_or_else(|| part.to_string()));
+    }
+    if cur.len() == 2 {
+        cur.push('\\'); // "C:" -> "C:\"
+    }
+    cur
+}
+
 pub fn same_path(a: &str, b: &str) -> bool {
     lower(a) == lower(b)
 }
@@ -554,6 +589,15 @@ fn cleanup_teracopy_lists(dir: &Path) {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn typed_paths_get_the_disks_spelling() {
+        let tmp = std::env::temp_dir().to_string_lossy().trim_end_matches('\\').to_string();
+        assert_eq!(true_case(&tmp.to_lowercase()), tmp);
+        assert_eq!(true_case("c:"), r"C:\");
+        let missing = format!(r"{tmp}\No Such Folder 123");
+        assert_eq!(true_case(&missing.to_lowercase()), format!(r"{tmp}\no such folder 123"));
+    }
 
     #[test]
     fn names_and_paths() {

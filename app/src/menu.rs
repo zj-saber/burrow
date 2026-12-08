@@ -1,5 +1,6 @@
 //! The mouse's ways to act on files (part 8.6): Burrow's own right-click menu (kept short on
 //! purpose, as in the Python app), archives, and drag and drop with Explorer and between tabs.
+//! The same menu shows the command bar's and ☰'s menus (part 8.7), with one submenu level.
 
 use burrow_core::walk::join;
 use windows_sys::Win32::Foundation::{HWND, POINT};
@@ -12,12 +13,33 @@ use crate::{clipboard, dnd, fileops};
 
 // ----- the menu
 
-fn item(id: &str, text: &str, keys: &str) -> MenuItem {
-    MenuItem { id: id.into(), text: text.into(), keys: keys.into(), enabled: true, checked: false, separator: false }
+pub(crate) fn item(id: &str, text: &str, keys: &str) -> MenuItem {
+    MenuItem { id: id.into(), text: text.into(), keys: keys.into(), enabled: true, checked: false, separator: false, submenu: false }
 }
 
-fn sep() -> MenuItem {
+pub(crate) fn sep() -> MenuItem {
     MenuItem { separator: true, ..item("", "", "") }
+}
+
+/// An entry that opens another menu (its id is that menu's kind).
+pub(crate) fn sub(id: &str, text: &str) -> MenuItem {
+    MenuItem { submenu: true, ..item(id, text, "") }
+}
+
+fn first_enabled(items: &[MenuItem]) -> i32 {
+    items.iter().position(|m| m.enabled && !m.separator).map_or(-1, |i| i as i32)
+}
+
+/// Shows a menu at window point (x, y).
+fn show_menu(s: &State, ui: &MainWindow, items: Vec<MenuItem>, x: f32, y: f32, keyboard: bool) {
+    let first = first_enabled(&items);
+    ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+    ui.set_menu_x(x);
+    ui.set_menu_y(y);
+    ui.set_menu_focus(if keyboard { first } else { -1 });
+    ui.set_sub_shown(false);
+    ui.set_menu_shown(true);
+    probe(s, ui);
 }
 
 /// The selected items: path, and whether it's a folder.
@@ -87,13 +109,7 @@ pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
         }
         let sel = selected(s);
         let items = if sel.is_empty() { background_items(s) } else { file_items(s, &sel) };
-        let first = items.iter().position(|m| m.enabled && !m.separator).map_or(-1, |i| i as i32);
-        ui.set_menu_items(ModelRc::new(VecModel::from(items)));
-        ui.set_menu_x(x);
-        ui.set_menu_y(y);
-        ui.set_menu_focus(if keyboard { first } else { -1 });
-        ui.set_menu_shown(true);
-        probe(s, ui);
+        show_menu(s, ui, items, x, y, keyboard);
         true
     });
     if shown {
@@ -101,19 +117,70 @@ pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
     }
 }
 
-/// Up or Down in the menu: the next entry that can be chosen (round the end).
+/// A command bar button, ☰, a menu bar title or the address bar's "…": its menu, under it.
+pub fn bar_menu(kind: SharedString, x: f32, y: f32) {
+    let shown = with(|s, ui| {
+        if ui.get_dialog_shown() {
+            return false;
+        }
+        let items = chrome::items(s, ui, &kind);
+        if items.is_empty() {
+            return false;
+        }
+        show_menu(s, ui, items, x, y, false);
+        true
+    });
+    if shown {
+        later(|| with(|_, ui| ui.invoke_show_menu()));
+    }
+}
+
+/// The mouse came over entry i (or Right / Enter on it): its submenu opens; any other entry
+/// closes an open one.
+pub fn open_sub(i: i32, keyboard: bool) {
+    with(|s, ui| {
+        let items: Vec<MenuItem> = ui.get_menu_items().iter().collect();
+        let Some(m) = usize::try_from(i).ok().and_then(|i| items.get(i)) else { return };
+        if !m.submenu {
+            if !keyboard && ui.get_sub_shown() {
+                ui.set_sub_shown(false);
+                probe(s, ui);
+            }
+            return;
+        }
+        let subs = chrome::items(s, ui, &m.id);
+        // where entry i starts: 4 px in, then 28 per entry and 9 per separator
+        let y = 4.0 + items[..i as usize].iter().map(|m| if m.separator { 9.0 } else { 28.0 }).sum::<f32>();
+        let first = first_enabled(&subs);
+        ui.set_sub_items(ModelRc::new(VecModel::from(subs)));
+        ui.set_sub_y(y - 4.0);
+        ui.set_sub_focus(if keyboard { first } else { -1 });
+        ui.set_sub_shown(true);
+        probe(s, ui);
+    })
+}
+
+pub fn sub_close() {
+    with(|s, ui| {
+        ui.set_sub_shown(false);
+        probe(s, ui);
+    })
+}
+
+/// Up or Down in the menu (or its open submenu): the next entry that can be chosen.
 pub fn step(d: i32) {
     with(|_, ui| {
-        let items = ui.get_menu_items();
+        let in_sub = ui.get_sub_shown();
+        let items = if in_sub { ui.get_sub_items() } else { ui.get_menu_items() };
         let n = items.row_count() as i32;
-        let mut i = ui.get_menu_focus();
+        let mut i = if in_sub { ui.get_sub_focus() } else { ui.get_menu_focus() };
         if i < 0 && d < 0 {
             i = 0;
         }
         for _ in 0..n {
             i = (i + d).rem_euclid(n);
             if items.row_data(i as usize).is_some_and(|m| m.enabled && !m.separator) {
-                ui.set_menu_focus(i);
+                if in_sub { ui.set_sub_focus(i) } else { ui.set_menu_focus(i) }
                 return;
             }
         }
@@ -193,7 +260,60 @@ pub fn chosen(id: SharedString) {
                 shell::open_terminal(&folder);
             }
         }
-        _ => {}
+        // the menus and keys of part 8.7
+        "extract" => {
+            // Ctrl+Shift+X and the Extract button: each archive into its own folder
+            if with(|_, ui| ui.get_can_extract()) {
+                extract(true);
+            } else {
+                with(|s, ui| {
+                    if s.sel.count() > 0 {
+                        message(s, ui, "Select an archive (zip, 7z, rar…) to extract".into());
+                        probe(s, ui);
+                    }
+                });
+            }
+        }
+        "delete_perm" => files::delete(true),
+        "invert" => with(|s, ui| {
+            s.sel.invert();
+            sync_selection(s, ui);
+        }),
+        "home" => request(shell::home(), Keep::default(), true, Undo::None, false),
+        "sort_0" | "sort_1" | "sort_2" | "sort_3" => chrome::sort(Some(Column::from_index(id[5..].parse().unwrap_or(0))), None),
+        "sort_asc" => chrome::sort(None, Some(true)),
+        "sort_desc" => chrome::sort(None, Some(false)),
+        "toolbar" => chrome::toggle_bar(false),
+        "menubar" => chrome::toggle_bar(true),
+        "sidebar" => with(|s, ui| {
+            ui.set_sidebar_shown(!ui.get_sidebar_shown());
+            probe(s, ui);
+        }),
+        "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
+        "quit" => {
+            let _ = slint::quit_event_loop();
+        }
+        other => {
+            if let Some(path) = other.strip_prefix("go:") {
+                request(path.to_string(), Keep::default(), true, Undo::None, false);
+                return;
+            }
+            // the window's own commands (callbacks of their own): run outside `with`
+            let ui = with(|_, ui| ui.clone_strong());
+            match other {
+                "new_tab" => ui.invoke_new_tab(),
+                "reopen_tab" => ui.invoke_reopen_tab(),
+                "close_tab" => ui.invoke_close_tab(ui.get_active_tab()),
+                "next_tab" => ui.invoke_cycle_tab(1),
+                "prev_tab" => ui.invoke_cycle_tab(-1),
+                "back" => ui.invoke_back(),
+                "forward" => ui.invoke_forward(),
+                "up" => ui.invoke_up(),
+                "select_all" => ui.invoke_select_all(),
+                "address" => ui.invoke_start_address_edit(),
+                _ => {}
+            }
+        }
     }
 }
 

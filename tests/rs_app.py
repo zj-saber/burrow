@@ -160,9 +160,11 @@ def go(hwnd, path):
 
 u32.GetDpiForWindow.argtypes = [W.HWND]
 u32.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
-# the list's layout (logical px, as in app/ui/main.slint): sidebar 230 + 1, tabs 38, nav bar 44 + 1,
-# column headers 28, rows 28 high; the Size/Type/Date columns are 90/170/140 wide
-LIST_X, LIST_Y, ROW_H = 231, 111, 28
+# the list's layout (logical px, as in app/ui/main.slint): sidebar 230 + 1, tabs 38, command bar 40,
+# nav bar 44 + 1, column headers 28, rows 28 high; the Size/Type/Date columns are 90/170/140 wide
+LIST_X, LIST_Y, ROW_H = 231, 151, 28
+# the command bar's Sort button (its middle), and the nav bar's middle
+SORT_X, BAR_Y, NAV_Y = 231 + 360, 38 + 6 + 16, 38 + 40 + 4 + 16
 # tabs: 8 px in, 220 wide (while a few fit) with 2 px between, 32 high from 6 px down
 TAB_X, TAB_W, TAB_Y = 239, 222, 22
 
@@ -651,7 +653,7 @@ try:
         check("...and a folder's menu has Open in new tab, not Open with", p.get("menu", "").startswith("open,open_tab,|,cut,"), p.get("menu"))
         key(hwnd, 0x1B)
         p = wait_probe(lambda p: p["menu"] == "")
-        empty_y = row_y(hwnd, len(rows_now) + 1)
+        empty_y = row_y(hwnd, len(rows_now))                            # just below the last row
         right_click(hwnd, beside_x(hwnd), empty_y)
         p = wait_probe(lambda p: p["menu"] != "")
         check("right-click on empty space clears the selection and shows the folder's menu",
@@ -683,6 +685,80 @@ try:
         ctrl_shift_key(hwnd, 0x43)                                     # Ctrl+Shift+C
         p = wait_probe(lambda p: clip_text().endswith("notes.txt"))
         check("Ctrl+Shift+C copies the path", clip_text() == "text\n" + os.path.join(sandbox, "notes.txt"), repr(clip_text()))
+
+        # the address bar: crumbs, typing with suggestions, a file's path
+        p = probe()
+        want = "|".join(sandbox.split("\\"))
+        check("the address bar shows the path as crumbs", p.get("crumbs") == want and p.get("toolbar") == "1", p.get("crumbs"))
+        key(hwnd, 0x73)                                                # F4
+        p = wait_probe(lambda p: p["address_editing"] == "1")
+        check("F4 makes it a text field", p.get("address_editing") == "1", p.get("address_editing"))
+        type_text(hwnd, os.path.join(sandbox, "al"))
+        p = wait_probe(lambda p: p["completions"] != "")
+        check("typing suggests the folders it could go on to", p.get("completions") == os.path.join(sandbox, "alpha"), p.get("completions"))
+        key(hwnd, 0x28); key(hwnd, 0x0D)                               # Down, Enter
+        p = wait_probe(lambda p: p["folder"] == alpha)
+        check("Down picks one and Enter goes there", p.get("folder") == alpha and p.get("address_editing") == "0", p.get("folder"))
+        key(hwnd, 0x73)
+        p = wait_probe(lambda p: p["address_editing"] == "1")
+        type_text(hwnd, "zz")
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["address_editing"] == "0")
+        check("Esc puts the crumbs back and stays put", p.get("address_editing") == "0" and p.get("folder") == alpha, p.get("folder"))
+        go(hwnd, os.path.join(sandbox, "notes.txt"))
+        p = wait_probe(lambda p: p["folder"] == sandbox and p["selected"] == "notes.txt")
+        check("a file's path opens its folder with the file selected", p.get("folder") == sandbox and p.get("selected") == "notes.txt", p.get("selected"))
+
+        # the command bar's Sort menu
+        s = scale(hwnd)
+        click(hwnd, int(SORT_X * s), int(BAR_Y * s))
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("the toolbar's Sort button opens its menu", p.get("menu") == "sort_0*,sort_3,sort_2,sort_1,|,sort_asc*,sort_desc", p.get("menu"))
+        for _ in range(4):
+            key(hwnd, 0x28)                                            # Name, Date, Type, Size
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["menu"] == "")
+        click(hwnd, int(SORT_X * s), int(BAR_Y * s))
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("...and sorts by what's chosen", p.get("menu", "").startswith("sort_0,sort_3,sort_2,sort_1*,"), p.get("menu"))
+        key(hwnd, 0x28); key(hwnd, 0x0D)                               # back to Name
+        p = wait_probe(lambda p: p["menu"] == "")
+
+        # ☰: the menus, one submenu deep
+        r = W.RECT(); u32.GetClientRect(hwnd, ctypes.byref(r))
+        click(hwnd, r.right - int(24 * s), int(NAV_Y * s))
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("☰ opens the menus", p.get("menu") == "file,edit,view_menu,go,tools", p.get("menu"))
+        key(hwnd, 0x28); key(hwnd, 0x27)                               # Down, Right
+        p = wait_probe(lambda p: " > " in p["menu"])
+        check("Right opens File", p.get("menu", "").startswith("file,edit,view_menu,go,tools > new_tab,"), p.get("menu"))
+        key(hwnd, 0x25)                                                # Left
+        p = wait_probe(lambda p: " > " not in p["menu"])
+        check("Left closes it again", p.get("menu") == "file,edit,view_menu,go,tools", p.get("menu"))
+        key(hwnd, 0x28); key(hwnd, 0x28); key(hwnd, 0x27)              # View
+        p = wait_probe(lambda p: " > " in p["menu"])
+        check("...View has the bars", "toolbar*,menubar,fullscreen" in p.get("menu", ""), p.get("menu"))
+        for _ in range(3):
+            key(hwnd, 0x28)                                            # Show hidden files, Refresh, Toolbar
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["toolbar"] == "0")
+        check("View ▸ Toolbar hides the command bar", p.get("toolbar") == "0" and p.get("menu") == "", p.get("menu"))
+        click(hwnd, r.right - int(56 * s), int((NAV_Y - 40) * s))       # the chevron (the row moved up)
+        p = wait_probe(lambda p: p["toolbar"] == "1")
+        check("...and the chevron brings it back", p.get("toolbar") == "1", p.get("toolbar"))
+
+        # keys
+        p = select(hwnd, "notes.txt")
+        ctrl_key(hwnd, 0x49)                                           # Ctrl+I
+        p = wait_probe(lambda p: "notes.txt" not in p["selected"].split("|") and p["selected"] != "")
+        check("Ctrl+I inverts the selection", "notes.txt" not in p.get("selected", "").split("|") and len(p.get("selected", "").split("|")) == len(names_of(p)) - 1, p.get("selected"))
+        key(hwnd, 0x42, alt=True)                                      # Alt+B
+        p = wait_probe(lambda p: p["sidebar"] == "0")
+        check("Alt+B hides the sidebar", p.get("sidebar") == "0", p.get("sidebar"))
+        key(hwnd, 0x42, alt=True)
+        p = wait_probe(lambda p: p["sidebar"] == "1")
+        check("...and shows it again", p.get("sidebar") == "1", p.get("sidebar"))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_toolbar.png"))
 
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))

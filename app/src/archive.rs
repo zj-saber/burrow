@@ -6,7 +6,7 @@
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use crate::fileops::{exists, file_name, free_name, parent_of};
 use burrow_core::walk::join;
@@ -41,7 +41,9 @@ fn first(names: &[&str], folders: &[(&str, &str)]) -> Option<String> {
     })
 }
 
-static TOOL: LazyLock<Option<(Kind, String)>> = LazyLock::new(|| {
+static TOOL: OnceLock<Option<(Kind, String)>> = OnceLock::new();
+
+fn find() -> Option<(Kind, String)> {
     if let Some(p) = first(&["7zG.exe", "NanaZipG.exe"], &[("7-Zip", "7zG.exe"), ("NanaZip", "NanaZipG.exe")]) {
         return Some((Kind::SevenZip, p));
     }
@@ -49,7 +51,7 @@ static TOOL: LazyLock<Option<(Kind, String)>> = LazyLock::new(|| {
         return Some((Kind::WinRar, p));
     }
     system_tar().map(|p| (Kind::Tar, p))
-});
+}
 
 /// Windows' own tar.exe (bsdtar: knows zip). Not whichever tar is on PATH: Git's GNU tar
 /// reads "C:" as a remote host.
@@ -61,7 +63,12 @@ fn system_tar() -> Option<String> {
 
 /// The archiver to use (looked for once; call it early on a background thread).
 pub fn tool() -> Option<(Kind, String)> {
-    TOOL.clone()
+    TOOL.get_or_init(find).clone()
+}
+
+/// The archiver if it has been looked for already (never waits).
+pub fn found() -> Option<(Kind, String)> {
+    TOOL.get().cloned().flatten()
 }
 
 pub fn is_archive(name: &str) -> bool {
