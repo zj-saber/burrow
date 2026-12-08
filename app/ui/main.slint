@@ -164,6 +164,8 @@ export component MainWindow inherits Window {
     in property <bool> can-up;
     in property <string> status;
     in property <string> empty-text: "This folder is empty";
+    in property <bool> loading;
+    in property <string> loading-text;
     property <length> row-h: 28px;
     property <length> w-size: 90px;
     property <length> w-kind: 170px;
@@ -176,6 +178,7 @@ export component MainWindow inherits Window {
     callback refresh();
     callback activate(int);
     callback sort-by(int);
+    callback toggle-hidden();
 
     title: window-title;
     preferred-width: 1200px;
@@ -295,6 +298,7 @@ export component MainWindow inherits Window {
                     if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
                     if e.text == Key.Backspace { root.up(); return accept; }
                     if e.text == Key.F5 { root.refresh(); return accept; }
+                    if e.modifiers.control && (e.text == "h" || e.text == "H") { root.toggle-hidden(); return accept; }
                     if e.text == Key.F4 || (e.modifiers.control && e.text == "l") || (e.modifiers.alt && e.text == "d") {
                         address-edit.focus();
                         address-edit.select-all();
@@ -303,6 +307,7 @@ export component MainWindow inherits Window {
                     reject
                 }
                 list := ListView {
+                    visible: !root.loading;
                     for r[i] in rows: Rectangle {
                         height: row-h;
                         row-touch := TouchArea {
@@ -348,8 +353,8 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if rows.length == 0: Text {
-                    text: root.empty-text;
+                if rows.length == 0 || root.loading: Text {
+                    text: root.loading ? root.loading-text : root.empty-text;
                     color: Theme.dim;
                     horizontal-alignment: center;
                     vertical-alignment: center;

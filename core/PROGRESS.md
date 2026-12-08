@@ -118,14 +118,22 @@ today's Python app use and test them meanwhile.
               per extension, name/size/type/modified, folders first, natural sort, click a
               header to sort), Enter/double-click opens, Up selects the folder you came
               from, light/dark from Windows. `appuild.ps1` builds, `appuild.ps1 test`
-              runs the unit tests (sorting, sizes, paths, history); `testss_app.py` drives
+              runs the unit tests (sorting, sizes, paths, history); `tests
+s_app.py` drives
               the real window on an invisible desktop with posted keys. Measured (busy PC,
               same run): ready in 130 ms (today's Burrow 674 ms), 15 MB private; 100k files
               322 ms vs 603 ms, 72 vs 141 MB. The extra ~75 ms over the bare Slint prototype
               is the sidebar's icons and drive labels, read before the window shows; part 2
               moves such work off the window thread.
-       2. [ ] Reading off the window thread (slow and sleeping drives never freeze it),
-              folder watching (changes show up), show/hide hidden files.
+       2. [x] Folders are read on a background thread (the window never waits on a disk):
+              "Loading…" after 200 ms only, a newer request always beats an older one still
+              waiting (tested with an unreachable share), failures leave you where you were
+              (back/forward undone). Drive names and sidebar icons load in the background
+              too. The open folder is watched (ReadDirectoryChangesW on its own thread):
+              changes are read at most every 250 ms, keeping the selection and scroll; a
+              folder deleted while open moves to its nearest parent. Ctrl+H shows hidden
+              files. `BURROW_PROBE=<file>` makes the app write what it shows, for tests.
+              Ready for input in ~115 ms even on 100k files (the list follows); idle CPU 0.
        3. [ ] Selection (Ctrl/Shift, drag a box), type to filter, status bar.
        4. [ ] Tabs: new, close, reopen, middle-click, restore at start; settings file.
        5. [ ] File operations: cut/copy/paste (Explorer's clipboard), delete and permanent

@@ -1,10 +1,13 @@
 //! What comes from Windows itself: icons, Explorer's type names, the special folders, drives,
 //! and opening files the way Explorer does (with its SmartScreen and download checks).
+//!
+//! Everything that asks Windows (and so may wait on a disk) can run on any thread: icons come
+//! back as plain pixels (`RawIcon`); the window thread turns them into images.
 
 use std::collections::HashMap;
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::FileSystem::*;
@@ -35,12 +38,26 @@ fn from_buf(b: &[u16]) -> String {
     String::from_utf16_lossy(&b[..n])
 }
 
+/// Every thread that asks the shell for something needs this first.
 pub fn init_com() {
     unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
 }
 
-/// A Windows icon as a Slint image (straight RGBA, at the icon's own pixel size).
-fn icon_image(icon: HICON) -> Option<Image> {
+/// An icon's pixels: straight RGBA, at the icon's own size.
+pub struct RawIcon {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl RawIcon {
+    pub fn image(&self) -> slint::Image {
+        slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&self.rgba, self.width, self.height))
+    }
+}
+
+/// Copies a Windows icon's pixels and frees the icon.
+fn raw_icon(icon: HICON) -> Option<RawIcon> {
     if icon.is_null() {
         return None;
     }
@@ -62,11 +79,11 @@ fn icon_image(icon: HICON) -> Option<Image> {
             bi.bmiHeader.biHeight = -h;
             bi.bmiHeader.biPlanes = 1;
             bi.bmiHeader.biBitCount = 32;
-            let mut px = vec![0u8; (w * h * 4) as usize];
+            let mut px = vec![0u8; (w.max(0) * h.max(0) * 4) as usize];
             GetDIBits(dc, hbm, 0, h as u32, px.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
             px
         };
-        let mut px = if !ii.hbmColor.is_null() { read(ii.hbmColor) } else { vec![0u8; (w * h * 4) as usize] };
+        let mut px = if !ii.hbmColor.is_null() { read(ii.hbmColor) } else { vec![0u8; (w.max(0) * h.max(0) * 4) as usize] };
         if px.chunks_exact(4).all(|p| p[3] == 0) {
             // an old-style icon without alpha: the mask says what's see-through
             let mask = read(ii.hbmMask);
@@ -83,10 +100,7 @@ fn icon_image(icon: HICON) -> Option<Image> {
         }
         DeleteObject(ii.hbmMask);
         DestroyIcon(icon);
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        Some(Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&px, w as u32, h as u32)))
+        (w > 0 && h > 0).then(|| RawIcon { width: w as u32, height: h as u32, rgba: px })
     }
 }
 
@@ -97,60 +111,64 @@ fn file_info(path: &str, attrs: u32, flags: u32) -> Option<SHFILEINFOW> {
     (ok != 0).then_some(info)
 }
 
-/// Icons and type names by kind, cached: one Windows call per extension, never per file, and
-/// never touching the disk (so a slow or network folder costs nothing extra).
-#[derive(Default)]
-pub struct Shell {
-    icons: HashMap<String, Image>,
-    types: HashMap<String, String>,
+/// The cache key for an icon by kind.
+pub fn icon_key(ext: &str, is_dir: bool) -> String {
+    if is_dir { "\\dir".to_string() } else { ext.to_string() }
 }
 
-impl Shell {
-    pub fn type_name(&mut self, ext: &str, is_dir: bool) -> String {
+/// Type names and icons by kind, shared by all threads: one Windows call per extension,
+/// never per file, and never touching the disk.
+#[derive(Default)]
+pub struct Kinds {
+    types: Mutex<HashMap<String, String>>,
+    icons: Mutex<HashMap<String, Arc<RawIcon>>>,
+}
+
+pub static KINDS: LazyLock<Kinds> = LazyLock::new(Kinds::default);
+
+impl Kinds {
+    pub fn type_name(&self, ext: &str, is_dir: bool) -> String {
         if is_dir {
             return "File folder".into();
         }
         if ext.is_empty() {
             return "File".into();
         }
-        if let Some(t) = self.types.get(ext) {
+        if let Some(t) = self.types.lock().unwrap().get(ext) {
             return t.clone();
         }
         let t = file_info(&format!("file.{ext}"), FILE_ATTRIBUTE_NORMAL, SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES)
             .map(|i| from_buf(&i.szTypeName))
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| format!("{} File", ext.to_uppercase()));
-        self.types.insert(ext.to_string(), t.clone());
+        self.types.lock().unwrap().insert(ext.to_string(), t.clone());
         t
     }
 
-    pub fn icon(&mut self, ext: &str, is_dir: bool) -> Image {
-        let key = if is_dir { "\\dir".to_string() } else { ext.to_string() };
-        if let Some(i) = self.icons.get(&key) {
-            return i.clone();
+    pub fn icon(&self, ext: &str, is_dir: bool) -> Option<Arc<RawIcon>> {
+        let key = icon_key(ext, is_dir);
+        if let Some(i) = self.icons.lock().unwrap().get(&key) {
+            return Some(i.clone());
         }
         let (probe, attrs) = if is_dir { ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY) } else { (format!("file.{ext}"), FILE_ATTRIBUTE_NORMAL) };
-        let img = file_info(&probe, attrs, SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)
-            .and_then(|i| icon_image(i.hIcon))
-            .unwrap_or_default();
-        self.icons.insert(key, img.clone());
-        img
+        let raw = Arc::new(file_info(&probe, attrs, SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES).and_then(|i| raw_icon(i.hIcon))?);
+        self.icons.lock().unwrap().insert(key, raw.clone());
+        Some(raw)
     }
 }
 
-/// The icon of a real, local folder (its own icon: Desktop, Downloads…). Only for the
-/// sidebar's few known folders.
-pub fn path_icon(path: &str) -> Image {
-    file_info(path, 0, SHGFI_ICON | SHGFI_SMALLICON).and_then(|i| icon_image(i.hIcon)).unwrap_or_default()
+/// The icon of a real, local folder (its own icon: Desktop, Downloads…).
+fn path_icon(path: &str) -> Option<RawIcon> {
+    file_info(path, 0, SHGFI_ICON | SHGFI_SMALLICON).and_then(|i| raw_icon(i.hIcon))
 }
 
-fn stock_icon(id: SHSTOCKICONID) -> Image {
+fn stock_icon(id: SHSTOCKICONID) -> Option<RawIcon> {
     let mut info: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
     if unsafe { SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_SMALLICON, &mut info) } != 0 {
-        return Image::default();
+        return None;
     }
-    icon_image(info.hIcon).unwrap_or_default()
+    raw_icon(info.hIcon)
 }
 
 fn known_folder(id: &GUID) -> Option<String> {
@@ -166,36 +184,34 @@ fn known_folder(id: &GUID) -> Option<String> {
 pub struct Place {
     pub label: String,
     pub path: String,
-    pub icon: Image,
+    pub icon: Option<RawIcon>,
 }
 
 pub fn home() -> String {
     known_folder(&FOLDERID_Profile).unwrap_or_else(|| std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into()))
 }
 
-/// Home and the user's special folders that exist.
-pub fn places() -> Vec<Place> {
-    let mut v = vec![];
-    for (label, id) in [
-        ("Home", &FOLDERID_Profile),
-        ("Desktop", &FOLDERID_Desktop),
-        ("Documents", &FOLDERID_Documents),
-        ("Downloads", &FOLDERID_Downloads),
-        ("Pictures", &FOLDERID_Pictures),
-        ("Music", &FOLDERID_Music),
-        ("Videos", &FOLDERID_Videos),
-    ] {
-        if let Some(path) = known_folder(id) {
-            if std::path::Path::new(&path).is_dir() {
-                v.push(Place { label: label.into(), icon: path_icon(&path), path });
-            }
-        }
-    }
-    v
+const PLACES: [(&str, &GUID); 7] = [
+    ("Home", &FOLDERID_Profile),
+    ("Desktop", &FOLDERID_Desktop),
+    ("Documents", &FOLDERID_Documents),
+    ("Downloads", &FOLDERID_Downloads),
+    ("Pictures", &FOLDERID_Pictures),
+    ("Music", &FOLDERID_Music),
+    ("Videos", &FOLDERID_Videos),
+];
+
+/// Home and the user's special folders. `full` also checks they exist and reads their icons
+/// (both touch the disk: for a background thread).
+pub fn places(full: bool) -> Vec<Place> {
+    PLACES
+        .iter()
+        .filter_map(|(label, id)| known_folder(id).map(|path| (label, path)))
+        .filter(|(_, path)| !full || std::path::Path::new(path).is_dir())
+        .map(|(label, path)| Place { label: label.to_string(), icon: if full { path_icon(&path) } else { None }, path })
+        .collect()
 }
 
-/// The drives, as "Local Disk (C:)". Labels are read only from fixed and removable drives:
-/// asking a network share or a CD drive can take seconds.
 // GetDriveTypeW's answers
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
@@ -203,7 +219,10 @@ const DRIVE_REMOTE: u32 = 4;
 const DRIVE_CDROM: u32 = 5;
 const DRIVE_RAMDISK: u32 = 6;
 
-pub fn drives() -> Vec<Place> {
+/// The drives, as "Local Disk (C:)". `full` reads their names and icons: a sleeping disk can
+/// take seconds to answer, so that's for a background thread. Names are never asked of
+/// network or CD drives (those can take far longer).
+pub fn drives(full: bool) -> Vec<Place> {
     let mask = unsafe { GetLogicalDrives() };
     let mut v = vec![];
     for i in 0..26u32 {
@@ -221,7 +240,7 @@ pub fn drives() -> Vec<Place> {
             _ => ("Local Disk", SIID_DRIVEFIXED),
         };
         let mut label = String::new();
-        if kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE {
+        if full && (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) {
             let mut buf = [0u16; 261];
             let ok = unsafe {
                 GetVolumeInformationW(wide(&root).as_ptr(), buf.as_mut_ptr(), buf.len() as u32, null_mut(), null_mut(), null_mut(), null_mut(), 0)
@@ -233,7 +252,7 @@ pub fn drives() -> Vec<Place> {
         if label.is_empty() {
             label = fallback.into();
         }
-        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: stock_icon(icon) });
+        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None } });
     }
     v
 }
