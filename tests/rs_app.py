@@ -718,8 +718,13 @@ try:
         key(hwnd, 0x73)                                                # F4
         p = wait_probe(lambda p: p["address_editing"] == "1")
         check("F4 makes it a text field", p.get("address_editing") == "1", p.get("address_editing"))
-        type_text(hwnd, os.path.join(sandbox, "al"))
-        p = wait_probe(lambda p: p["completions"] != "")                 # (as typed: a posted Shift can go missing here)
+        want_c = os.path.join(sandbox, "alpha").lower()
+        for _ in range(3):                                             # a posted Shift can go missing: type again
+            type_text(hwnd, os.path.join(sandbox, "al"))
+            p = wait_probe(lambda p: p["completions"].lower() == want_c)
+            if p.get("completions", "").lower() == want_c:
+                break
+            ctrl_key(hwnd, ord("A")); key(hwnd, 0x2E)                  # Ctrl+A, Delete
         check("typing suggests the folders it could go on to", p.get("completions", "").lower() == os.path.join(sandbox, "alpha").lower(), p.get("completions"))
         key(hwnd, 0x28); key(hwnd, 0x0D)                               # Down, Enter
         p = wait_probe(lambda p: p["folder"] == alpha)
@@ -763,8 +768,8 @@ try:
         key(hwnd, 0x28); key(hwnd, 0x28); key(hwnd, 0x27)              # View
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...View has the bars", "toolbar*,menubar,fullscreen" in p.get("menu", ""), p.get("menu"))
-        for _ in range(6):
-            key(hwnd, 0x28)                                            # Thumbnails, River, sidebar, hidden files, Refresh, Toolbar
+        for _ in range(7):
+            key(hwnd, 0x28)                                            # Thumbnails, River, Columns, sidebar, hidden files, Refresh, Toolbar
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["toolbar"] == "0")
         check("View ▸ Toolbar hides the command bar", p.get("toolbar") == "0" and p.get("menu") == "", p.get("menu"))
@@ -855,7 +860,45 @@ try:
         ctrl_shift_key(hwnd, ord("6"))
         p = wait_probe(lambda p: p["view"] == "list" and p["tiles"] == "0")
         check("Ctrl+Shift+6 goes back to the list", p.get("view") == "list" and p.get("tiles") == "0" and p.get("icon_px") == "16", f"{p.get('view')} {p.get('icon_px')}")
-        key(hwnd, 0x25, alt=True)
+
+        # Columns view: the folders leading here, this one's column, a peek or a preview
+        open(os.path.join(pics, "sub", "inside.txt"), "w").write("i")
+        ctrl_shift_key(hwnd, ord("L"))                                 # Ctrl+Shift+L
+        p = wait_probe(lambda p: p["view"] == "columns" and p["columns"].endswith(">rs_app_pics"))
+        cols = p.get("columns", "").split("|")
+        check("Ctrl+Shift+L shows Columns: the drives, then each folder on the way here", p.get("view") == "columns" and cols[0].startswith("drives>") and cols[0].endswith("(C:)")
+              and cols[-1] == os.path.dirname(pics) + ">rs_app_pics" and len(cols) == len(pics.split(os.sep)), p.get("columns"))
+        key(hwnd, 0x24)                                                # Home: the folder "sub"
+        p = wait_probe(lambda p: p["current"] == "sub" and p["peek"] == "inside.txt")
+        check("a folder selected shows what's in it in the next column", p.get("peek") == "inside.txt", p.get("peek"))
+        key(hwnd, 0x28)                                                # Down: notes.txt
+        p = wait_probe(lambda p: p["preview"] == "notes.txt")
+        check("a file selected shows a preview", p.get("preview") == "notes.txt" and p.get("peek") == "", p.get("preview"))
+        key(hwnd, 0x28)                                                # square.png: its picture
+        p = wait_probe(lambda p: p["preview"] == "square.png" and p["preview_picture"] == "1", 6)
+        check("...with the picture for a photo", p.get("preview") == "square.png" and p.get("preview_picture") == "1", f"{p.get('preview')} {p.get('preview_picture')}")
+        key(hwnd, 0x24); time.sleep(0.2); key(hwnd, 0x27)              # Home, Right: into "sub"
+        p = wait_probe(lambda p: p["folder"] == os.path.join(pics, "sub") and p["columns"].endswith(">sub") and p["current"] == "inside.txt")
+        check("Right goes into the folder; its column follows", p.get("folder") == os.path.join(pics, "sub") and p.get("columns", "").endswith(pics + ">sub")
+              and p.get("current") == "inside.txt", f"{p.get('folder')} {p.get('current')}")
+        key(hwnd, 0x25)                                                # Left: back out, "sub" selected
+        p = wait_probe(lambda p: p["folder"] == pics and p["current"] == "sub")
+        check("Left comes back out with the folder selected", p.get("folder") == pics and p.get("current") == "sub", f"{p.get('folder')} {p.get('current')}")
+        p = wait_probe(lambda p: p["peek"] == "inside.txt")
+        r2 = W.RECT(); u32.GetClientRect(hwnd, ctypes.byref(r2))
+        ncols = len(p.get("columns", "").split("|"))
+        area = r2.right / s - LIST_X
+        main_x = ncols * 231 - max(0, (ncols + 2) * 231 - area)
+        click(hwnd, int((LIST_X + main_x + 231 + 60) * s), int((LIST_Y - 28 + ROW_H / 2) * s))
+        p = wait_probe(lambda p: p["folder"] == os.path.join(pics, "sub"))
+        check("a click in the peek opens that folder with what was clicked selected", p.get("folder") == os.path.join(pics, "sub") and p.get("selected") == "inside.txt", f"{p.get('folder')} {p.get('selected')}")
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_columns.png"))
+        key(hwnd, 0x25); p = wait_probe(lambda p: p["folder"] == pics); key(hwnd, 0x24); key(hwnd, 0x28); key(hwnd, 0x28)
+        p = wait_probe(lambda p: p["preview_picture"] == "1", 6); time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_preview.png"))
+        ctrl_shift_key(hwnd, ord("6"))
+        p = wait_probe(lambda p: p["view"] == "list" and p["columns"] == "")
+        check("...and back to the list: the columns go", p.get("view") == "list" and p.get("columns") == "" and p.get("peek") == "", p.get("columns"))
+        go(hwnd, sandbox)
         p = wait_probe(lambda p: p["folder"] == sandbox)
 
         click(hwnd, bx, row_y(hwnd, 14))

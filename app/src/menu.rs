@@ -256,6 +256,7 @@ pub fn chosen(id: SharedString) {
         "view_list" => crate::grid::set_mode(crate::grid::Mode::List),
         "view_thumbs" => crate::grid::set_mode(crate::grid::Mode::Thumbs),
         "view_river" => crate::grid::set_mode(crate::grid::Mode::River),
+        "view_columns" => crate::grid::set_mode(crate::grid::Mode::Columns),
         "terminal" => {
             let folder = with(|s, _| s.folder.clone());
             if !folder.is_empty() {

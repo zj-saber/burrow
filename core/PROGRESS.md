@@ -242,7 +242,7 @@ today's Python app use and test them meanwhile.
               `tests\rs_app.py` searches the subfolders with Ctrl+F, opens a folder found,
               clears with Esc, and shows a remembered folder size. Later parts: folder sizes
               in the Inspector (11).
-       9. [ ] Columns view, thumbnails and River views, icon size slider. In two parts:
+       9. [x] Columns view, thumbnails and River views, icon size slider. In two parts:
           a. [x] Thumbnails, River, the icon size slider. The status bar has the view
               buttons (List, Thumbnails, River; also in View ▾ and ☰ ▸ View; Ctrl+Shift+6,
               7, 8) and the slider (16 to 64 px, Ctrl+wheel 4 px a notch; `icon_size`,
@@ -261,7 +261,21 @@ today's Python app use and test them meanwhile.
               switches views by keys, waits for the pictures, clicks and moves among tiles,
               opens a folder tile, checks River's shapes and Ctrl+wheel (renaming on a
               tile and drag and drop from tiles are wired but not in the tests yet).
-          b. [ ] Columns view and its preview column.
+          b. [x] Columns view and its preview column (the fourth status bar button, View
+              ▾, Ctrl+Shift+L). To the left, the folders leading here, the drives first,
+              each with the one on the way lit; then this folder's column (the list itself,
+              narrowed, with a small size, so selection, typing, rename, drag and drop and
+              the menus all work as in the list); then a peek into the folder selected or a
+              preview of the file selected (its picture for a photo, else its icon; name,
+              kind, size, date, Open). Right goes into a folder, Left goes up with the
+              folder selected; a click in another column opens its folder with what was
+              clicked selected. The columns are read on threads and kept, so they show at
+              once when coming back; they scroll so this column and the next stay in view.
+              Search results take the whole width. Tests: a unit test for the folders
+              leading here; `testss_app.py` checks the chain, the peek, the preview with
+              its picture, Right, Left and a click in the peek. Later parts: media and text
+              in the preview (Inspector, 11); folder sizes from Everything in the side
+              columns; scrolling the columns sideways by hand (they align themselves only).
        10. [ ] Column layouts, view presets, save view, mixed sorting.
        11. [ ] Inspector: details, images, text with syntax colors, folder contents,
                archives, PDF, media, EPUB, RAW; Quick Look; Office previews.

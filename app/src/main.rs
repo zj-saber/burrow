@@ -9,6 +9,7 @@
 mod archive;
 mod chrome;
 mod clipboard;
+mod columns;
 mod dirsizes;
 mod dnd;
 mod everything;
@@ -144,6 +145,7 @@ struct State {
     chrome: chrome::Chrome,
     find: find::Find,
     grid: grid::Grid,
+    columns: columns::Columns,
 }
 
 thread_local! {
@@ -488,6 +490,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     update_status(s, ui);
     files::after_show(s, ui);
     grid::layout(s, ui);
+    columns::update(s, ui);
 }
 
 /// After the selection changed: redraws only the rows whose state changed.
@@ -502,6 +505,7 @@ fn sync_selection(s: &mut State, ui: &MainWindow) {
         }
     }
     grid::tiles(s, ui);
+    columns::current_changed(s, ui);
     update_status(s, ui);
     probe(s, ui);
 }
@@ -577,7 +581,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -594,6 +598,7 @@ fn probe(s: &State, ui: &MainWindow) {
         s.rows.iter().map(|r| r.size.to_string()).collect::<Vec<_>>().join("|"),
         find::probe_lines(s),
         grid::probe_lines(s, ui),
+        columns::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
         menu_line(ui),
@@ -704,7 +709,7 @@ fn stash(s: &mut State, ui: &MainWindow) {
         history: std::mem::take(&mut s.history),
         space: s.space.take(),
         keep,
-        scroll: if s.grid.mode == grid::Mode::List { ui.get_list_y() } else { ui.get_grid_y() },
+        scroll: if s.grid.mode.tiled() { ui.get_grid_y() } else { ui.get_list_y() },
         opening,
         mode: s.grid.mode,
     };
@@ -726,7 +731,7 @@ fn unstash(s: &mut State, ui: &MainWindow) -> Shown {
     ui.set_filter(s.filter.as_str().into());
     show_chrome(s, ui);
     show(s, ui, &t.keep, 0);
-    if s.grid.mode == grid::Mode::List {
+    if !s.grid.mode.tiled() {
         ui.set_list_y(t.scroll);
     } else {
         ui.set_grid_y(t.scroll);
@@ -952,10 +957,14 @@ fn main() {
             chrome: chrome::Chrome::default(),
             find: find::Find::default(),
             grid: grid::Grid::new(start_mode, icon_px),
+            columns: columns::Columns::default(),
         })
     });
 
-    with(|s, ui| ui.set_tiles(ModelRc::from(s.grid.tiles.clone())));
+    with(|s, ui| {
+        ui.set_tiles(ModelRc::from(s.grid.tiles.clone()));
+        columns::attach(s, ui);
+    });
     thumbs::on_arrival(grid::arrived);
 
     // the sidebar shows at once; drive names and icons follow (a sleeping disk can take seconds)
@@ -1169,6 +1178,7 @@ fn main() {
     ui.on_grid_changed(grid::changed);
     ui.on_grid_key(grid::key);
     ui.on_box_rect(grid::box_rect);
+    ui.on_column_clicked(columns::clicked);
     menu::warm_up();
     // the window exists once the event loop runs
     files::later(menu::accept_drops);

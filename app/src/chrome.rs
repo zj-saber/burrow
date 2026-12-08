@@ -196,7 +196,7 @@ pub fn bar_hover() {
 /// List, Thumbnails, River (the one showing checked).
 fn views(s: &State) -> Vec<MenuItem> {
     use crate::grid::Mode;
-    [("view_list", "List", "Ctrl+Shift+6", Mode::List), ("view_thumbs", "Thumbnails", "Ctrl+Shift+7", Mode::Thumbs), ("view_river", "River (photos)", "Ctrl+Shift+8", Mode::River)]
+    [("view_list", "List", "Ctrl+Shift+6", Mode::List), ("view_thumbs", "Thumbnails", "Ctrl+Shift+7", Mode::Thumbs), ("view_river", "River (photos)", "Ctrl+Shift+8", Mode::River), ("view_columns", "Columns", "Ctrl+Shift+L", Mode::Columns)]
         .into_iter()
         .map(|(id, text, keys, m)| MenuItem { checked: s.grid.mode == m, ..item(id, text, keys) })
         .collect()

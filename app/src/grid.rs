@@ -19,6 +19,7 @@ pub enum Mode {
     List,
     Thumbs,
     River,
+    Columns,
 }
 
 impl Mode {
@@ -26,11 +27,16 @@ impl Mode {
         match i {
             1 => Mode::Thumbs,
             2 => Mode::River,
+            3 => Mode::Columns,
             _ => Mode::List,
         }
     }
     pub fn index(self) -> i32 {
         self as i32
+    }
+    /// Thumbnails or River: tiles, not rows.
+    pub fn tiled(self) -> bool {
+        matches!(self, Mode::Thumbs | Mode::River)
     }
     /// As settings.json says it ("view_mode", shared with the Python app).
     pub fn name(self) -> &'static str {
@@ -38,13 +44,15 @@ impl Mode {
             Mode::List => "list",
             Mode::Thumbs => "thumbs",
             Mode::River => "river",
+            Mode::Columns => "columns",
         }
     }
     pub fn from_name(s: &str) -> Mode {
         match s {
             "thumbs" => Mode::Thumbs,
             "river" => Mode::River,
-            _ => Mode::List, // ("columns" comes in part 8.9b)
+            "columns" => Mode::Columns,
+            _ => Mode::List,
         }
     }
 }
@@ -157,7 +165,7 @@ fn aspect_of(s: &State, e: &Entry) -> f32 {
 
 /// Works out where every tile goes (after the rows, the width or the size changed).
 pub fn layout(s: &mut State, ui: &MainWindow) {
-    if s.grid.mode == Mode::List {
+    if !s.grid.mode.tiled() {
         RECTS.with(|r| r.borrow_mut().clear());
         if s.grid.tiles.row_count() > 0 {
             s.grid.tiles.set_vec(vec![]);
@@ -204,7 +212,7 @@ fn relayout_keeping(s: &mut State, ui: &MainWindow) {
 /// Hands the window the tiles on screen (and half a screen around them), asking for their
 /// pictures, the ones nearest the top first.
 pub fn tiles(s: &mut State, ui: &MainWindow) {
-    if s.grid.mode == Mode::List {
+    if !s.grid.mode.tiled() {
         return;
     }
     let top = -ui.get_grid_y();
@@ -362,7 +370,7 @@ pub fn key(k: SharedString, ctrl: bool, shift: bool) {
 /// Scrolled or resized.
 pub fn changed() {
     with(|s, ui| {
-        if s.grid.mode == Mode::List {
+        if !s.grid.mode.tiled() {
             return;
         }
         if (ui.get_grid_vw() - s.grid.width).abs() > 0.5 {
@@ -388,6 +396,7 @@ pub fn set_mode(m: Mode) {
             read_shapes(s);
         }
         layout(s, ui);
+        crate::columns::update(s, ui);
         ui.set_grid_y(0.0);
         tiles(s, ui);
         ui.invoke_show_row(ui.get_current());
@@ -408,7 +417,7 @@ pub fn set_icon_size(px: i32) {
         if s.settings.set("icon_size", px as i64) {
             save_soon(s);
         }
-        if s.grid.mode == Mode::List {
+        if !s.grid.mode.tiled() {
             if IconSize::for_px(px) != before {
                 let keep = keep_now(s, ui);
                 let current = ui.get_current();
@@ -435,7 +444,8 @@ pub fn wheel(step: i32) {
 /// Pictures arrived: shown; in River, a picture whose shape was guessed takes its true one.
 pub fn arrived() {
     with(|s, ui| {
-        if s.grid.mode == Mode::List {
+        if !s.grid.mode.tiled() {
+            crate::columns::arrived(s, ui);
             return;
         }
         let mut learned = false;

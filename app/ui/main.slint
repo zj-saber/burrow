@@ -215,6 +215,57 @@ component Tile inherits Rectangle {
     }
 }
 
+export struct ColRow {
+    name: string,
+    icon: image,
+    is-dir: bool,
+    size: string,
+}
+
+// One of columns view's other columns: a folder's names, the one on the way here lit.
+export struct ColumnData {
+    rows: [ColRow],
+    selected: int,
+}
+
+component ColumnList inherits ListView {
+    in property <[ColRow]> rows;
+    in property <int> chosen;
+    in property <length> row-h;
+    in property <length> icon-px;
+    callback clicked(int, bool);
+    // the lit row in view (the middle), whenever it changes
+    function reveal() {
+        if chosen >= 0 { self.content-y = -max(0px, min(chosen * row-h - self.visible-height / 2, rows.length * row-h - self.visible-height)); }
+    }
+    init => { reveal(); }
+    changed chosen => { reveal(); }
+    changed rows => { reveal(); }
+    changed visible-height => { reveal(); }
+    for r[i] in rows: Rectangle {
+        height: row-h;
+        Rectangle {
+            x: 4px;
+            width: parent.width - 8px;
+            border-radius: 5px;
+            background: i == chosen ? Theme.select-inactive : touch.has-hover ? Theme.hover : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                Image { source: r.icon; width: icon-px; height: icon-px; y: (parent.height - icon-px) / 2; image-fit: contain; }
+                Text { text: r.name; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if r.size != "": Text { text: r.size; font-size: 10px; color: Theme.dim; vertical-alignment: center; }
+                if r.is-dir: Text { text: "\u{E76C}"; font-family: Theme.icons; font-size: 9px; color: Theme.dim; vertical-alignment: center; }
+            }
+        }
+        touch := TouchArea {
+            clicked => { root.clicked(i, false); }
+            double-clicked => { root.clicked(i, true); }
+        }
+    }
+}
+
 // A small button in the status bar (the views).
 component StatusButton inherits Rectangle {
     in property <string> glyph;
@@ -622,6 +673,26 @@ export component MainWindow inherits Window {
     in-out property <int> completion-focus: -1;
     // the view: 0 list, 1 Thumbnails, 2 River; the icon size (the slider in the status bar)
     in property <int> view-mode;
+    property <bool> tiled: view-mode == 1 || view-mode == 2;
+    // Columns view (3): the folders leading here to the left (the drives first), then this
+    // folder's column (the list itself, narrowed), then a peek into the folder selected or a
+    // preview of the file selected
+    in property <[ColumnData]> columns;
+    in property <[ColRow]> peek-rows;
+    in property <bool> peek-shown;
+    in property <bool> preview-shown;
+    in property <string> preview-name;
+    in property <string> preview-kind;
+    in property <string> preview-size;
+    in property <string> preview-date;
+    in property <image> preview-picture;
+    in property <bool> preview-has-picture;
+    in property <bool> wide-column;          // search results: this column takes the rest
+    property <bool> in-columns: view-mode == 3;
+    property <length> col-w: 230px;
+    property <length> cols-total: (columns.length + 1) * (col-w + 1px) + (peek-shown && !wide-column ? col-w + 1px : preview-shown && !wide-column ? 281px : 0px);
+    property <length> cols-hx: max(0px, cols-total - keys.width);
+    property <length> main-x: columns.length * (col-w + 1px) - cols-hx;
     in-out property <float> icon-size: 16;
     property <length> icon-px: icon-size * 1px;
     property <length> row-h: max(28px, icon-px + 10px);
@@ -633,9 +704,9 @@ export component MainWindow inherits Window {
     in-out property <length> grid-y <=> grid.content-y;
     out property <length> grid-vw: grid.visible-width;
     out property <length> grid-vh: grid.visible-height;
-    property <length> w-size: 90px;
-    property <length> w-kind: 170px;
-    property <length> w-date: 140px;
+    property <length> w-size: in-columns ? 0px : 90px;
+    property <length> w-kind: in-columns ? 0px : 170px;
+    property <length> w-date: in-columns ? 0px : 140px;
 
     callback go(string);
     callback go-typed(string);              // an address typed (or picked from the suggestions)
@@ -700,6 +771,7 @@ export component MainWindow inherits Window {
     callback grid-changed();                // scrolled or resized
     callback grid-key(string, bool, bool);  // an arrow, Home, End, PageUp/Down: key, ctrl, shift
     callback box-rect(length, length, length, length);     // the box (content coordinates)
+    callback column-clicked(int, int, bool);    // columns view: column (-1: the peek), row, double
 
     title: window-title;
     preferred-width: 1200px;
@@ -714,7 +786,7 @@ export component MainWindow inherits Window {
     // Scrolls the list just enough to show row i.
     public function show-row(i: int) {
         if i < 0 { return; }
-        if view-mode != 0 {
+        if tiled {
             let r = root.tile-rect(i, layout-gen);
             if r.y < -grid.content-y {
                 grid.content-y = -r.y;
@@ -807,7 +879,7 @@ export component MainWindow inherits Window {
 
     // Shift+F10 or the menu key: the menu opens under the current row
     function key-menu() {
-        let y = current < 0 ? 0px : view-mode != 0 ? min(grid.visible-height, max(0px, scroll-y + root.tile-rect(current, layout-gen).y + root.tile-rect(current, layout-gen).h))
+        let y = current < 0 ? 0px : tiled ? min(grid.visible-height, max(0px, scroll-y + root.tile-rect(current, layout-gen).y + root.tile-rect(current, layout-gen).h))
             : min(list.visible-height, max(0px, list.content-y + (current + 1) * row-h));
         root.context-menu(current, mouse.absolute-position.x + 40px, mouse.absolute-position.y + y, true);
     }
@@ -867,7 +939,7 @@ export component MainWindow inherits Window {
     property <length> name-col-w: list.visible-width - 8px - w-size - w-kind - w-date;
     property <int> hover-row: mouse.has-hover && !dragging ? item-at(mouse.mouse-x, mouse.mouse-y) : -1;
     // how far the list (or the tiles) is scrolled: 0 or less
-    property <length> scroll-y: view-mode != 0 ? grid.content-y : list.content-y;
+    property <length> scroll-y: tiled ? grid.content-y : list.content-y;
     property <bool> dragging;
     property <length> drag-x0;
     property <length> drag-y0;              // in list content coordinates
@@ -880,7 +952,7 @@ export component MainWindow inherits Window {
 
     // the row (list) or tile under a point of the list's area
     function item-at(x: length, y: length) -> int {
-        if view-mode != 0 { return root.tile-at(x, y - grid.content-y); }
+        if tiled { return root.tile-at(x, y - grid.content-y); }
         return row-at(y);
     }
 
@@ -897,7 +969,7 @@ export component MainWindow inherits Window {
 
     function update-box() {
         let y1 = mouse.mouse-y - scroll-y;
-        if view-mode != 0 {
+        if tiled {
             root.box-rect(min(drag-x0, mouse.mouse-x), min(drag-y0, y1), max(drag-x0, mouse.mouse-x), max(drag-y0, y1));
             return;
         }
@@ -905,7 +977,7 @@ export component MainWindow inherits Window {
     }
 
     function scroll-by(dy: length) {
-        if view-mode != 0 {
+        if tiled {
             grid.content-y = max(-max(0px, grid.content-height - grid.visible-height), min(0px, grid.content-y + dy));
             return;
         }
@@ -1162,11 +1234,16 @@ export component MainWindow inherits Window {
                         if e.text == "6" || e.text == "^" { root.view-mode-chosen(0); return accept; }
                         if e.text == "7" || e.text == "&" { root.view-mode-chosen(1); return accept; }
                         if e.text == "8" || e.text == "*" { root.view-mode-chosen(2); return accept; }
+                        if e.text == "l" || e.text == "L" { root.view-mode-chosen(3); return accept; }
                     }
-                    if view-mode != 0 && !e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow
+                    if tiled && !e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow
                             || e.text == Key.RightArrow || e.text == Key.Home || e.text == Key.End || e.text == Key.PageUp || e.text == Key.PageDown) {
                         root.grid-key(e.text, e.modifiers.control, e.modifiers.shift);
                         return accept;
+                    }
+                    if in-columns && !e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift {
+                        if e.text == Key.RightArrow { if current >= 0 && rows[current].is-dir { root.activate(current); } return accept; }
+                        if e.text == Key.LeftArrow { root.up(); return accept; }
                     }
                     if e.modifiers.alt && !e.modifiers.control {
                         if e.text == Key.Home { root.menu-chosen("home"); return accept; }
@@ -1207,8 +1284,86 @@ export component MainWindow inherits Window {
                     if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.typed(e.text) { return accept; }
                     reject
                 }
+                // columns view: the folders leading here, and the peek or preview after this one
+                if in-columns: Rectangle {
+                    clip: true;
+                    for c[ci] in root.columns: ColumnList {
+                        x: ci * (col-w + 1px) - cols-hx;
+                        width: col-w;
+                        height: parent.height;
+                        rows: c.rows;
+                        chosen: c.selected;
+                        row-h: row-h;
+                        icon-px: icon-px;
+                        clicked(r, double) => { keys.focus(); root.column-clicked(ci, r, double); }
+                    }
+                    for c[ci] in root.columns: Rectangle {
+                        x: (ci + 1) * (col-w + 1px) - 1px - cols-hx;
+                        width: 1px;
+                        background: Theme.border;
+                    }
+                    Rectangle {
+                        x: main-x + col-w;
+                        width: 1px;
+                        background: Theme.border;
+                    }
+                    if root.peek-shown && !root.wide-column: ColumnList {
+                        x: main-x + col-w + 1px;
+                        width: col-w;
+                        height: parent.height;
+                        rows: root.peek-rows;
+                        chosen: -1;
+                        row-h: row-h;
+                        icon-px: icon-px;
+                        clicked(r, double) => { keys.focus(); root.column-clicked(-1, r, double); }
+                    }
+                    if root.preview-shown && !root.wide-column: VerticalLayout {
+                        x: main-x + col-w + 1px;
+                        y: 0px;
+                        width: 280px;
+                        height: self.preferred-height;
+                        padding: 16px;
+                        spacing: 8px;
+                        alignment: start;
+                        Rectangle {
+                            height: 180px;
+                            if root.preview-has-picture: Image {
+                                source: root.preview-picture;
+                                image-fit: contain;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                            if !root.preview-has-picture: Image {
+                                source: root.preview-picture;
+                                image-fit: contain;
+                                x: (parent.width - 96px) / 2;
+                                y: (parent.height - 96px) / 2;
+                                width: 96px;
+                                height: 96px;
+                            }
+                        }
+                        Text { text: root.preview-name; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+                        Text { text: root.preview-kind + (root.preview-size != "" ? " · " + root.preview-size : ""); color: Theme.dim; wrap: word-wrap; }
+                        Text { text: "Modified  " + root.preview-date; color: Theme.dim; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                width: open-text.preferred-width + 24px;
+                                height: 28px;
+                                border-radius: 6px;
+                                background: open-touch.has-hover ? Theme.select : Theme.hover;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                open-text := Text { text: "Open"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                                open-touch := TouchArea { clicked => { keys.focus(); if root.current >= 0 { root.activate(root.current); } } }
+                            }
+                        }
+                    }
+                }
                 list := ListView {
-                    visible: !root.loading && root.view-mode == 0;
+                    x: in-columns ? main-x : 0px;
+                    width: in-columns ? (root.wide-column ? max(col-w, parent.width - main-x) : col-w) : parent.width;
+                    visible: !root.loading && (root.view-mode == 0 || in-columns);
                     for r[i] in rows: Rectangle {
                         height: row-h;
                         Rectangle {
@@ -1248,9 +1403,17 @@ export component MainWindow inherits Window {
                                         horizontal-stretch: 1;
                                     }
                                 }
-                                Cell { width: w-size; text: r.size; right: true; }
-                                Cell { width: w-kind; text: r.kind; }
-                                Cell { width: w-date; text: r.modified; }
+                                if !in-columns: Cell { width: w-size; text: r.size; right: true; }
+                                if !in-columns: Cell { width: w-kind; text: r.kind; }
+                                if !in-columns: Cell { width: w-date; text: r.modified; }
+                                // columns view: a small size at the row's end
+                                if in-columns && r.size != "": Text {
+                                    text: r.size;
+                                    font-size: 10px;
+                                    color: Theme.dim;
+                                    vertical-alignment: center;
+                                }
+                                if in-columns: Rectangle { width: 8px; }
                             }
                         }
                     }
@@ -1260,7 +1423,7 @@ export component MainWindow inherits Window {
                     y: list.y;
                     width: list.width;
                     height: list.height;
-                    visible: !root.loading && root.view-mode != 0;
+                    visible: !root.loading && root.tiled;
                     content-width: self.visible-width;
                     content-height: max(root.grid-h, self.visible-height);
                     changed visible-width => { root.grid-changed(); }
@@ -1303,8 +1466,8 @@ export component MainWindow inherits Window {
                 mouse := TouchArea {
                     x: list.x;
                     y: list.y;
-                    width: root.view-mode != 0 ? grid.visible-width : list.visible-width;
-                    height: root.view-mode != 0 ? grid.visible-height : list.visible-height;
+                    width: root.tiled ? grid.visible-width : list.visible-width;
+                    height: root.tiled ? grid.visible-height : list.visible-height;
                     enabled: !root.loading;
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
@@ -1321,7 +1484,7 @@ export component MainWindow inherits Window {
                             keys.focus();
                             root.drag-started = false;
                             root.press-row = item-at(self.mouse-x, self.mouse-y);
-                            root.press-on-name = root.press-row >= 0 && (root.view-mode != 0 || self.mouse-x <= name-end(root.press-row));
+                            root.press-on-name = root.press-row >= 0 && (root.tiled || self.mouse-x <= name-end(root.press-row));
                             root.press-ctrl = e.modifiers.control;
                             root.press-shift = e.modifiers.shift;
                             root.drag-x0 = self.mouse-x;
@@ -1383,12 +1546,12 @@ export component MainWindow inherits Window {
                 }
                 // renaming in place: a box over the row's name
                 edit-box := Rectangle {
-                    property <TileRect> tr: root.view-mode != 0 && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px };
-                    property <length> row-y: root.view-mode != 0 ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.edit-row * row-h + (row-h - 28px) / 2;
+                    property <TileRect> tr: root.tiled && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px };
+                    property <length> row-y: root.tiled ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.edit-row * row-h + (row-h - 28px) / 2;
                     visible: root.edit-row >= 0 && row-y >= list.y - 2px && row-y < list.y + list.visible-height;
-                    x: root.view-mode != 0 ? list.x + tr.x + 4px : list.x + 4px + 8px + icon-px + 8px - 6px;
+                    x: root.tiled ? list.x + tr.x + 4px : list.x + 4px + 8px + icon-px + 8px - 6px;
                     y: row-y + 2px;
-                    width: root.view-mode != 0 ? max(40px, tr.w - 8px) : max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
+                    width: root.tiled ? max(40px, tr.w - 8px) : max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
                     height: 24px;
                     background: Theme.base;
                     border-width: 1px;
@@ -1529,6 +1692,10 @@ export component MainWindow inherits Window {
                         VerticalLayout {
                             alignment: center;
                             StatusButton { glyph: "\u{E8FD}"; tip: "List (Ctrl+Shift+6)"; checked: root.view-mode == 0; clicked => { root.view-mode-chosen(0); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            StatusButton { glyph: "\u{E8A9}"; tip: "Columns (Ctrl+Shift+L)"; checked: root.view-mode == 3; clicked => { root.view-mode-chosen(3); } }
                         }
                         VerticalLayout {
                             alignment: center;
