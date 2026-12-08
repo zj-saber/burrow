@@ -329,7 +329,7 @@ class Inspector(QWidget):
             self._row("Contents", "On a network location")
             return                              # don't scan a share on the GUI thread
         self._folder_counts(folder)
-        self._folder_size(folder)
+        self._folder_size(folder, add_up=False)  # the open folder: Everything's figure only
         try:
             st = os.stat(folder)
             self._row("Created", _fmt_time(getattr(st, "st_birthtime", None) or st.st_ctime))
@@ -337,15 +337,18 @@ class Inspector(QWidget):
         except OSError:
             pass
 
-    def _folder_size(self, folder: str):
+    def _folder_size(self, folder: str, add_up: bool = True):
         """Size of the folder being shown: from Everything when it's running (added when the
-        answer arrives), else added up by the Rust core in the background, with a running
-        total until it's done. Showing something else stops it."""
+        answer arrives), else, for a folder you selected (add_up), added up by the Rust core
+        in the background with a running total until it's done; showing something else stops
+        it. The open folder itself is never added up: that would walk all of it (a whole drive
+        at C:\\) every time a folder opens."""
         if not self.use_everything:
             return
         c = everything.client() if everything.is_running() else None
         if c is None:
-            self._own_size(folder)
+            if add_up:
+                self._own_size(folder)
             return
         self._shown = folder
 

@@ -67,7 +67,22 @@ today's Python app use and test them meanwhile.
        Rust app will make that call directly anyway. The only real gain: decoding JPEGs
        ourselves with IDCT downscaling for the first view (needs a JPEG crate, EXIF
        rotation and color profiles) – undecided.
-6. [ ] **Measure** – side-by-side timings against File Pilot.
+6. [x] **Measure** – `tests/bench_vs_filepilot.py`: both exes on an invisible desktop, 5
+       runs each after a warm-up (File Pilot's settings backed up and put back; skipped if
+       it's running). File Pilot 0.8.5 vs Burrow (Python + Rust core), medians:
+
+       | Folder | Ready (Burrow / FP) | CPU to settle | Private memory |
+       |---|---|---|---|
+       | User folder | 449 / 287 ms | 0.7 / 17.5 s | 59 / 556 MB |
+       | System32 (4,700) | 450 / 83 ms | 0.7 / 2.2 s | 63 / 559 MB |
+       | 10,000 files | 462 / 122 ms | 0.9 / 5.8 s | 68 / 568 MB |
+       | 100,000 files | 612 / 93 ms | 1.7 / 4.3 s | 140 / 600 MB |
+
+       File Pilot is ready 2–6x sooner; Burrow uses a tenth of the memory and far less CPU.
+       Burrow's ~450 ms floor is Python + Qt starting up, not folder reading, so only the Rust
+       app (part 8) closes it. Found and fixed on the way: since part 4 the inspector added
+       up the open folder with nothing selected (6 s of CPU on the user folder, whole drives
+       for C:\); it now sizes only a selected folder (tests/rust_sizes.py checks both).
 7. [ ] **Choose the interface toolkit** – e.g. native Win32 (windows-rs), Slint, egui, or Qt
        from Rust; a small prototype window of each candidate before deciding.
 8. [ ] **The Rust app**, screen by screen (to be split into parts once 7 is decided): window

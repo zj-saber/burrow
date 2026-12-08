@@ -160,6 +160,13 @@ wait_for(lambda: False, 0.4)
 check("moving to another item stops the count", size_text() is not None and "so far" not in size_text()
       and len(started) == 1, f"{size_text()} {started}")
 
+started.clear()
+insp.show_entries([], T); wait_for(lambda: False, 0.3)
+check("the open folder itself isn't added up (nothing selected)", not started and size_text() is None,
+      f"{started} {size_text()}")
+insp.show_entries([], "C:\\"); wait_for(lambda: False, 0.3)
+check("nor a whole drive when it's open", not started, str(started))
+
 drive = Entry("C:", "C:\\", True, None, is_drive=True, kind="local")
 started.clear()
 insp.show_entries([drive], None); wait_for(lambda: False, 0.3)
