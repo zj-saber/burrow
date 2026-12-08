@@ -257,6 +257,12 @@ def shift_key(hwnd, vk):
     u32.PostMessageW(hwnd, 0x0101, 0x10, 1 | scan | (3 << 30))
 
 
+def right_click(hwnd, x, y):
+    mouse(hwnd, 0x0200, x, y)
+    mouse(hwnd, 0x0204, x, y, 2)                                       # WM_RBUTTONDOWN
+    mouse(hwnd, 0x0205, x, y)                                          # WM_RBUTTONUP
+
+
 def snapshot(hwnd, path):
     r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
     w, h = r.right - r.left, r.bottom - r.top
@@ -624,6 +630,59 @@ try:
         check("...and goes when it's done", p.get("task") == "" and os.path.getsize(copied) == os.path.getsize(big), p.get("task"))
         os.remove(big); os.remove(copied)
         p = wait_probe(lambda p: "rs_app_big.bin" not in names_of(p))
+
+        # right-click menus (Burrow's own, kept short)
+        select(hwnd, "notes.txt")
+        p = probe()
+        right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index("notes.txt")))
+        p = wait_probe(lambda p: p["menu"] != "")
+        menu = p.get("menu", "")
+        check("right-click on a file opens its menu",
+              menu.startswith("open,open_with,|,cut,copy,copy_path,|,rename,delete,") and menu.endswith(",|,explorer,properties"), menu)
+        check("...with Add to archive (an archiver is always there: Windows' own tar)", ",compress," in menu and "extract" not in menu, menu)
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_menu.png"))
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["menu"] == "")
+        check("Esc closes the menu", p.get("menu") == "" and p.get("selected") == "notes.txt", p.get("menu"))
+        rows_now = names_of(p)
+        right_click(hwnd, name_x(hwnd), row_y(hwnd, rows_now.index("beta")))
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("right-click on another row selects just that row", p.get("selected") == "beta" and p.get("current") == "beta", p.get("selected"))
+        check("...and a folder's menu has Open in new tab, not Open with", p.get("menu", "").startswith("open,open_tab,|,cut,"), p.get("menu"))
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["menu"] == "")
+        empty_y = row_y(hwnd, len(rows_now) + 1)
+        right_click(hwnd, beside_x(hwnd), empty_y)
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("right-click on empty space clears the selection and shows the folder's menu",
+              p.get("selected") == "" and p.get("menu") == "paste,paste_tc,paste_builtin,|,new_folder,new_file,|,refresh,hidden,|,terminal,explorer,properties", p.get("menu"))
+        # click "Show hidden files": entries are 28 high, separators 9, from 4 px into the menu
+        s = scale(hwnd)
+        click(hwnd, beside_x(hwnd) + int(40 * s), empty_y + int((4 + 28 * 3 + 9 + 28 * 2 + 9 + 28 + 14) * s))
+        p = wait_probe(lambda p: p["hidden"] == "1")
+        check("a click on an entry runs it (Show hidden files)", p.get("hidden") == "1" and p.get("menu") == "", p.get("hidden"))
+        ctrl_key(hwnd, 0x48)
+        p = wait_probe(lambda p: p["hidden"] == "0")
+        open(CLIP, "w", encoding="utf-8").write("")
+        right_click(hwnd, beside_x(hwnd), empty_y)
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("...Paste is greyed with nothing to paste", p.get("menu", "").startswith("!paste,!paste_tc,!paste_builtin,|"), p.get("menu"))
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["menu"] == "")
+        select(hwnd, "report2.pdf")
+        shift_key(hwnd, 0x79)                                          # Shift+F10
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("Shift+F10 opens the menu for the selection", p.get("menu", "").startswith("open,open_with,") and p.get("selected") == "report2.pdf", p.get("menu"))
+        for _ in range(4):
+            key(hwnd, 0x28)                                            # Down: Open with, Cut, Copy, Copy path
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["menu"] == "")
+        time.sleep(0.2)
+        check("Down and Enter choose an entry (Copy path)", clip_text() == "text\n" + os.path.join(sandbox, "report2.pdf"), repr(clip_text()))
+        select(hwnd, "notes.txt")
+        ctrl_shift_key(hwnd, 0x43)                                     # Ctrl+Shift+C
+        p = wait_probe(lambda p: clip_text().endswith("notes.txt"))
+        check("Ctrl+Shift+C copies the path", clip_text() == "text\n" + os.path.join(sandbox, "notes.txt"), repr(clip_text()))
 
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))

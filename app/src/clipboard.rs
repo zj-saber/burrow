@@ -108,7 +108,7 @@ pub fn set_files(paths: &[String], cut: bool) -> bool {
 }
 
 /// Reads the paths of a CF_HDROP block.
-unsafe fn read_hdrop(h: HDROP) -> Vec<String> {
+pub(crate) unsafe fn read_hdrop(h: HDROP) -> Vec<String> {
     unsafe {
         let n = DragQueryFileW(h, u32::MAX, null_mut(), 0);
         (0..n)
@@ -155,6 +155,34 @@ pub fn files() -> (Vec<String>, bool) {
     };
     unsafe { CloseClipboard() };
     result
+}
+
+/// Puts text on the clipboard (Copy path).
+pub fn set_text(text: &str) -> bool {
+    if let Some(f) = test_file() {
+        return std::fs::write(f, format!("text\n{text}")).is_ok();
+    }
+    if !open() {
+        return false;
+    }
+    let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
+    const CF_UNICODETEXT: u32 = 13;
+    let ok = unsafe {
+        EmptyClipboard();
+        put(CF_UNICODETEXT, &bytes)
+    };
+    unsafe { CloseClipboard() };
+    ok
+}
+
+/// Whether there are files to paste (without opening the clipboard).
+pub fn has_files() -> bool {
+    if let Some(f) = test_file() {
+        let text = std::fs::read_to_string(f).unwrap_or_default();
+        let mut lines = text.lines();
+        return matches!(lines.next(), Some("copy" | "cut")) && lines.any(|l| !l.is_empty());
+    }
+    unsafe { IsClipboardFormatAvailable(CF_HDROP as u32) != 0 }
 }
 
 /// After a cut-and-paste: the files have moved, so they leave the clipboard (as in Explorer).

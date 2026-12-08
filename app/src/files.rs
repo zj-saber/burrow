@@ -46,11 +46,11 @@ pub struct Files {
 static TASK_IDS: AtomicU64 = AtomicU64::new(1);
 
 /// Runs `f` once the current event is handled (outside any `with`).
-fn later(f: impl FnOnce() + 'static) {
+pub(crate) fn later(f: impl FnOnce() + 'static) {
     Timer::single_shot(Duration::ZERO, f);
 }
 
-fn list(names: &[&str], at_most: usize) -> String {
+pub(crate) fn list(names: &[&str], at_most: usize) -> String {
     let mut t = names.iter().take(at_most).copied().collect::<Vec<_>>().join("\n");
     if names.len() > at_most {
         t.push_str(&format!("\n…and {} more", names.len() - at_most));
@@ -58,7 +58,7 @@ fn list(names: &[&str], at_most: usize) -> String {
     t
 }
 
-fn items(n: usize) -> String {
+pub(crate) fn items(n: usize) -> String {
     if n == 1 { "1 item".into() } else { format!("{} items", folder::thousands(n)) }
 }
 
@@ -120,7 +120,7 @@ pub fn answered(button: i32) {
 
 // ----- the progress pill
 
-fn task_begin(s: &mut State, ui: &MainWindow, label: String, job: Option<Arc<Job>>) -> u64 {
+pub(crate) fn task_begin(s: &mut State, ui: &MainWindow, label: String, job: Option<Arc<Job>>) -> u64 {
     let id = TASK_IDS.fetch_add(1, Ordering::Relaxed);
     s.files.tasks.push(Task { id, label, job });
     if !s.files.task_timer.running() {
@@ -130,7 +130,7 @@ fn task_begin(s: &mut State, ui: &MainWindow, label: String, job: Option<Arc<Job
     id
 }
 
-fn task_end(s: &mut State, ui: &MainWindow, id: u64) {
+pub(crate) fn task_end(s: &mut State, ui: &MainWindow, id: u64) {
     s.files.tasks.retain(|t| t.id != id);
     update_pill(s, ui);
 }
@@ -198,7 +198,7 @@ pub fn cancel_tasks() {
 
 // ----- clipboard, copy and move
 
-fn selected_paths(s: &State) -> Vec<String> {
+pub(crate) fn selected_paths(s: &State) -> Vec<String> {
     s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| burrow_core::walk::join(&s.folder, &s.entries[i].name)).collect()
 }
 
@@ -217,7 +217,16 @@ pub fn clip(cut: bool) {
     });
 }
 
-pub fn paste() {
+/// Which copier a paste or drop uses.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Engine {
+    /// TeraCopy when it's chosen in Settings and installed, else Burrow's own
+    Default,
+    TeraCopy,
+    Builtin,
+}
+
+pub fn paste(engine: Engine) {
     let target = with(|s, _| s.folder.clone());
     if target.is_empty() {
         return;
@@ -230,15 +239,20 @@ pub fn paste() {
         });
         return;
     }
-    transfer(paths, target, cut, cut);
+    transfer(paths, target, cut, cut, engine);
 }
 
 /// Copies or moves `sources` into `target`: through TeraCopy when it's installed and chosen
-/// in Settings, else Burrow's own copier. `from_cut`: a cut-and-paste (the clipboard is
-/// emptied once it starts).
-pub fn transfer(sources: Vec<String>, target: String, moving: bool, from_cut: bool) {
+/// in Settings (or asked for), else Burrow's own copier. `from_cut`: a cut-and-paste (the
+/// clipboard is emptied once it starts).
+pub fn transfer(sources: Vec<String>, target: String, moving: bool, from_cut: bool, engine: Engine) {
     let (use_tc, tc_path, tc_close) = with(|s, _| {
-        (s.settings.bool("use_teracopy", true), s.settings.string("teracopy_path"), s.settings.bool("teracopy_close", false))
+        let use_tc = match engine {
+            Engine::Default => s.settings.bool("use_teracopy", true),
+            Engine::TeraCopy => true,
+            Engine::Builtin => false,
+        };
+        (use_tc, s.settings.string("teracopy_path"), s.settings.bool("teracopy_close", false))
     });
     // a copy into the same folder ("- Copy") is always Burrow's own
     let same_dir = sources.iter().any(|p| fileops::same_path(fileops::parent_of(p), &target));
@@ -258,6 +272,15 @@ pub fn transfer(sources: Vec<String>, target: String, moving: bool, from_cut: bo
                             probe(s, ui);
                         }
                         Err(e) => tell(s, ui, "Copy", e, String::new()),
+                    })
+                });
+                return;
+            }
+            if engine == Engine::TeraCopy {
+                let _ = slint::invoke_from_event_loop(|| {
+                    with(|s, ui| {
+                        let text = "TeraCopy wasn't found. Set its location in Settings (Ctrl+,).".into();
+                        tell(s, ui, "Paste with TeraCopy", text, String::new());
                     })
                 });
                 return;

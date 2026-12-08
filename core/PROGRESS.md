@@ -182,7 +182,28 @@ today's Python app use and test them meanwhile.
               the Recycle Bin. Not yet, as planned for later parts: Delete as administrator
               and why Windows refused (16), F2 on several items opens Bulk rename (15), cut
               and copied items tinted (7), previews letting go of files first (11).
-       6. [ ] Right-click menus (Windows' own) and drag and drop.
+       6. [x] Right-click menus (Burrow's own, kept as short as the Python app's) and drag
+              and drop. On a file: Open, Open in new tab (folders), Open with… (Windows'
+              chooser), Cut, Copy, Copy path, Rename, Delete, Extract here / Extract to
+              "name\" / Add to archive… (`context_archive`; 7-Zip or NanaZip, then WinRAR,
+              then Windows' own tar.exe, which runs without a window and passes on the
+              downloaded-from-the-internet mark), Show in Explorer, Properties. On empty
+              space: Paste / Paste with TeraCopy / Paste with built-in copier (greyed when
+              there's nothing to paste), New folder, New text file, Refresh, Show hidden
+              files, Open terminal here, Show in Explorer, Properties. A right-click on a row
+              outside the selection selects just that row; on empty space it clears the
+              selection. The menu is drawn in the window: arrows, Enter, Esc, Shift+F10 and
+              the menu key work. New keys: Ctrl+Enter, Ctrl+Shift+C, Ctrl+Shift+V,
+              Alt+Enter. Archivers with a window keep the pill until they close. Drag and
+              drop through Windows (OLE): names dragged out carry Explorer's own data object,
+              files dropped in (from Explorer or another tab) go to the folder row under the
+              mouse (lit) or the open folder; Explorer's rule for move or copy (Ctrl, Shift,
+              same drive), never into themselves or where they already are. Tests: unit tests
+              for drag effects, a drag out and drop in through Windows' own objects, archive
+              names and a tar round trip; `tests\rs_app.py` opens the menus by mouse and
+              keyboard, runs entries, and checks Copy path. Later parts: Tags, folder colors,
+              bookmarks (12, 15), Eject (12), View presets (10); drops on the sidebar and tabs
+              (12).
        7. [ ] Toolbar, address bar breadcrumbs and completion, menus and shortcuts.
        8. [ ] Search (Everything, or the core's own) and folder sizes.
        9. [ ] Columns view, thumbnails and River views, icon size slider.

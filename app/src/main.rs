@@ -6,10 +6,13 @@
 //! again when it changes.
 #![windows_subsystem = "windows"]
 
+mod archive;
 mod clipboard;
+mod dnd;
 mod fileops;
 mod files;
 mod folder;
+mod menu;
 mod selection;
 mod settings;
 mod shell;
@@ -512,7 +515,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\n{}end=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\n{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -526,10 +529,66 @@ fn probe(s: &State, ui: &MainWindow) {
         ui.get_status_right(),
         names.join("|"),
         files::probe_lines(s, ui),
+        menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
     // a reader it got all of it
     let _ = std::fs::write(&file, text);
+}
+
+/// For the probe: the menu's entries ("!" before one that's greyed, "|" a separator).
+fn menu_line(ui: &MainWindow) -> String {
+    if !ui.get_menu_shown() {
+        return String::new();
+    }
+    let items: Vec<String> = ui
+        .get_menu_items()
+        .iter()
+        .map(|m| if m.separator { "|".to_string() } else if m.enabled { m.id.to_string() } else { format!("!{}", m.id) })
+        .collect();
+    items.join(",")
+}
+
+/// Ctrl+H, or the menu: hidden files on or off.
+fn toggle_hidden() {
+    with(|s, _| {
+        s.show_hidden = !s.show_hidden;
+        if s.settings.set("show_hidden", s.show_hidden) {
+            save_soon(s);
+        }
+    });
+    refresh();
+}
+
+/// Enter or a double-click on a row: the selection if the row is part of it, else just the
+/// row. Folders open here (the first of them), files open in their apps.
+fn activate(row: i32) {
+    let (dirs, files, too_many) = with(|s, ui| {
+        let row = row as usize;
+        let rows: Vec<usize> = if s.sel.is_selected(row) { s.sel.indices().collect() } else { vec![row] };
+        let mut dirs = vec![];
+        let mut files = vec![];
+        for r in rows {
+            if let Some(&i) = s.view.get(r) {
+                let e = &s.entries[i];
+                let path = burrow_core::walk::join(&s.folder, &e.name);
+                if e.is_dir { dirs.push(path) } else { files.push(path) }
+            }
+        }
+        let too_many = files.len() > OPEN_AT_ONCE;
+        if too_many {
+            message(s, ui, format!("{} files selected: select {OPEN_AT_ONCE} or fewer to open them at once", files.len()));
+        }
+        (dirs, files, too_many)
+    });
+    if !too_many {
+        for f in &files {
+            open_file(f);
+        }
+    }
+    if let Some(d) = dirs.into_iter().next() {
+        request(d, Keep::default(), true, Undo::None, false);
+    }
 }
 
 // ----- tabs
@@ -837,45 +896,8 @@ fn main() {
         }
     });
     ui.on_refresh(refresh);
-    ui.on_toggle_hidden(|| {
-        with(|s, _| {
-            s.show_hidden = !s.show_hidden;
-            if s.settings.set("show_hidden", s.show_hidden) {
-                save_soon(s);
-            }
-        });
-        refresh();
-    });
-    ui.on_activate(|row| {
-        // the selection if the row is part of it, else just the row: folders open here
-        // (the first of them), files open in their apps
-        let (dirs, files, too_many) = with(|s, ui| {
-            let row = row as usize;
-            let rows: Vec<usize> = if s.sel.is_selected(row) { s.sel.indices().collect() } else { vec![row] };
-            let mut dirs = vec![];
-            let mut files = vec![];
-            for r in rows {
-                if let Some(&i) = s.view.get(r) {
-                    let e = &s.entries[i];
-                    let path = burrow_core::walk::join(&s.folder, &e.name);
-                    if e.is_dir { dirs.push(path) } else { files.push(path) }
-                }
-            }
-            let too_many = files.len() > OPEN_AT_ONCE;
-            if too_many {
-                message(s, ui, format!("{} files selected: select {OPEN_AT_ONCE} or fewer to open them at once", files.len()));
-            }
-            (dirs, files, too_many)
-        });
-        if !too_many {
-            for f in &files {
-                open_file(f);
-            }
-        }
-        if let Some(d) = dirs.into_iter().next() {
-            request(d, Keep::default(), true, Undo::None, false);
-        }
-    });
+    ui.on_toggle_hidden(toggle_hidden);
+    ui.on_activate(activate);
     ui.on_sort_by(|i| {
         with(|s, ui| {
             let keep = keep_now(s, ui);
@@ -989,7 +1011,7 @@ fn main() {
 
     // files
     ui.on_clip_files(files::clip);
-    ui.on_paste(files::paste);
+    ui.on_paste(|| files::paste(files::Engine::Default));
     ui.on_delete(files::delete);
     ui.on_rename_start(files::rename_start);
     ui.on_rename_done(|t| files::rename_done(t.to_string()));
@@ -998,6 +1020,16 @@ fn main() {
     ui.on_new_file(|| files::create(false));
     ui.on_cancel_task(files::cancel_tasks);
     ui.on_dialog_answer(files::answered);
+
+    // right-click menus, drag and drop
+    ui.on_context_menu(menu::context_menu);
+    ui.on_menu_chosen(menu::chosen);
+    ui.on_menu_closed(menu::closed);
+    ui.on_menu_move(menu::step);
+    ui.on_start_drag(menu::start_drag);
+    menu::warm_up();
+    // the window exists once the event loop runs
+    files::later(menu::accept_drops);
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.run().expect("the window closed with an error");

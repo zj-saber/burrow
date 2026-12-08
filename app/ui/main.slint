@@ -24,6 +24,16 @@ export struct TabData {
     path: string,
 }
 
+// One entry of the right-click menu (or a separator line).
+export struct MenuItem {
+    id: string,
+    text: string,
+    keys: string,
+    enabled: bool,
+    checked: bool,
+    separator: bool,
+}
+
 export global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     out property <color> window: dark ? #1b1c1f : #f3f4f6;
@@ -251,6 +261,14 @@ export component MainWindow inherits Window {
     // renaming in place: the row, and the name as typed
     in-out property <int> edit-row: -1;
     in-out property <string> edit-text;
+    // the right-click menu: its entries, where it opens (window points), the entry with the focus
+    in property <[MenuItem]> menu-items;
+    in-out property <bool> menu-shown;
+    in-out property <int> menu-focus: -1;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    // files dragged over a folder row: that row is lit
+    in property <int> drop-row: -1;
     property <length> row-h: 28px;
     property <length> w-size: 90px;
     property <length> w-kind: 170px;
@@ -295,6 +313,12 @@ export component MainWindow inherits Window {
     callback new-file();
     callback cancel-task();
     callback dialog-answer(int);            // the button, or -1 (Esc)
+    // right-click menus, drag and drop
+    callback context-menu(int, length, length, bool); // row (-1: empty space), x, y, by keyboard
+    callback menu-chosen(string);           // an entry's id (also the shortcut keys' way in)
+    callback menu-closed();
+    callback menu-move(int);                // Up / Down in the menu: -1 / +1
+    callback start-drag(length, length);    // a name dragged: where it started
 
     title: window-title;
     preferred-width: 1200px;
@@ -326,6 +350,39 @@ export component MainWindow inherits Window {
 
     public function show-dialog() {
         dialog-keys.focus();
+    }
+
+    public function show-menu() {
+        menu-keys.focus();
+    }
+
+    function menu-close() {
+        if !menu-shown { return; }
+        menu-shown = false;
+        keys.focus();
+        root.menu-closed();
+    }
+
+    function menu-pick(i: int) {
+        if i < 0 || i >= menu-items.length || menu-items[i].separator || !menu-items[i].enabled { return; }
+        menu-shown = false;
+        keys.focus();
+        root.menu-chosen(menu-items[i].id);
+    }
+
+    // Shift+F10 or the menu key: the menu opens under the current row
+    function key-menu() {
+        let y = current >= 0 ? min(list.visible-height, max(0px, list.content-y + (current + 1) * row-h)) : 0px;
+        root.context-menu(current, mouse.absolute-position.x + 40px, mouse.absolute-position.y + y, true);
+    }
+
+    // The folder row under window point (x, y) (-1: no folder there, -2: not over the list).
+    public function drop-row-at(x: length, y: length) -> int {
+        let lx = x - mouse.absolute-position.x;
+        let ly = y - mouse.absolute-position.y;
+        if lx < 0 || ly < 0 || lx > mouse.width || ly > mouse.height { return -2; }
+        let r = row-at(ly);
+        return r >= 0 && rows[r].is-dir ? r : -1;
     }
 
     // Starts renaming row i; the name is selected up to byte `sel-end` (its extension isn't).
@@ -381,6 +438,7 @@ export component MainWindow inherits Window {
     property <bool> press-deferred;         // pressed a selected name: decide on release
     property <bool> press-ctrl;
     property <bool> press-shift;
+    property <bool> drag-started;           // a name is being dragged (Windows carries it)
 
     function row-at(y: length) -> int {
         if y - list.content-y < 0 { return -1; }
@@ -510,6 +568,13 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 key-pressed(e) => {
                     if root.tab-key(e) { return accept; }
+                    if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
+                        if e.text == "c" || e.text == "C" { root.menu-chosen("copy_path"); return accept; }
+                        if e.text == "v" || e.text == "V" { root.menu-chosen("paste_tc"); return accept; }
+                    }
+                    if (e.text == Key.F10 && e.modifiers.shift) || e.text == Key.Menu { key-menu(); return accept; }
+                    if e.text == Key.Return && e.modifiers.control { root.menu-chosen("open_tab"); return accept; }
+                    if e.text == Key.Return && e.modifiers.alt { root.menu-chosen("properties"); return accept; }
                     if e.modifiers.control && !e.modifiers.alt {
                         if e.text == "c" || e.text == "C" { root.clip-files(false); return accept; }
                         if e.text == "x" || e.text == "X" { root.clip-files(true); return accept; }
@@ -550,9 +615,10 @@ export component MainWindow inherits Window {
                             x: 4px;
                             width: parent.width - 8px;
                             border-radius: 5px;
-                            background: r.selected ? (keys.has-focus ? Theme.select : Theme.select-inactive)
+                            background: i == root.drop-row ? Theme.accent.with-alpha(0.22)
+                                : r.selected ? (keys.has-focus ? Theme.select : Theme.select-inactive)
                                 : i == root.hover-row ? Theme.hover : transparent;
-                            border-width: i == root.current && !r.selected && keys.has-focus ? 1px : 0px;
+                            border-width: i == root.drop-row ? 1px : i == root.current && !r.selected && keys.has-focus ? 1px : 0px;
                             border-color: Theme.accent.with-alpha(0.6);
                             HorizontalLayout {
                                 HorizontalLayout {
@@ -617,8 +683,13 @@ export component MainWindow inherits Window {
                             let r = row-at(self.mouse-y);
                             if r >= 0 && rows[r].is-dir { root.open-row-in-tab(r); }
                         }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                            keys.focus();
+                            root.context-menu(row-at(self.mouse-y), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                        }
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                             keys.focus();
+                            root.drag-started = false;
                             root.press-row = row-at(self.mouse-y);
                             root.press-on-name = root.press-row >= 0 && self.mouse-x <= name-end(root.press-row);
                             root.press-ctrl = e.modifiers.control;
@@ -637,7 +708,9 @@ export component MainWindow inherits Window {
                             }
                         }
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                            if root.dragging {
+                            if root.drag-started {
+                                root.drag-started = false;
+                            } else if root.dragging {
                                 root.dragging = false;
                             } else if root.press-on-name {
                                 if root.press-deferred { root.click(root.press-row, false, false); }
@@ -651,6 +724,12 @@ export component MainWindow inherits Window {
                         }
                     }
                     moved => {
+                        if self.pressed && root.press-on-name && !root.drag-started
+                            && (abs(self.mouse-x - root.drag-x0) > 6px || abs(self.mouse-y - list.content-y - root.drag-y0) > 6px) {
+                            root.drag-started = true;
+                            root.press-deferred = false;
+                            root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
                         if self.pressed && !root.press-on-name {
                             if !root.dragging && (abs(self.mouse-x - root.drag-x0) > 4px || abs(self.mouse-y - list.content-y - root.drag-y0) > 4px) {
                                 root.dragging = true;
@@ -808,6 +887,89 @@ export component MainWindow inherits Window {
                         text: root.status-right;
                         color: Theme.dim;
                         vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- the right-click menu
+    Rectangle {
+        visible: root.menu-shown;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        TouchArea {
+            // a click outside closes it
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.menu-close(); } }
+        }
+        menu-keys := FocusScope {
+            key-pressed(e) => {
+                if e.text == Key.Escape || e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift) { root.menu-close(); return accept; }
+                if e.text == Key.UpArrow { root.menu-move(-1); return accept; }
+                if e.text == Key.DownArrow { root.menu-move(1); return accept; }
+                if e.text == Key.Return || e.text == " " { root.menu-pick(root.menu-focus); return accept; }
+                accept
+            }
+        }
+        Rectangle {
+            width: 270px;
+            height: menu-layout.preferred-height;
+            x: max(4px, min(root.menu-x, root.width - self.width - 4px));
+            y: root.menu-y + self.height > root.height - 4px ? max(4px, root.menu-y - self.height) : root.menu-y;
+            background: Theme.base;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000060;
+            TouchArea { }                   // clicks between entries don't close it
+            menu-layout := VerticalLayout {
+                padding: 4px;
+                alignment: start;
+                for m[i] in root.menu-items: Rectangle {
+                    height: m.separator ? 9px : 28px;
+                    if m.separator: Rectangle {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    if !m.separator: Rectangle {
+                        border-radius: 5px;
+                        background: i == root.menu-focus && m.enabled ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 12px;
+                            spacing: 6px;
+                            Text {
+                                width: 18px;
+                                text: m.checked ? "\u{E73E}" : "";
+                                font-family: Theme.icons;
+                                font-size: 10px;
+                                color: Theme.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: m.text;
+                                color: m.enabled ? Theme.text : Theme.dim.with-alpha(0.6);
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: m.keys;
+                                color: Theme.dim;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea {
+                            enabled: m.enabled;
+                            changed has-hover => { if self.has-hover { root.menu-focus = i; } }
+                            clicked => { root.menu-pick(i); }
+                        }
                     }
                 }
             }

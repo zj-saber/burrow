@@ -272,6 +272,60 @@ pub fn open(path: &str) -> Result<(), String> {
     }
 }
 
+/// A shell verb on a path ("properties", "explore"…).
+fn verb(path: &str, verb: &str, mask: u32) -> bool {
+    let (file, verb) = (wide(path), wide(verb));
+    let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    sei.fMask = mask;
+    sei.lpVerb = verb.as_ptr();
+    sei.lpFile = file.as_ptr();
+    sei.nShow = SW_SHOWNORMAL;
+    unsafe { ShellExecuteExW(&mut sei) != 0 }
+}
+
+/// Windows' Properties window for a file or folder.
+pub fn properties(path: &str) {
+    verb(path, "properties", SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI);
+}
+
+/// Windows' own "Open with" chooser (on a thread of its own: it's modal).
+pub fn open_with(path: &str) {
+    let path = path.to_string();
+    std::thread::spawn(move || {
+        init_com();
+        let file = wide(&path);
+        let info = OPENASINFO { pcszFile: file.as_ptr(), pcszClass: null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC };
+        let hr = unsafe { SHOpenWithDialog(null_mut(), &info) };
+        // 0: opened; 0x800704C7: cancelled; anything else: the old way, as a last resort
+        if hr != 0 && hr != 0x800704C7u32 as i32 {
+            let _ = std::process::Command::new("rundll32.exe").arg(format!("shell32.dll,OpenAs_RunDLL {path}")).spawn();
+        }
+    });
+}
+
+/// Explorer, showing an item selected in its folder, or a folder itself.
+pub fn show_in_explorer(path: &str, select: bool) {
+    if select {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+    } else if !verb(path, "explore", SEE_MASK_FLAG_NO_UI) {
+        // Explorer's own "explore" verb: plain "explorer.exe <folder>" follows the folder's
+        // default verb, which opens Burrow again when Burrow is the default folder app
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+}
+
+/// Windows Terminal in a folder, else PowerShell.
+pub fn open_terminal(path: &str) {
+    use std::os::windows::process::CommandExt;
+    // wt.exe is an app execution alias: spawning it fails cleanly when it isn't installed
+    if std::process::Command::new("wt.exe").args(["-d", path]).spawn().is_ok() {
+        return;
+    }
+    let _ = std::process::Command::new("powershell.exe").arg("-NoExit").current_dir(path).creation_flags(0x10).spawn(); // a console of its own
+}
+
 /// Windows' own text for an error code, without the trailing period.
 pub fn os_message(code: u32) -> String {
     use windows_sys::Win32::System::Diagnostics::Debug::*;
