@@ -988,6 +988,7 @@ fn main() {
     ui.set_view_mode(start_mode.index());
     ui.set_icon_size(icon_px as f32);
     shell::set_date_format(&settings.string("date_format"));
+    ui.set_sidebar_shown(settings.bool("sidebar_shown", true));
     restore_window(&settings, &ui);
     let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), mode: start_mode, ..Tab::default() }).collect();
     tabs[current] = Tab::default();

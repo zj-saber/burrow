@@ -1031,6 +1031,8 @@ try:
 
         # closing saves the session and the window's place; the next start (no folder given)
         # brings them back
+        key(hwnd, 0x42, alt=True)                                      # Alt+B: the sidebar hidden (kept too)
+        wait_probe(lambda p: p["sidebar"] == "0")
         r0 = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r0))
         u32.SetWindowPos(hwnd, None, r0.left + 30, r0.top + 20, r0.right - r0.left - 80, r0.bottom - r0.top - 50, 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE
         time.sleep(0.3)
@@ -1054,6 +1056,8 @@ try:
             time.sleep(0.05)
         p = wait_probe(lambda p: p["folder"] == sandbox)
         check("the next start restores the tabs", p.get("tabs") == f"{sandbox}|{alpha}" and p.get("active") == "0" and p.get("folder") == sandbox, p.get("tabs"))
+        check("...with the sidebar still hidden", p.get("sidebar") == "0" and saved.get("sidebar_shown") is False, p.get("sidebar"))
+        key(h2, 0x42, alt=True)
         back = W.RECT(); u32.GetWindowRect(h2, ctypes.byref(back))
         check("...and the window where it was, as big as it was", (back.left, back.top, back.right, back.bottom) == (moved.left, moved.top, moved.right, moved.bottom)
               and saved.get("rs_window", [0] * 5)[4] == 0, f"{(back.left, back.top, back.right, back.bottom)} vs {(moved.left, moved.top, moved.right, moved.bottom)} {saved.get('rs_window')}")

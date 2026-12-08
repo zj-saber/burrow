@@ -304,7 +304,11 @@ pub fn chosen(id: SharedString) {
         "toolbar" => chrome::toggle_bar(false),
         "menubar" => chrome::toggle_bar(true),
         "sidebar" => with(|s, ui| {
-            ui.set_sidebar_shown(!ui.get_sidebar_shown());
+            let on = !ui.get_sidebar_shown();
+            ui.set_sidebar_shown(on);
+            if s.settings.set("sidebar_shown", on) {
+                crate::save_soon(s);
+            }
             probe(s, ui);
         }),
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
@@ -451,6 +455,20 @@ fn drop_at(s: &State, ui: &MainWindow, paths: &[String], x: f32, y: f32, keys: u
     (effect != dnd::DROPEFFECT_NONE).then_some((row, target, effect))
 }
 
+/// The window's icons (title bar, taskbar, Alt+Tab): the exe's own, built in by build.rs.
+fn set_icon(h: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let module = GetWindowLongPtrW(h, GWLP_HINSTANCE) as windows_sys::Win32::Foundation::HINSTANCE;
+        for (which, w, hgt) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
+            let icon = LoadImageW(module, 1 as _, IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(hgt), LR_DEFAULTCOLOR);
+            if !icon.is_null() {
+                SendMessageW(h, WM_SETICON, which as usize, icon as isize);
+            }
+        }
+    }
+}
+
 /// Makes the window take dropped files (called once the window exists).
 pub fn accept_drops() {
     let Some(h) = with(|_, ui| hwnd(ui)) else {
@@ -458,6 +476,7 @@ pub fn accept_drops() {
         Timer::single_shot(Duration::from_millis(50), accept_drops);
         return;
     };
+    set_icon(h);
     // screen pixels to the window's own (logical) points; the scale can change when the
     // window moves to another screen
     let point = move |ui: &MainWindow, sx: i32, sy: i32| {

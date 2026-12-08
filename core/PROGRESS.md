@@ -314,6 +314,10 @@ today's Python app use and test them meanwhile.
                Slint" credit (AboutSlint), as its royalty-free license asks. Nightly builds
                are published as GitHub pre-releases (never "latest", so the Python app's
                updater doesn't offer them).
+               Burrow.exe and its window carry the nightly icon (assets\burrow-nightly.ico:
+               the folder in dark blue; the stable one stays green), written into the exe by
+               build.rs (no resource compiler needed). Whether the sidebar is shown is kept
+               (`sidebar_shown`).
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).
