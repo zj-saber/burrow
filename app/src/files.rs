@@ -199,7 +199,7 @@ pub fn cancel_tasks() {
 // ----- clipboard, copy and move
 
 pub(crate) fn selected_paths(s: &State) -> Vec<String> {
-    s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| burrow_core::walk::join(&s.folder, &s.entries[i].name)).collect()
+    s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| s.entries[i].path(&s.folder)).collect()
 }
 
 pub fn clip(cut: bool) {
@@ -465,6 +465,10 @@ pub fn rename_start() {
     let target = with(|s, ui| {
         let row = usize::try_from(ui.get_current()).ok()?;
         let &i = s.view.get(row)?;
+        if !s.entries[i].place.is_empty() {
+            message(s, ui, "Open its folder to rename a search result in a subfolder".into());
+            return None;
+        }
         Some((row, s.entries[i].name.clone(), s.entries[i].is_dir))
     });
     if let Some((row, name, is_dir)) = target {

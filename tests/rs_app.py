@@ -300,6 +300,8 @@ os.makedirs(os.path.dirname(settings_file))
 beta = os.path.join(sandbox, "beta")
 alpha = os.path.join(sandbox, "alpha")
 json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "session_tabs": [sandbox + '\\' + "nowhere"]}, open(settings_file, "w"))
+# folder sizes Everything gave last time (as the Python app keeps them): shown at once
+json.dump({sandbox.lower(): {alpha.lower(): 123456}}, open(os.path.join(appdata, "Burrow", "sizes.json"), "w"))
 
 desk_name = f"burrow-rs-{os.getpid()}"
 desk = u32.CreateDesktopW(desk_name, None, None, 0, 0x10000000, None)
@@ -347,6 +349,7 @@ try:
         key(hwnd, 0x08)
         p = wait_probe(lambda p: p["folder"] == sandbox and p["current"] == "beta")
         check("probe: back in the sandbox with beta selected", p.get("current") == "beta", str(p.get("folder")))
+        check("a folder's size remembered from Everything shows", p.get("dir_sizes") == "alpha:123456" and p.get("sizes", "").startswith("121 KB||"), p.get("sizes"))
         check("probe: 8 items in natural order", p.get("names") == "alpha|beta|Gamma 9|Gamma 10|notes.txt|photo.jpg|report2.pdf|report10.pdf", p.get("names"))
 
         # the folder is watched: changes made elsewhere show up, the selection stays
@@ -759,6 +762,29 @@ try:
         p = wait_probe(lambda p: p["sidebar"] == "1")
         check("...and shows it again", p.get("sidebar") == "1", p.get("sidebar"))
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_toolbar.png"))
+
+        # search: typing looks in the subfolders too (Burrow's own search: Everything's window
+        # isn't on this desktop)
+        deep = os.path.join(beta, "deep")
+        os.makedirs(os.path.join(deep, "needles"), exist_ok=True)
+        open(os.path.join(deep, "needle.txt"), "w").write("n")
+        ctrl_key(hwnd, 0x46)                                           # Ctrl+F
+        p = wait_probe(lambda p: p["find_open"] == "1")
+        check("Ctrl+F opens the search bar", p.get("find_open") == "1", p.get("find_open"))
+        type_text(hwnd, "needle")
+        p = wait_probe(lambda p: p["searched"] == "1" and p["searching"] == "0", 6)
+        check("typing searches the subfolders", p.get("names") == "needles|needle.txt" and p.get("places") == os.path.join("beta", "deep") + "|" + os.path.join("beta", "deep"), f"{p.get('names')} / {p.get('places')}")
+        check("...the status bar says what it found", p.get("status", "").startswith("2 found"), p.get("status"))
+        key(hwnd, 0x0D)                                                # Enter: the folder found opens
+        p = wait_probe(lambda p: p["folder"] == os.path.join(deep, "needles"))
+        check("Enter on a folder found opens it", p.get("folder") == os.path.join(deep, "needles") and p.get("filter") == "" and p.get("searched") == "0", p.get("folder"))
+        key(hwnd, 0x25, alt=True)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        type_text(hwnd, "needle")
+        p = wait_probe(lambda p: p["searched"] == "1" and p["searching"] == "0", 6)
+        key(hwnd, 0x1B)                                                # Esc: the folder again
+        p = wait_probe(lambda p: p["searched"] == "0" and "alpha" in p["names"].split("|") and p["find_open"] == "0")
+        check("Esc brings the folder back", p.get("filter") == "" and p.get("names", "").startswith("alpha|beta|"), p.get("names"))
 
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))

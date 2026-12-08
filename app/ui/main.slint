@@ -11,6 +11,7 @@ export struct RowData {
     is-dir: bool,
     selected: bool,
     name-w: length,
+    place: string,
 }
 
 export struct PlaceData {
@@ -414,6 +415,8 @@ export component MainWindow inherits Window {
     in property <string> status;
     in property <string> status-right;
     in property <string> filter;
+    // Ctrl+F: the filter bar shows before anything is typed
+    in property <bool> find-open;
     out property <bool> address-focused: address-edit.has-focus;
     in property <string> empty-text: "This folder is empty";
     in property <bool> loading;
@@ -492,6 +495,7 @@ export component MainWindow inherits Window {
     callback typed(string) -> bool;
     callback filter-back();
     callback clear-filter();
+    callback open-find();                   // Ctrl+F
     // tabs
     callback new-tab();
     callback close-tab(int);
@@ -953,6 +957,7 @@ export component MainWindow inherits Window {
                     if e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt {
                         if e.text == "i" || e.text == "I" { root.menu-chosen("invert"); return accept; }
                         if e.text == "q" || e.text == "Q" { root.menu-chosen("quit"); return accept; }
+                        if e.text == "f" || e.text == "F" { root.open-find(); return accept; }
                     }
                     if e.modifiers.alt && !e.modifiers.control {
                         if e.text == Key.Home { root.menu-chosen("home"); return accept; }
@@ -980,7 +985,7 @@ export component MainWindow inherits Window {
                     if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
-                    if e.text == Key.Escape { if root.filter != "" { root.clear-filter(); } return accept; }
+                    if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } return accept; }
                     if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
                     if e.text == Key.F5 { root.refresh(); return accept; }
                     if e.modifiers.control && (e.text == "h" || e.text == "H") { root.toggle-hidden(); return accept; }
@@ -1023,6 +1028,14 @@ export component MainWindow inherits Window {
                                         color: r.selected ? Theme.seltext : Theme.text;
                                         vertical-alignment: center;
                                         overflow: elide;
+                                    }
+                                    // a search result's subfolder, after its name
+                                    if r.place != "": Text {
+                                        text: "·  " + r.place;
+                                        color: r.selected ? Theme.seltext : Theme.dim;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
                                     }
                                 }
                                 Cell { width: w-size; text: r.size; right: true; }
@@ -1178,7 +1191,7 @@ export component MainWindow inherits Window {
             }
 
             // type-to-filter bar
-            if root.filter != "": Rectangle {
+            if root.filter != "" || root.find-open: Rectangle {
                 height: 32px;
                 background: Theme.window;
                 Rectangle { y: 0; height: 1px; background: Theme.border; }
@@ -1194,13 +1207,13 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                     }
                     Text {
-                        text: root.filter;
-                        color: Theme.text;
+                        text: root.filter != "" ? root.filter : "Search (just start typing) — Esc clears";
+                        color: root.filter != "" ? Theme.text : Theme.dim;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
                     }
-                    Text {
+                    if root.filter != "": Text {
                         text: "Backspace removes a letter · Esc clears";
                         color: Theme.dim;
                         vertical-alignment: center;

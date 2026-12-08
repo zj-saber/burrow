@@ -14,6 +14,10 @@ pub struct Entry {
     pub type_name: String,
     /// how wide the name is drawn (logical px); set by the loader
     pub name_w: f32,
+    /// a search result's subfolder, under the open folder ("" right in it)
+    pub place: String,
+    /// a folder whose size is known (Everything's), shown in the Size column
+    pub sized: bool,
 }
 
 impl Entry {
@@ -24,12 +28,20 @@ impl Entry {
             key: listing::natural_key(&item.name),
             type_name: type_name(&ext, is_dir),
             name_w: 0.0,
+            place: String::new(),
+            sized: false,
             ext,
             is_dir,
             size: item.size,
             mtime: item.mtime,
             name: item.name,
         }
+    }
+
+    /// Where it is, inside the open folder `folder`.
+    pub fn path(&self, folder: &str) -> String {
+        use burrow_core::walk::join;
+        if self.place.is_empty() { join(folder, &self.name) } else { join(&join(folder, &self.place), &self.name) }
     }
 }
 

@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 burrow_core = { path = "../core" }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [

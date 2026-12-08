@@ -9,9 +9,12 @@
 mod archive;
 mod chrome;
 mod clipboard;
+mod dirsizes;
 mod dnd;
+mod everything;
 mod fileops;
 mod files;
+mod find;
 mod folder;
 mod menu;
 mod selection;
@@ -134,6 +137,7 @@ struct State {
     save_timer: Timer,
     files: files::Files,
     chrome: chrome::Chrome,
+    find: find::Find,
 }
 
 thread_local! {
@@ -158,16 +162,7 @@ fn load(path: &str, show_hidden: bool, col: Column, asc: bool) -> Loaded {
         Ok(items) => {
             let kinds = &shell::KINDS;
             let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| kinds.type_name(ext, dir))).collect();
-            let mut seen = HashSet::new();
-            for e in &entries {
-                if seen.insert(shell::icon_key(&e.ext, e.is_dir)) {
-                    kinds.icon(&e.ext, e.is_dir);
-                }
-            }
-            let widths = shell::name_widths(entries.iter().map(|e| e.name.as_str()));
-            for (e, w) in entries.iter_mut().zip(widths) {
-                e.name_w = w;
-            }
+            prepare(&mut entries);
             folder::sort(&mut entries, col, asc);
             Loaded::Folder(entries, shell::disk_space(path))
         }
@@ -184,6 +179,20 @@ fn load(path: &str, show_hidden: bool, col: Column, asc: bool) -> Loaded {
                 })
             }
         }
+    }
+}
+
+/// Icons looked up (cached) and names measured, off the window's thread.
+fn prepare(entries: &mut [Entry]) {
+    let mut seen = HashSet::new();
+    for e in entries.iter() {
+        if seen.insert(shell::icon_key(&e.ext, e.is_dir)) {
+            shell::KINDS.icon(&e.ext, e.is_dir);
+        }
+    }
+    let widths = shell::name_widths(entries.iter().map(|e| e.name.as_str()));
+    for (e, w) in entries.iter_mut().zip(widths) {
+        e.name_w = w;
     }
 }
 
@@ -231,20 +240,38 @@ fn loaded(generation: u64, result: Loaded) {
         s.loading_timer.stop();
         ui.set_loading(false);
         match result {
-            Loaded::Folder(entries, space) => {
+            Loaded::Folder(mut entries, space) => {
                 let new_folder = !s.folder.eq_ignore_ascii_case(&p.path);
+                if p.refresh && !new_folder && s.find.searched {
+                    return Next::Nothing; // the list shows search results, not the folder
+                }
                 if p.record && new_folder && !s.folder.is_empty() {
                     let from = s.folder.clone();
                     s.history.visit(&from);
                 }
                 if new_folder {
                     s.filter.clear(); // a filter belongs to the folder it was typed in
+                    find::stop(s);
                     ui.set_filter(SharedString::new());
+                    ui.set_find_open(false);
                     s.message = None; // an old message is about somewhere else
                     s.message_timer.stop();
                 }
+                if !new_folder {
+                    // folder sizes already known stay (no flicker while fresh ones come)
+                    let known: HashMap<&str, u64> = s.entries.iter().filter(|e| e.sized && e.place.is_empty()).map(|e| (e.name.as_str(), e.size)).collect();
+                    for e in entries.iter_mut().filter(|e| e.is_dir) {
+                        if let Some(&n) = known.get(e.name.as_str()) {
+                            e.size = n;
+                            e.sized = true;
+                        }
+                    }
+                }
                 s.folder = p.path.clone();
                 s.entries = entries;
+                if s.settings.bool("everything_sizes", true) {
+                    dirsizes::request(p.path.clone());
+                }
                 s.space = space;
                 show_chrome(s, ui);
                 let row = tab_data(&p.path);
@@ -257,6 +284,9 @@ fn loaded(generation: u64, result: Loaded) {
                     ui.invoke_show_row(ui.get_current());
                 }
                 watch(s);
+                if !s.filter.is_empty() && !p.refresh {
+                    find::filter_changed(s);
+                }
                 probe(s, ui);
                 Next::Nothing
             }
@@ -369,6 +399,10 @@ fn refresh() {
     if busy {
         return; // a folder is being opened: it will be read fresh anyway
     }
+    if with(|s, _| s.find.searched) {
+        find::run(); // look again (a change, F5, hidden files)
+        return;
+    }
     let (path, keep) = with(|s, ui| (s.folder.clone(), keep_now(s, ui)));
     if !path.is_empty() {
         request(path, keep, false, Undo::None, true);
@@ -397,7 +431,8 @@ fn keep_now(s: &State, ui: &MainWindow) -> Keep {
 /// Shows the folder's entries (already sorted) that match the filter, selecting what `keep`
 /// names; with nothing to keep, the row at `fallback` is current and selected.
 fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
-    let needle = s.filter.to_lowercase();
+    // search results already match (Everything's own syntax, several words…)
+    let needle = if s.find.searched { String::new() } else { s.filter.to_lowercase() };
     s.view = (0..s.entries.len()).filter(|&i| folder::matches(&s.entries[i].name, &needle)).collect();
     let n = s.view.len();
     s.sel.reset(n);
@@ -424,13 +459,14 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
             let e = &entries[i];
             RowData {
                 name: e.name.as_str().into(),
-                size: if e.is_dir { SharedString::new() } else { folder::human_size(e.size).into() },
+                size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 kind: e.type_name.as_str().into(),
                 modified: shell::local_time(e.mtime).into(),
                 icon: image(s, &e.ext, e.is_dir),
                 is_dir: e.is_dir,
                 selected: s.sel.is_selected(row),
                 name_w: e.name_w,
+                place: e.place.as_str().into(),
             }
         })
         .collect();
@@ -463,7 +499,9 @@ fn sync_selection(s: &mut State, ui: &MainWindow) {
 fn update_status(s: &mut State, ui: &MainWindow) {
     let (shown, total) = (s.view.len(), s.entries.len());
     let mut parts = vec![];
-    if total > 0 {
+    if let Some(t) = find::status(s) {
+        parts.push(t);
+    } else if total > 0 {
         let items = if total == 1 { "item" } else { "items" };
         parts.push(if shown == total {
             format!("{} {items}", folder::thousands(total))
@@ -513,6 +551,10 @@ fn current_name(s: &State, ui: &MainWindow) -> Option<String> {
 fn set_filter(s: &mut State, ui: &MainWindow, text: String, keep: Keep) {
     s.filter = text;
     ui.set_filter(s.filter.as_str().into());
+    if s.filter.is_empty() {
+        ui.set_find_open(false);
+    }
+    find::filter_changed(s);
     show(s, ui, &keep, 0);
     ui.invoke_show_row(ui.get_current());
     probe(s, ui);
@@ -524,7 +566,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\n{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -532,11 +574,14 @@ fn probe(s: &State, ui: &MainWindow) {
         current_name(s, ui).unwrap_or_default(),
         selected.join("|"),
         s.filter,
+        ui.get_find_open() as u8,
         s.show_hidden as u8,
         ui.get_loading() as u8,
         ui.get_status(),
         ui.get_status_right(),
         names.join("|"),
+        s.rows.iter().map(|r| r.size.to_string()).collect::<Vec<_>>().join("|"),
+        find::probe_lines(s),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
         menu_line(ui),
@@ -593,7 +638,7 @@ fn activate(row: i32) {
         for r in rows {
             if let Some(&i) = s.view.get(r) {
                 let e = &s.entries[i];
-                let path = burrow_core::walk::join(&s.folder, &e.name);
+                let path = e.path(&s.folder);
                 if e.is_dir { dirs.push(path) } else { files.push(path) }
             }
         }
@@ -637,6 +682,8 @@ fn stash(s: &mut State, ui: &MainWindow) {
     s.watcher = None;
     s.message = None;
     s.message_timer.stop();
+    find::stop(s);
+    ui.set_find_open(false);
     let a = s.active;
     s.tabs[a] = Tab {
         folder: std::mem::take(&mut s.folder),
@@ -666,6 +713,9 @@ fn unstash(s: &mut State, ui: &MainWindow) -> Shown {
     show(s, ui, &t.keep, 0);
     ui.set_list_y(t.scroll);
     watch(s);
+    if !s.filter.is_empty() {
+        find::filter_changed(s); // its search, again
+    }
     probe(s, ui);
     match t.opening {
         Some(p) => {
@@ -872,6 +922,7 @@ fn main() {
             save_timer: Timer::default(),
             files: files::Files::default(),
             chrome: chrome::Chrome::default(),
+            find: find::Find::default(),
         })
     });
 
@@ -1012,6 +1063,12 @@ fn main() {
             set_filter(s, ui, f, keep);
         })
     });
+    ui.on_open_find(|| {
+        with(|s, ui| {
+            ui.set_find_open(true);
+            probe(s, ui);
+        })
+    });
     ui.on_clear_filter(|| {
         with(|s, ui| {
             let keep = keep_now(s, ui);
@@ -1040,7 +1097,7 @@ fn main() {
         let path = with(|s, _| {
             let &i = s.view.get(row.max(0) as usize)?;
             let e = &s.entries[i];
-            e.is_dir.then(|| burrow_core::walk::join(&s.folder, &e.name))
+            e.is_dir.then(|| e.path(&s.folder))
         });
         if let Some(p) = path {
             new_tab(p, false);

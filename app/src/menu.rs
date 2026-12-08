@@ -2,7 +2,6 @@
 //! purpose, as in the Python app), archives, and drag and drop with Explorer and between tabs.
 //! The same menu shows the command bar's and ☰'s menus (part 8.7), with one submenu level.
 
-use burrow_core::walk::join;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 
@@ -44,7 +43,7 @@ fn show_menu(s: &State, ui: &MainWindow, items: Vec<MenuItem>, x: f32, y: f32, k
 
 /// The selected items: path, and whether it's a folder.
 fn selected(s: &State) -> Vec<(String, bool)> {
-    s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| (join(&s.folder, &s.entries[i].name), s.entries[i].is_dir)).collect()
+    s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| (s.entries[i].path(&s.folder), s.entries[i].is_dir)).collect()
 }
 
 fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
@@ -420,7 +419,7 @@ fn drop_at(s: &State, ui: &MainWindow, paths: &[String], x: f32, y: f32, keys: u
         return None; // not over the list
     }
     let target = match s.view.get(row.max(0) as usize) {
-        Some(&i) if row >= 0 => join(&s.folder, &s.entries[i].name),
+        Some(&i) if row >= 0 => s.entries[i].path(&s.folder),
         _ => s.folder.clone(),
     };
     if paths.iter().any(|p| fileops::is_inside(&target, p) || fileops::same_path(fileops::parent_of(p), &target)) {

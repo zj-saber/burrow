@@ -225,7 +225,23 @@ today's Python app use and test them meanwhile.
               bookmarks, This PC and Network crumbs (12), split panes and New window (13),
               Settings, the simple toolbar style, and remembering the sidebar (14), the
               tool buttons and Copy/Move to folder (15), Ctrl+F (8).
-       8. [ ] Search (Everything, or the core's own) and folder sizes.
+       8. [x] Search (Everything, or the core's own) and folder sizes. Typing filters the
+              folder at once; 150 ms after the last key it searches every folder under it
+              (`everything_search`): Everything over its own IPC (WM_COPYDATA QUERY2, no
+              DLL, asked from a thread with a hidden window, so a frozen Everything can't
+              freeze Burrow), else the core's search on 4 threads, its matches added every
+              100 ms. The matches (2,000 at most) replace the list, each with its subfolder
+              drawn dimmed after the name; Enter, copy, delete, drag work on them; renaming
+              one in a subfolder says to open its folder. Esc or clearing the text brings
+              the folder back. Ctrl+F shows the search bar before anything is typed. Folder
+              sizes (`everything_sizes`) come from Everything's index (nothing walks the
+              disk) and are kept in sizes.json, the Python app's file and format, so they
+              show at once even when Everything isn't running; they stay through refreshes.
+              Tests: unit tests for Everything's answer format, where a match is, and the
+              size cache's order (plus an opt-in one that asks the running Everything);
+              `tests\rs_app.py` searches the subfolders with Ctrl+F, opens a folder found,
+              clears with Esc, and shows a remembered folder size. Later parts: folder sizes
+              in the Inspector (11).
        9. [ ] Columns view, thumbnails and River views, icon size slider.
        10. [ ] Column layouts, view presets, save view, mixed sorting.
        11. [ ] Inspector: details, images, text with syntax colors, folder contents,
