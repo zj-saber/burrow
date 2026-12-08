@@ -5,7 +5,7 @@ its window never appears on your screen or takes focus. Opens a sandbox folder u
 folder, Backspace goes back up (selecting the folder it came from), Alt+Left goes back.
 The window title tells where it is. Also times startup and saves a picture of the window
 to %TEMP%\\burrow-tests\\rs_app.png."""
-import ctypes, os, sys, time, shutil, struct, random
+import ctypes, os, sys, time, shutil, struct, random, json
 from ctypes import wintypes as W
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.stdout.reconfigure(encoding="utf-8")
@@ -160,9 +160,30 @@ def go(hwnd, path):
 
 u32.GetDpiForWindow.argtypes = [W.HWND]
 u32.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
-# the list's layout (logical px, as in app/ui/main.slint): sidebar 230 + 1, nav bar 48 + 1,
+# the list's layout (logical px, as in app/ui/main.slint): sidebar 230 + 1, tabs 38, nav bar 44 + 1,
 # column headers 28, rows 28 high; the Size/Type/Date columns are 90/170/140 wide
-LIST_X, LIST_Y, ROW_H = 231, 77, 28
+LIST_X, LIST_Y, ROW_H = 231, 111, 28
+# tabs: 8 px in, 220 wide (while a few fit) with 2 px between, 32 high from 6 px down
+TAB_X, TAB_W, TAB_Y = 239, 222, 22
+
+
+def tab_xy(hwnd, i):
+    return int((TAB_X + i * TAB_W + 110) * scale(hwnd)), int(TAB_Y * scale(hwnd))
+
+
+def middle_click(hwnd, x, y):
+    mouse(hwnd, 0x0200, x, y)
+    mouse(hwnd, 0x0207, x, y, 0x10)
+    mouse(hwnd, 0x0208, x, y)
+
+
+def ctrl_shift_key(hwnd, vk):
+    c, sh = u32.MapVirtualKeyW(0x11, 0) << 16, u32.MapVirtualKeyW(0x10, 0) << 16
+    u32.PostMessageW(hwnd, 0x0100, 0x11, 1 | c)
+    u32.PostMessageW(hwnd, 0x0100, 0x10, 1 | sh)
+    key(hwnd, vk)
+    u32.PostMessageW(hwnd, 0x0101, 0x10, 1 | sh | (3 << 30))
+    u32.PostMessageW(hwnd, 0x0101, 0x11, 1 | c | (3 << 30))
 
 
 def scale(hwnd):
@@ -245,6 +266,15 @@ os.makedirs(os.path.join(sandbox, "alpha", "inner"))
 for f, data in (("notes.txt", b"hello"), ("photo.jpg", b"x" * 2048), ("report2.pdf", b""), ("report10.pdf", b"")):
     open(os.path.join(sandbox, f), "wb").write(data)
 
+# its own settings (never yours): a few the app must leave alone, and the folder new tabs open
+appdata = os.path.join(out, "rs_app_appdata")
+shutil.rmtree(appdata, ignore_errors=True)
+settings_file = os.path.join(appdata, "Burrow", "settings.json")
+os.makedirs(os.path.dirname(settings_file))
+beta = os.path.join(sandbox, "beta")
+alpha = os.path.join(sandbox, "alpha")
+json.dump({"theme": "dark", "new_tab_path": beta, "session_tabs": [sandbox + '\\' + "nowhere"]}, open(settings_file, "w"))
+
 desk_name = f"burrow-rs-{os.getpid()}"
 desk = u32.CreateDesktopW(desk_name, None, None, 0, 0x10000000, None)
 check("hidden desktop created", bool(desk))
@@ -253,11 +283,12 @@ pi = PROCESS_INFORMATION()
 t0 = time.perf_counter()
 if os.path.exists(PROBE):
     os.remove(PROBE)
-env = dict(os.environ); env["BURROW_PROBE"] = PROBE
+env = dict(os.environ); env["BURROW_PROBE"] = PROBE; env["APPDATA"] = appdata
 block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
 created = k32.CreateProcessW(EXE, f'"{EXE}" "{sandbox}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block), os.path.dirname(EXE),
                              ctypes.byref(si), ctypes.byref(pi))
 check("started on the hidden desktop", bool(created))
+started = [pi]
 try:
     u32.WaitForInputIdle(pi.hProcess, 10000)
     ready = (time.perf_counter() - t0) * 1000
@@ -424,14 +455,88 @@ try:
         check("a double-click opens a folder", p.get("folder") == os.path.join(sandbox, "beta"), str(p.get("folder")))
         key(hwnd, 0x08)
         p = wait_probe(lambda p: p["folder"] == sandbox)
+
+        # ----- tabs (part 8.4)
+        open(os.path.join(alpha, "in alpha.txt"), "wb").close()        # (its "inner" was deleted above)
+        check("one tab at start: the folder given (not last time's)", p.get("tabs") == sandbox and p.get("active") == "0", p.get("tabs"))
+        type_text(hwnd, "rep")
+        p = wait_probe(lambda p: p["filter"] == "rep")
+        click(hwnd, nx, row_y(hwnd, 1))
+        p = wait_probe(lambda p: p["selected"] == "report10.pdf")
+        ctrl_key(hwnd, 0x54)                                           # Ctrl+T
+        p = wait_probe(lambda p: p["active"] == "1" and p["folder"] == beta)
+        check("Ctrl+T opens a tab at the new-tab folder", p.get("tabs") == f"{sandbox}|{beta}" and p.get("folder") == beta, p.get("tabs"))
+        check("...with no filter of its own", p.get("filter") == "", repr(p.get("filter")))
+        ctrl_key(hwnd, 0x09)                                           # Ctrl+Tab
+        p = wait_probe(lambda p: p["active"] == "0" and p["folder"] == sandbox)
+        check("Ctrl+Tab goes back to the first tab", p.get("active") == "0" and p.get("folder") == sandbox, p.get("tabs"))
+        check("...its filter and selection as they were", p.get("filter") == "rep" and p.get("selected") == "report10.pdf", f"{p.get('filter')} / {p.get('selected')}")
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["filter"] == "")
+        middle_click(hwnd, nx, row_y(hwnd, 0))                         # "alpha"
+        p = wait_probe(lambda p: p["tabs"].count("|") == 2)
+        check("middle-click on a folder opens it in a tab behind this one", p.get("tabs") == f"{sandbox}|{alpha}|{beta}" and p.get("active") == "0" and p.get("folder") == sandbox, p.get("tabs"))
+        click(hwnd, *tab_xy(hwnd, 1))
+        p = wait_probe(lambda p: p["folder"] == alpha)
+        check("clicking a tab shows it (its folder read only now)", p.get("active") == "1" and p.get("names") == "in alpha.txt", p.get("names"))
+        ctrl_key(hwnd, 0x57)                                           # Ctrl+W
+        p = wait_probe(lambda p: p["tabs"].count("|") == 1)
+        check("Ctrl+W closes it; the tab to its right shows", p.get("tabs") == f"{sandbox}|{beta}" and p.get("active") == "1" and p.get("folder") == beta, p.get("tabs"))
+        ctrl_shift_key(hwnd, 0x54)                                     # Ctrl+Shift+T
+        p = wait_probe(lambda p: p["tabs"].count("|") == 2 and p["folder"] == alpha)
+        check("Ctrl+Shift+T reopens it", p.get("tabs") == f"{sandbox}|{beta}|{alpha}" and p.get("active") == "2" and p.get("folder") == alpha, p.get("tabs"))
+        middle_click(hwnd, *tab_xy(hwnd, 1))
+        p = wait_probe(lambda p: p["tabs"].count("|") == 1)
+        check("middle-click on a tab closes it", p.get("tabs") == f"{sandbox}|{alpha}" and p.get("active") == "1" and p.get("folder") == alpha, p.get("tabs"))
+        ctrl_shift_key(hwnd, 0x09)                                     # Ctrl+Shift+Tab
+        p = wait_probe(lambda p: p["active"] == "0" and p["folder"] == sandbox)
+        check("Ctrl+Shift+Tab goes to the tab before", p.get("active") == "0" and p.get("folder") == sandbox, p.get("active"))
+        go(hwnd, beta)
+        p = wait_probe(lambda p: p["folder"] == beta)
+        key(hwnd, 0x25, alt=True)                                      # Alt+Left: back
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        check("each tab keeps its own history", p.get("folder") == sandbox and p.get("tabs") == f"{sandbox}|{alpha}", p.get("tabs"))
+
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))
         time.sleep(0.3)
         pic = os.path.join(out, "rs_app.png")
         check("picture of the window saved", snapshot(hwnd, pic), pic)
-    code = W.DWORD(); k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
-    check("still running", code.value == 259, f"(exit code {code.value:#x})")
+        code = W.DWORD(); k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
+        check("still running", code.value == 259, f"(exit code {code.value:#x})")
+
+        # closing saves the session; the next start (no folder given) brings it back
+        u32.PostMessageW(hwnd, 0x0010, 0, 0)                           # WM_CLOSE
+        check("closing the window ends the app", k32.WaitForSingleObject(pi.hProcess, 5000) == 0)
+        saved = json.load(open(settings_file, encoding="utf-8"))
+        check("tabs saved in settings.json", saved.get("session_tabs") == [sandbox, alpha] and saved.get("session_current") == 0, str(saved.get("session_tabs")))
+        check("...hidden files setting saved, the others left alone", saved.get("show_hidden") is False and saved.get("theme") == "dark" and saved.get("new_tab_path") == beta, str(saved))
+        os.remove(PROBE)
+        pi2 = PROCESS_INFORMATION()
+        k32.CreateProcessW(EXE, f'"{EXE}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block), os.path.dirname(EXE),
+                           ctypes.byref(si), ctypes.byref(pi2))
+        started.append(pi2)
+        u32.WaitForInputIdle(pi2.hProcess, 10000)
+        h2 = None
+        for _ in range(40):
+            h2 = window(desk, pi2.dwProcessId)
+            if h2:
+                break
+            time.sleep(0.05)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        check("the next start restores the tabs", p.get("tabs") == f"{sandbox}|{alpha}" and p.get("active") == "0" and p.get("folder") == sandbox, p.get("tabs"))
+        ctrl_key(h2, 0x09)
+        p = wait_probe(lambda p: p["folder"] == alpha)
+        check("...the other tab is read when first shown", p.get("folder") == alpha and p.get("names") == "in alpha.txt", p.get("names"))
+        ctrl_key(h2, 0x57)
+        p = wait_probe(lambda p: p["tabs"] == sandbox)
+        ctrl_key(h2, 0x57)                                             # the last tab: closes the window
+        check("Ctrl+W on the last tab closes the window", k32.WaitForSingleObject(pi2.hProcess, 5000) == 0)
+        saved = json.load(open(settings_file, encoding="utf-8"))
+        check("...and that tab is the one restored next time", saved.get("session_tabs") == [sandbox], str(saved.get("session_tabs")))
 finally:
-    k32.TerminateProcess(pi.hProcess, 0); k32.WaitForSingleObject(pi.hProcess, 5000)
-    k32.CloseHandle(pi.hProcess); k32.CloseHandle(pi.hThread); u32.CloseDesktop(desk)
+    for q in started:
+        k32.TerminateProcess(q.hProcess, 0); k32.WaitForSingleObject(q.hProcess, 5000)
+        k32.CloseHandle(q.hProcess); k32.CloseHandle(q.hThread)
+    u32.CloseDesktop(desk)
 print("ALL OK" if ok else "SOME FAILED")

@@ -405,6 +405,7 @@ name = "burrow_app"
 version = "0.1.0"
 dependencies = [
  "burrow_core",
+ "serde_json",
  "slint",
  "slint-build",
  "windows-sys 0.59.0",

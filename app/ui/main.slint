@@ -19,6 +19,11 @@ export struct PlaceData {
     icon: image,
 }
 
+export struct TabData {
+    title: string,
+    path: string,
+}
+
 export global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     out property <color> window: dark ? #1b1c1f : #f3f4f6;
@@ -60,6 +65,7 @@ component SideItem inherits Rectangle {
     in property <PlaceData> place;
     in property <bool> current;
     callback clicked();
+    callback middle-clicked();
     callback mouse-nav(bool);
     height: 30px;
     border-radius: 6px;
@@ -86,6 +92,60 @@ component SideItem inherits Rectangle {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.middle-clicked(); }
+        }
+    }
+}
+
+// One tab: its folder's name, and a close button (shown on the open tab and under the mouse).
+component TabItem inherits Rectangle {
+    in property <TabData> tab;
+    in property <bool> active;
+    callback select();
+    callback close();
+    property <bool> hover: touch.has-hover || close-touch.has-hover;
+    height: 32px;
+    border-radius: 6px;
+    background: active ? Theme.base : hover ? Theme.hover : transparent;
+    border-width: active ? 1px : 0px;
+    border-color: Theme.border;
+    touch := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.select(); }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.close(); }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 5px;
+        spacing: 4px;
+        Text {
+            text: tab.title;
+            color: active ? Theme.text : Theme.dim;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                background: close-touch.has-hover ? Theme.border : transparent;
+                opacity: active || hover ? 1 : 0;
+                Text {
+                    text: "\u{E711}";
+                    font-family: Theme.icons;
+                    font-size: 9px;
+                    color: Theme.dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close-touch := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
         }
     }
 }
@@ -171,6 +231,9 @@ export component MainWindow inherits Window {
     in property <string> empty-text: "This folder is empty";
     in property <bool> loading;
     in property <string> loading-text;
+    in property <[TabData]> tabs;
+    in property <int> active-tab;
+    in-out property <length> list-y <=> list.content-y;
     property <length> row-h: 28px;
     property <length> w-size: 90px;
     property <length> w-kind: 170px;
@@ -196,6 +259,14 @@ export component MainWindow inherits Window {
     callback typed(string) -> bool;
     callback filter-back();
     callback clear-filter();
+    // tabs
+    callback new-tab();
+    callback close-tab(int);
+    callback reopen-tab();
+    callback select-tab(int);
+    callback cycle-tab(int);                // +1 next, -1 previous
+    callback open-in-tab(string);           // middle-click on a place: a tab behind this one
+    callback open-row-in-tab(int);          // middle-click on a folder in the list
 
     title: window-title;
     preferred-width: 1200px;
@@ -230,6 +301,21 @@ export component MainWindow inherits Window {
         current = max(0, min(rows.length - 1, i));
         show-row(current);
         root.moved(current, ctrl, shift);
+    }
+
+    // Tab keys, wherever the focus is (the list or the address bar).
+    function tab-key(e: KeyEvent) -> bool {
+        if !e.modifiers.control || e.modifiers.alt { return false; }
+        if e.text == "t" || e.text == "T" {
+            if e.modifiers.shift { root.reopen-tab(); } else { root.new-tab(); }
+            return true;
+        }
+        if e.text == "w" || e.text == "W" || e.text == Key.F4 { root.close-tab(active-tab); return true; }
+        if e.text == Key.Tab || e.text == Key.Backtab {
+            root.cycle-tab(e.modifiers.shift || e.text == Key.Backtab ? -1 : 1);
+            return true;
+        }
+        return false;
     }
 
     function nav(forward: bool) {
@@ -284,6 +370,7 @@ export component MainWindow inherits Window {
                         place: p;
                         current: p.path == root.folder;
                         clicked => { root.go(p.path); }
+                        middle-clicked => { root.open-in-tab(p.path); }
                         mouse-nav(f) => { root.nav(f); }
                     }
                     Rectangle { height: 10px; }
@@ -292,6 +379,7 @@ export component MainWindow inherits Window {
                         place: d;
                         current: d.path == root.folder;
                         clicked => { root.go(d.path); }
+                        middle-clicked => { root.open-in-tab(d.path); }
                         mouse-nav(f) => { root.nav(f); }
                     }
                 }
@@ -299,22 +387,59 @@ export component MainWindow inherits Window {
         }
         Rectangle { width: 1px; background: Theme.border; }
 
-        // ----- address bar, list, filter, status
+        // ----- tabs, address bar, list, filter, status
         VerticalLayout {
+            strip := Rectangle {
+                height: 38px;
+                background: Theme.window;
+                // tabs share the width, between these sizes
+                property <length> tab-w: min(220px, max(48px, (self.width - 16px - 34px) / max(1, tabs.length) - 2px));
+                TouchArea {
+                    double-clicked => { root.new-tab(); }
+                }
+                HorizontalLayout {
+                    // placed, not laid out: the tabs' widths come from the strip's
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 6px;
+                    spacing: 2px;
+                    alignment: start;
+                    for t[i] in tabs: TabItem {
+                        tab: t;
+                        active: i == root.active-tab;
+                        width: strip.tab-w;
+                        select => { root.select-tab(i); }
+                        close => { root.close-tab(i); }
+                    }
+                    NavButton { glyph: "\u{E710}"; clicked => { root.new-tab(); } }
+                }
+            }
             Rectangle {
-                height: 48px;
+                height: 44px;
                 background: Theme.window;
                 HorizontalLayout {
                     padding: 8px;
+                    padding-top: 4px;
                     spacing: 2px;
                     NavButton { glyph: "\u{E72B}"; enabled: can-back; clicked => { root.back(); } }
                     NavButton { glyph: "\u{E72A}"; enabled: can-forward; clicked => { root.forward(); } }
                     NavButton { glyph: "\u{E74A}"; enabled: can-up; clicked => { root.up(); } }
                     NavButton { glyph: "\u{E72C}"; clicked => { root.refresh(); } }
                     Rectangle { width: 6px; }
-                    address-edit := LineEdit {
-                        text <=> root.address;
-                        accepted(t) => { root.go(t); }
+                    FocusScope {
+                        horizontal-stretch: 1;
+                        focus-on-click: false;
+                        key-pressed(e) => { root.tab-key(e) ? accept : reject }
+                        address-edit := LineEdit {
+                            width: parent.width;
+                            height: parent.height;
+                            text <=> root.address;
+                            accepted(t) => { root.go(t); }
+                        }
                     }
                 }
             }
@@ -336,6 +461,7 @@ export component MainWindow inherits Window {
             keys := FocusScope {
                 vertical-stretch: 1;
                 key-pressed(e) => {
+                    if root.tab-key(e) { return accept; }
                     if e.modifiers.alt && e.text == Key.LeftArrow { root.back(); return accept; }
                     if e.modifiers.alt && e.text == Key.RightArrow { root.forward(); return accept; }
                     if e.modifiers.alt && e.text == Key.UpArrow { root.up(); return accept; }
@@ -431,6 +557,10 @@ export component MainWindow inherits Window {
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                            let r = row-at(self.mouse-y);
+                            if r >= 0 && rows[r].is-dir { root.open-row-in-tab(r); }
+                        }
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                             keys.focus();
                             root.press-row = row-at(self.mouse-y);

@@ -8,6 +8,7 @@
 
 mod folder;
 mod selection;
+mod settings;
 mod shell;
 mod watch;
 
@@ -19,6 +20,7 @@ use std::time::Duration;
 use burrow_core::listing::{self, ListError};
 use folder::{Column, Entry, History};
 use selection::Selection;
+use settings::Settings;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 slint::include_modules!();
@@ -31,6 +33,8 @@ const REFRESH_EVERY: Duration = Duration::from_millis(250);
 const MESSAGE_FOR: Duration = Duration::from_secs(6);
 /// Opening more files than this at once needs a smaller selection (as Explorer asks).
 const OPEN_AT_ONCE: usize = 15;
+/// Settings are written this long after the last change (and when the window closes).
+const SAVE_AFTER: Duration = Duration::from_millis(800);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Undo {
@@ -59,6 +63,28 @@ struct Pending {
     undo: Undo,
     /// re-reading the open folder (F5, a change, hidden files): keeps the scroll position
     refresh: bool,
+}
+
+/// A tab that isn't showing: what it showed, kept as it was. (The showing tab's place in
+/// `State::tabs` is empty: its folder lives in State itself.)
+#[derive(Default)]
+struct Tab {
+    folder: String,
+    entries: Vec<Entry>,
+    filter: String,
+    history: History,
+    space: Option<(u64, u64)>,
+    keep: Keep,
+    scroll: f32,
+    /// a folder it was on its way to (or one restored at start, not read yet): opened when
+    /// the tab shows
+    opening: Option<String>,
+}
+
+/// What a tab that just showed needs next.
+enum Shown {
+    Open(String),
+    Refresh,
 }
 
 enum Loaded {
@@ -91,6 +117,14 @@ struct State {
     loading_timer: Timer,
     refresh_timer: Timer,
     message_timer: Timer,
+    tabs: Vec<Tab>,
+    active: usize,
+    /// what each tab shows (its title and folder); the session saved is these folders
+    tab_rows: Rc<VecModel<TabData>>,
+    /// closed tabs' folders, for Ctrl+Shift+T
+    closed: Vec<String>,
+    settings: Settings,
+    save_timer: Timer,
 }
 
 thread_local! {
@@ -202,25 +236,17 @@ fn loaded(generation: u64, result: Loaded) {
                 s.folder = p.path.clone();
                 s.entries = entries;
                 s.space = space;
-                ui.set_folder(p.path.as_str().into());
-                ui.set_address(p.path.as_str().into());
-                ui.set_window_title(format!("{} — Burrow", folder::display_name(&p.path)).into());
-                ui.set_can_back(s.history.can_back());
-                ui.set_can_forward(s.history.can_forward());
-                ui.set_can_up(folder::parent(&p.path).is_some());
+                show_chrome(s, ui);
+                let row = tab_data(&p.path);
+                s.tab_rows.set_row_data(s.active, row);
+                session_changed(s);
                 let old_current = ui.get_current();
                 show(s, ui, &p.keep, if p.refresh { old_current } else { 0 });
                 if !p.refresh {
                     ui.invoke_scroll_top();
                     ui.invoke_show_row(ui.get_current());
                 }
-                if s.watcher.as_ref().map(|(w, _)| !w.eq_ignore_ascii_case(&p.path)).unwrap_or(true) {
-                    s.watcher = None; // stop watching the old folder first
-                    let w = watch::Watcher::new(&p.path, || {
-                        let _ = slint::invoke_from_event_loop(changed);
-                    });
-                    s.watcher = Some((p.path.clone(), w));
-                }
+                watch(s);
                 probe(s, ui);
                 Next::Nothing
             }
@@ -262,6 +288,30 @@ fn loaded(generation: u64, result: Loaded) {
         Next::Request(path) => request(path, Keep::default(), false, Undo::None, true),
         Next::Open(path) => open_file(&path),
     }
+}
+
+/// Watches the open folder (and stops watching the one before).
+fn watch(s: &mut State) {
+    if s.watcher.as_ref().map(|(w, _)| !w.eq_ignore_ascii_case(&s.folder)).unwrap_or(true) {
+        s.watcher = None; // stop watching the old folder first
+        if !s.folder.is_empty() {
+            let w = watch::Watcher::new(&s.folder, || {
+                let _ = slint::invoke_from_event_loop(changed);
+            });
+            s.watcher = Some((s.folder.clone(), w));
+        }
+    }
+}
+
+/// The address bar, title and buttons for the open folder.
+fn show_chrome(s: &State, ui: &MainWindow) {
+    let path = s.folder.as_str();
+    ui.set_folder(path.into());
+    ui.set_address(path.into());
+    ui.set_window_title(if path.is_empty() { "Burrow".into() } else { format!("{} — Burrow", folder::display_name(path)).into() });
+    ui.set_can_back(s.history.can_back());
+    ui.set_can_forward(s.history.can_forward());
+    ui.set_can_up(folder::parent(path).is_some());
 }
 
 fn open_file(path: &str) {
@@ -457,8 +507,10 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nend=1\n",
         s.folder,
+        s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
+        s.active,
         names.len(),
         current_name(s, ui).unwrap_or_default(),
         selected.join("|"),
@@ -472,6 +524,183 @@ fn probe(s: &State, ui: &MainWindow) {
     // written in place (a rename fails while a test has the file open); the last line tells
     // a reader it got all of it
     let _ = std::fs::write(&file, text);
+}
+
+// ----- tabs
+
+fn tab_data(path: &str) -> TabData {
+    TabData { title: folder::display_name(path).into(), path: path.into() }
+}
+
+/// The folder a new tab opens (Settings' choice, else your user folder).
+fn new_tab_path(s: &State) -> String {
+    let p = s.settings.string("new_tab_path");
+    if p.is_empty() || p.starts_with("::") { shell::home() } else { p }
+}
+
+/// Puts the showing tab away (its folder, list, selection and scroll), leaving State empty.
+/// Whatever it was loading is dropped: a folder it was opening is opened when it shows again.
+fn stash(s: &mut State, ui: &MainWindow) {
+    let keep = keep_now(s, ui);
+    let opening = s.pending.take().filter(|p| !p.refresh).map(|p| p.path);
+    s.generation += 1;
+    s.loading_timer.stop();
+    s.refresh_timer.stop();
+    ui.set_loading(false);
+    s.watcher = None;
+    s.message = None;
+    s.message_timer.stop();
+    let a = s.active;
+    s.tabs[a] = Tab {
+        folder: std::mem::take(&mut s.folder),
+        entries: std::mem::take(&mut s.entries),
+        filter: std::mem::take(&mut s.filter),
+        history: std::mem::take(&mut s.history),
+        space: s.space.take(),
+        keep,
+        scroll: ui.get_list_y(),
+        opening,
+    };
+    s.view.clear();
+}
+
+/// Shows tab `s.active` as it was put away; says what it needs next (read its folder
+/// again, as it may have changed meanwhile, or open the folder it was on its way to).
+fn unstash(s: &mut State, ui: &MainWindow) -> Shown {
+    let t = std::mem::take(&mut s.tabs[s.active]);
+    s.folder = t.folder;
+    s.entries = t.entries;
+    s.filter = t.filter;
+    s.history = t.history;
+    s.space = t.space;
+    ui.set_active_tab(s.active as i32);
+    ui.set_filter(s.filter.as_str().into());
+    show_chrome(s, ui);
+    show(s, ui, &t.keep, 0);
+    ui.set_list_y(t.scroll);
+    watch(s);
+    probe(s, ui);
+    match t.opening {
+        Some(p) => {
+            ui.set_address(p.as_str().into());
+            Shown::Open(p)
+        }
+        None if s.folder.is_empty() => Shown::Open(new_tab_path(s)),
+        None => Shown::Refresh,
+    }
+}
+
+fn after_shown(next: Shown) {
+    match next {
+        Shown::Open(p) => request(p, Keep::default(), true, Undo::None, false),
+        Shown::Refresh => refresh(),
+    }
+}
+
+/// The tabs' folders are the session restored at the next start.
+fn session_changed(s: &mut State) {
+    let tabs: Vec<String> = s.tab_rows.iter().map(|t| t.path.to_string()).collect();
+    let a = s.settings.set("session_tabs", tabs);
+    let b = s.settings.set("session_current", s.active as i64);
+    if a || b {
+        save_soon(s);
+    }
+}
+
+fn save_soon(s: &mut State) {
+    s.save_timer.start(TimerMode::SingleShot, SAVE_AFTER, || {
+        with(|s, _| {
+            let _ = s.settings.save();
+        })
+    });
+}
+
+/// Opens a tab after the showing one: shown at once, or left behind it (read when it shows).
+fn new_tab(path: String, activate: bool) {
+    let go = with(|s, ui| {
+        let at = s.active + 1;
+        s.tab_rows.insert(at, tab_data(&path));
+        if activate {
+            stash(s, ui);
+            s.tabs.insert(at, Tab::default());
+            s.active = at;
+            ui.set_active_tab(at as i32);
+            ui.set_filter(SharedString::new());
+            show_chrome(s, ui);
+            show(s, ui, &Keep::default(), 0);
+            ui.invoke_focus_list();
+        } else {
+            s.tabs.insert(at, Tab { opening: Some(path.clone()), ..Tab::default() });
+        }
+        session_changed(s);
+        probe(s, ui);
+        activate
+    });
+    if go {
+        request(path, Keep::default(), false, Undo::None, false);
+    }
+}
+
+fn switch_tab(i: usize) {
+    let next = with(|s, ui| {
+        if i == s.active || i >= s.tabs.len() {
+            return None;
+        }
+        stash(s, ui);
+        s.active = i;
+        let next = unstash(s, ui);
+        session_changed(s);
+        Some(next)
+    });
+    if let Some(n) = next {
+        after_shown(n);
+    }
+}
+
+/// Closes a tab (remembered for Ctrl+Shift+T); closing the last one closes the window, as
+/// in Explorer. The tab to its right shows next (the one to its left if it was last).
+fn close_tab(i: usize) {
+    enum After {
+        Nothing,
+        Quit,
+        Show(Shown),
+    }
+    let after = with(|s, ui| {
+        if i >= s.tabs.len() {
+            return After::Nothing;
+        }
+        if s.tabs.len() == 1 {
+            return After::Quit;
+        }
+        if let Some(t) = s.tab_rows.row_data(i) {
+            s.closed.push(t.path.to_string());
+        }
+        let after = if i == s.active {
+            stash(s, ui);
+            s.tabs.remove(i);
+            s.tab_rows.remove(i);
+            s.active = i.min(s.tabs.len() - 1);
+            After::Show(unstash(s, ui))
+        } else {
+            s.tabs.remove(i);
+            s.tab_rows.remove(i);
+            if i < s.active {
+                s.active -= 1;
+            }
+            ui.set_active_tab(s.active as i32);
+            probe(s, ui);
+            After::Nothing
+        };
+        session_changed(s);
+        after
+    });
+    match after {
+        After::Nothing => {}
+        After::Quit => {
+            let _ = slint::quit_event_loop();
+        }
+        After::Show(n) => after_shown(n),
+    }
 }
 
 fn places_model(v: Vec<shell::Place>) -> ModelRc<PlaceData> {
@@ -496,6 +725,33 @@ fn main() {
     let ui = MainWindow::new().expect("can't create the window");
     let rows = Rc::new(VecModel::<RowData>::default());
     ui.set_rows(ModelRc::from(rows.clone()));
+    let settings = Settings::load();
+
+    // the tabs to open: the folders given on the command line, else last time's tabs (only
+    // the showing one is read now; the others when they're first shown)
+    let args: Vec<String> = std::env::args().skip(1).map(|a| folder::normalize(&a)).filter(|a| !a.is_empty()).collect();
+    let (paths, current) = if !args.is_empty() {
+        (args, 0)
+    } else {
+        let saved = settings.strings("session_tabs");
+        let cur = settings.int("session_current", 0).max(0) as usize;
+        // places this app can't show yet ("::this-pc"…) are left out
+        let keep: Vec<(usize, String)> = saved.into_iter().enumerate().filter(|(_, p)| !p.is_empty() && !p.starts_with("::")).collect();
+        let current = keep.iter().position(|(i, _)| *i >= cur).unwrap_or(keep.len().saturating_sub(1));
+        (keep.into_iter().map(|(_, p)| p).collect(), current)
+    };
+    let paths = if paths.is_empty() {
+        let p = settings.string("new_tab_path");
+        vec![if p.is_empty() || p.starts_with("::") { shell::home() } else { p }]
+    } else {
+        paths
+    };
+    let tab_rows = Rc::new(VecModel::from(paths.iter().map(|p| tab_data(p)).collect::<Vec<_>>()));
+    ui.set_tabs(ModelRc::from(tab_rows.clone()));
+    ui.set_active_tab(current as i32);
+    let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), ..Tab::default() }).collect();
+    tabs[current] = Tab::default();
+    let start = paths[current].clone();
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             ui: ui.as_weak(),
@@ -509,7 +765,7 @@ fn main() {
             history: History::default(),
             sort_col: Column::Name,
             sort_asc: true,
-            show_hidden: false,
+            show_hidden: settings.bool("show_hidden", false),
             space: None,
             message: None,
             generation: 0,
@@ -518,6 +774,12 @@ fn main() {
             loading_timer: Timer::default(),
             refresh_timer: Timer::default(),
             message_timer: Timer::default(),
+            tabs,
+            active: current,
+            tab_rows,
+            closed: vec![],
+            settings,
+            save_timer: Timer::default(),
         })
     });
 
@@ -569,7 +831,12 @@ fn main() {
     });
     ui.on_refresh(refresh);
     ui.on_toggle_hidden(|| {
-        with(|s, _| s.show_hidden = !s.show_hidden);
+        with(|s, _| {
+            s.show_hidden = !s.show_hidden;
+            if s.settings.set("show_hidden", s.show_hidden) {
+                save_soon(s);
+            }
+        });
         refresh();
     });
     ui.on_activate(|row| {
@@ -685,10 +952,41 @@ fn main() {
         })
     });
 
-    let start = std::env::args().nth(1).map(|a| folder::normalize(&a)).unwrap_or_else(shell::home);
+    // tabs
+    ui.on_new_tab(|| {
+        let p = with(|s, _| new_tab_path(s));
+        new_tab(p, true);
+    });
+    ui.on_close_tab(|i| close_tab(i.max(0) as usize));
+    ui.on_reopen_tab(|| {
+        if let Some(p) = with(|s, _| s.closed.pop()) {
+            new_tab(p, true);
+        }
+    });
+    ui.on_select_tab(|i| switch_tab(i.max(0) as usize));
+    ui.on_cycle_tab(|d| {
+        let i = with(|s, _| (s.active as i64 + d as i64).rem_euclid(s.tabs.len() as i64) as usize);
+        switch_tab(i);
+    });
+    ui.on_open_in_tab(|p| new_tab(p.to_string(), false));
+    ui.on_open_row_in_tab(|row| {
+        let path = with(|s, _| {
+            let &i = s.view.get(row.max(0) as usize)?;
+            let e = &s.entries[i];
+            e.is_dir.then(|| burrow_core::walk::join(&s.folder, &e.name))
+        });
+        if let Some(p) = path {
+            new_tab(p, false);
+        }
+    });
+
     request(start, Keep::default(), false, Undo::None, false);
     ui.run().expect("the window closed with an error");
-    with(|s, _| s.watcher = None);
+    with(|s, _| {
+        s.watcher = None;
+        session_changed(s);
+        let _ = s.settings.save();
+    });
 }
 
 #[cfg(test)]

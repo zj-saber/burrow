@@ -147,7 +147,19 @@ today's Python app use and test them meanwhile.
               `tests\rs_app.py` clicks, Ctrl/Shift-clicks, drags boxes, filters and
               double-clicks on the invisible desktop (4 runs in a row, all OK). Still
               ~115 ms to ready on 100k files, idle CPU 0.
-       4. [ ] Tabs: new, close, reopen, middle-click, restore at start; settings file.
+       4. [x] Tabs: a strip above the toolbar (+ button, double-click on empty space),
+              Ctrl+T, Ctrl+W/Ctrl+F4, Ctrl+Shift+T reopens, Ctrl+Tab/Ctrl+Shift+Tab, click
+              to switch, middle-click closes a tab; middle-click on a folder or a sidebar
+              place opens it in a tab behind. Each tab keeps its own folder, history,
+              filter, selection and scroll; only the showing tab is watched, and a tab
+              is read again when it shows. Closing the last tab closes the window. Settings
+              are `%APPDATA%\Burrow\settings.json`, the Python app's file and keys
+              (`session_tabs`, `session_current`, `show_hidden`, `new_tab_path`): only keys
+              this app changed are written, merged into the file as it is on disk, so
+              everything else stays as it was. Tabs are saved shortly after a change and
+              at exit; at start only the showing tab is read, the others when first shown.
+              Tests run with their own APPDATA (unit tests for reading, merging, a BOM, a
+              broken file; `tests\rs_app.py` drives tabs, closes and restarts the app).
        5. [ ] File operations: cut/copy/paste (Explorer's clipboard), delete and permanent
               delete, rename in place, new folder/text file, progress pill, TeraCopy.
        6. [ ] Right-click menus (Windows' own) and drag and drop.
