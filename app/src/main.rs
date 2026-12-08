@@ -19,6 +19,7 @@ mod find;
 mod folder;
 mod grid;
 mod layout;
+mod rows;
 mod imgsize;
 mod menu;
 mod selection;
@@ -120,7 +121,7 @@ struct State {
     view: Vec<usize>,
     sel: Selection,
     filter: String,
-    rows: Rc<VecModel<RowData>>,
+    rows: Rc<rows::Rows>,
     images: HashMap<String, slint::Image>,
     history: History,
     /// the open folder's column layout (its own, or the shared one) and its sort
@@ -475,39 +476,43 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     }
     let size = shell::IconSize::for_px(s.grid.icon_px);
     s.in_cloud = layout::synced(s);
-    // only the columns in the layout get their texts
+    // the columns in the layout: dates and marks are made only for the rows on screen
+    // (rows.rs); one type name shared by every file of that type
     let has = |c: Column| s.layout.columns.contains(&c);
-    let (created, accessed, ext, attrs) = (has(Column::Created), has(Column::Accessed), has(Column::Ext), has(Column::Attrs));
-    let status = has(Column::Status) && s.in_cloud;
-    let text = |on: bool, f: &dyn Fn() -> String| if on { f().into() } else { SharedString::new() };
+    let ext = has(Column::Ext);
+    let want = [(Column::Modified, rows::MODIFIED), (Column::Created, rows::CREATED), (Column::Accessed, rows::ACCESSED), (Column::Attrs, rows::ATTRS)]
+        .into_iter()
+        .filter(|(c, _)| has(*c))
+        .fold(if has(Column::Status) && s.in_cloud { rows::STATUS } else { 0 }, |w, (_, bit)| w | bit);
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
+    let mut kinds: HashMap<&str, SharedString> = HashMap::new();
+    let mut meta = Vec::with_capacity(view.len());
     let rows: Vec<RowData> = view
         .iter()
         .enumerate()
         .map(|(row, &i)| {
             let e = &entries[i];
+            meta.push(rows::Meta { mtime: e.mtime, ctime: e.ctime, atime: e.atime, attrs: e.attrs, is_dir: e.is_dir });
             RowData {
                 name: e.name.as_str().into(),
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
-                kind: e.type_name.as_str().into(),
-                modified: shell::local_time(e.mtime).into(),
-                created: text(created, &|| shell::local_time(e.ctime)),
-                accessed: text(accessed, &|| shell::local_time(e.atime)),
-                ext: text(ext, &|| e.ext.clone()),
-                attrs: text(attrs, &|| folder::attr_string(e.attrs)),
-                status: text(status, &|| folder::cloud_mark(e.attrs, e.is_dir).to_string()),
+                kind: kinds.entry(e.type_name.as_str()).or_insert_with(|| e.type_name.as_str().into()).clone(),
+                ext: if ext { e.ext.as_str().into() } else { SharedString::new() },
                 icon: image(s, &e.ext, e.is_dir, size),
                 is_dir: e.is_dir,
+                dim: e.attrs & 0x2 != 0, // hidden: drawn dimmed
                 selected: s.sel.is_selected(row),
                 name_w: e.name_w,
                 place: e.place.as_str().into(),
+                ..Default::default()
             }
         })
         .collect();
+    drop(kinds);
     s.view = view;
     s.entries = entries;
-    s.rows.set_vec(rows);
+    s.rows.set(rows, meta, want);
     ui.set_current(if n == 0 { -1 } else { current as i32 });
     ui.set_sort_col(s.layout.sort.col.index());
     ui.set_sort_asc(s.layout.sort.asc);
@@ -521,15 +526,8 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
 
 /// After the selection changed: redraws only the rows whose state changed.
 fn sync_selection(s: &mut State, ui: &MainWindow) {
-    for i in 0..s.rows.row_count() {
-        let on = s.sel.is_selected(i);
-        if let Some(mut r) = s.rows.row_data(i) {
-            if r.selected != on {
-                r.selected = on;
-                s.rows.set_row_data(i, r);
-            }
-        }
-    }
+    let sel = &s.sel;
+    s.rows.set_selected(|i| sel.is_selected(i));
     grid::tiles(s, ui);
     columns::current_changed(s, ui);
     update_status(s, ui);
@@ -604,8 +602,11 @@ fn set_filter(s: &mut State, ui: &MainWindow, text: String, keep: Keep) {
 /// For tests (BURROW_PROBE=<file>): what the window shows, written after every change.
 fn probe(s: &State, ui: &MainWindow) {
     let Ok(file) = std::env::var("BURROW_PROBE") else { return };
-    let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
-    let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
+    let raw = s.rows.raw();
+    let names: Vec<String> = raw.iter().map(|r| r.name.to_string()).collect();
+    let selected: Vec<String> = raw.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
+    let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
+    drop(raw);
     let text = format!(
         "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
@@ -621,7 +622,7 @@ fn probe(s: &State, ui: &MainWindow) {
         ui.get_status(),
         ui.get_status_right(),
         names.join("|"),
-        s.rows.iter().map(|r| r.size.to_string()).collect::<Vec<_>>().join("|"),
+        sizes.join("|"),
         find::probe_lines(s),
         grid::probe_lines(s, ui),
         columns::probe_lines(s, ui),
@@ -802,6 +803,37 @@ fn session_changed(s: &mut State) {
     }
 }
 
+/// The window's place and size (`rs_window`: x, y, width, height in physical px, maximized),
+/// kept when it closes. While maximized, the size it had before is kept.
+fn remember_window(s: &mut State, ui: &MainWindow) {
+    let w = ui.window();
+    let max = w.is_maximized();
+    let mut v: Vec<i64> = s.settings.value("rs_window").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+    if !max || v.len() != 5 {
+        let (p, z) = (w.position(), w.size());
+        v = vec![p.x as i64, p.y as i64, z.width as i64, z.height as i64, 0];
+    }
+    v[4] = max as i64;
+    s.settings.set("rs_window", v);
+}
+
+/// ...and given back before the window shows (a place on a screen no longer there isn't).
+fn restore_window(settings: &Settings, ui: &MainWindow) {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    let Some(v) = settings.value("rs_window").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect::<Vec<_>>()) else { return };
+    let [x, y, w, h, max] = v[..] else { return };
+    if w >= 300 && h >= 200 {
+        ui.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    }
+    let on_screen = unsafe { !MonitorFromPoint(windows_sys::Win32::Foundation::POINT { x: (x + 40) as i32, y: (y + 10) as i32 }, MONITOR_DEFAULTTONULL).is_null() };
+    if on_screen {
+        ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
+    }
+    if max != 0 {
+        ui.window().set_maximized(true);
+    }
+}
+
 fn save_soon(s: &mut State) {
     s.save_timer.start(TimerMode::SingleShot, SAVE_AFTER, || {
         with(|s, _| {
@@ -895,6 +927,7 @@ fn close_tab(i: usize) {
     match after {
         After::Nothing => {}
         After::Quit => {
+            with(remember_window);
             let _ = slint::quit_event_loop();
         }
         After::Show(n) => after_shown(n),
@@ -921,7 +954,7 @@ fn is_filter_text(text: &str, filter_empty: bool) -> bool {
 fn main() {
     shell::init_com();
     let ui = MainWindow::new().expect("can't create the window");
-    let rows = Rc::new(VecModel::<RowData>::default());
+    let rows = Rc::new(rows::Rows::default());
     ui.set_rows(ModelRc::from(rows.clone()));
     let settings = Settings::load();
 
@@ -954,6 +987,8 @@ fn main() {
     let icon_px = (settings.int("icon_size", 16) as i32).clamp(16, 64);
     ui.set_view_mode(start_mode.index());
     ui.set_icon_size(icon_px as f32);
+    shell::set_date_format(&settings.string("date_format"));
+    restore_window(&settings, &ui);
     let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), mode: start_mode, ..Tab::default() }).collect();
     tabs[current] = Tab::default();
     let start = paths[current].clone();
@@ -1208,6 +1243,10 @@ fn main() {
     files::later(menu::accept_drops);
 
     request(start, Keep::default(), false, Undo::None, false);
+    ui.window().on_close_requested(|| {
+        with(remember_window);
+        slint::CloseRequestResponse::HideWindow
+    });
     ui.run().expect("the window closed with an error");
     with(|s, _| {
         s.watcher = None;

@@ -14,6 +14,7 @@ export struct RowData {
     status: string,
     icon: image,
     is-dir: bool,
+    dim: bool,              // hidden
     selected: bool,
     name-w: length,
     place: string,
@@ -1479,7 +1480,7 @@ export component MainWindow inherits Window {
                                     }
                                     Text {
                                         text: r.name;
-                                        color: r.selected ? Theme.seltext : Theme.text;
+                                        color: r.selected ? Theme.seltext : r.dim ? Theme.dim : Theme.text;
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }

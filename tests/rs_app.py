@@ -839,7 +839,7 @@ try:
         check("...and off: your widths come back", p.get("header", "").startswith("modified:140|size:130"), p.get("header"))
 
         header_menu(12)                                                # Save layout for this folder
-        p = wait_probe(lambda p: p["own_layout"] == "1")
+        p = wait_probe(lambda p: p["own_layout"] == "1" and "layout" in p["status"])
         header_menu(6)                                                 # Extension off, here only
         p = wait_probe(lambda p: "ext:" not in p["header"])
         check("a folder can have its own layout", p.get("own_layout") == "1" and "ext:" not in p.get("header", "") and sandbox.lower() in saved().get("folder_layouts", {}), p.get("header"))
@@ -847,8 +847,9 @@ try:
         p = wait_probe(lambda p: p["folder"] == alpha and "ext:" in p["header"])
         check("...other folders keep the shared one", p.get("own_layout") == "0" and p.get("header", "").endswith("|ext:80"), p.get("header"))
         go(hwnd, sandbox)
-        p = wait_probe(lambda p: p["folder"] == sandbox and p["own_layout"] == "1")
-        check("...and it comes back with the folder", "ext:" not in p.get("header", ""), p.get("header"))
+        p = wait_probe(lambda p: p["folder"] == sandbox and p["own_layout"] == "1" and "ext:" not in p["header"])
+        check("...and it comes back with the folder", "ext:" not in p.get("header", "") and p.get("own_layout") == "1",
+              f"{p.get('header')} own={p.get('own_layout')} folder={p.get('folder')} saved={list(saved().get('folder_layouts', {}))} status={p.get('status')}")
         m = header_menu(13)                                            # Use the shared layout here
         p = wait_probe(lambda p: p["own_layout"] == "0")
         check("'Use the shared layout here' undoes it", m.endswith(",layout_here,layout_shared") and p.get("header", "").endswith("|ext:80")
@@ -1013,7 +1014,12 @@ try:
         code = W.DWORD(); k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
         check("still running", code.value == 259, f"(exit code {code.value:#x})")
 
-        # closing saves the session; the next start (no folder given) brings it back
+        # closing saves the session and the window's place; the next start (no folder given)
+        # brings them back
+        r0 = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r0))
+        u32.SetWindowPos(hwnd, None, r0.left + 30, r0.top + 20, r0.right - r0.left - 80, r0.bottom - r0.top - 50, 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE
+        time.sleep(0.3)
+        moved = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(moved))
         u32.PostMessageW(hwnd, 0x0010, 0, 0)                           # WM_CLOSE
         check("closing the window ends the app", k32.WaitForSingleObject(pi.hProcess, 5000) == 0)
         saved = json.load(open(settings_file, encoding="utf-8"))
@@ -1033,6 +1039,9 @@ try:
             time.sleep(0.05)
         p = wait_probe(lambda p: p["folder"] == sandbox)
         check("the next start restores the tabs", p.get("tabs") == f"{sandbox}|{alpha}" and p.get("active") == "0" and p.get("folder") == sandbox, p.get("tabs"))
+        back = W.RECT(); u32.GetWindowRect(h2, ctypes.byref(back))
+        check("...and the window where it was, as big as it was", (back.left, back.top, back.right, back.bottom) == (moved.left, moved.top, moved.right, moved.bottom)
+              and saved.get("rs_window", [0] * 5)[4] == 0, f"{(back.left, back.top, back.right, back.bottom)} vs {(moved.left, moved.top, moved.right, moved.bottom)} {saved.get('rs_window')}")
         ctrl_key(h2, 0x09)
         p = wait_probe(lambda p: p["folder"] == alpha)
         check("...the other tab is read when first shown", p.get("folder") == alpha and p.get("names") == "in alpha.txt", p.get("names"))

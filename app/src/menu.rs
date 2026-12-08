@@ -299,6 +299,7 @@ pub fn chosen(id: SharedString) {
         }),
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
         "quit" => {
+            with(crate::remember_window);
             let _ = slint::quit_event_loop();
         }
         other => {

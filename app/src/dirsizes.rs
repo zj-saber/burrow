@@ -154,10 +154,7 @@ fn apply(s: &mut State, ui: &MainWindow, folder: &str, sizes: &HashMap<String, u
     } else {
         for (row, &i) in s.view.iter().enumerate() {
             if changed.contains(&i) {
-                if let Some(mut r) = s.rows.row_data(row) {
-                    r.size = folder::human_size(s.entries[i].size).into();
-                    s.rows.set_row_data(row, r);
-                }
+                s.rows.set_size(row, folder::human_size(s.entries[i].size).into());
             }
         }
         update_status(s, ui);

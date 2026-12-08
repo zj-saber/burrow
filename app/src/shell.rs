@@ -484,7 +484,55 @@ pub fn os_message(code: u32) -> String {
     if s.is_empty() { format!("Windows error {code}") } else { s }
 }
 
-/// "2026-12-07 16:45" in local time (daylight saving as it was on that date), from Unix seconds.
+/// How dates are written (`date_format`, the Python app's setting: a strftime pattern).
+static DATE_FORMAT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Set once at start; the default is "2026-12-07 16:45".
+pub fn set_date_format(pattern: &str) {
+    let _ = DATE_FORMAT.set(if pattern.is_empty() { "%Y-%m-%d %H:%M".to_string() } else { pattern.to_string() });
+}
+
+/// A strftime pattern filled in (%Y %y %m %d %H %I %M %S %p %b %B %a %A %%; anything else
+/// as written).
+pub fn strftime(pattern: &str, y: u16, mo: u16, d: u16, h: u16, mi: u16, s: u16, weekday: u16) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    let month = MONTHS[(mo.clamp(1, 12) - 1) as usize];
+    let day = DAYS[(weekday % 7) as usize];
+    let mut out = String::with_capacity(20);
+    let mut it = pattern.chars();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('Y') => out += &format!("{y:04}"),
+            Some('y') => out += &format!("{:02}", y % 100),
+            Some('m') => out += &format!("{mo:02}"),
+            Some('d') => out += &format!("{d:02}"),
+            Some('H') => out += &format!("{h:02}"),
+            Some('I') => out += &format!("{:02}", if h % 12 == 0 { 12 } else { h % 12 }),
+            Some('M') => out += &format!("{mi:02}"),
+            Some('S') => out += &format!("{s:02}"),
+            Some('p') => out += if h < 12 { "AM" } else { "PM" },
+            Some('b') => out += &month[..3],
+            Some('B') => out += month,
+            Some('a') => out += &day[..3],
+            Some('A') => out += day,
+            Some('%') => out.push('%'),
+            Some(o) => {
+                out.push('%');
+                out.push(o);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// A date in local time (daylight saving as it was on that date), from Unix seconds, written
+/// as `date_format` says.
 pub fn local_time(unix: f64) -> String {
     use windows_sys::Win32::System::Time::*;
     let ft = (unix * 1e7) as i64 + 116_444_736_000_000_000;
@@ -497,7 +545,8 @@ pub fn local_time(unix: f64) -> String {
         if FileTimeToSystemTime(&ft, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local) == 0 {
             return String::new();
         }
-        format!("{:04}-{:02}-{:02} {:02}:{:02}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute)
+        let pattern = DATE_FORMAT.get().map_or("%Y-%m-%d %H:%M", String::as_str);
+        strftime(pattern, local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond, local.wDayOfWeek)
     }
 }
 
@@ -554,4 +603,20 @@ pub fn app_path(exe: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::strftime;
+
+    #[test]
+    fn the_python_apps_date_formats() {
+        let f = |p: &str| strftime(p, 2026, 3, 7, 15, 4, 9, 6);
+        assert_eq!(f("%Y-%m-%d %H:%M"), "2026-03-07 15:04");
+        assert_eq!(f("%d/%m/%Y %H:%M"), "07/03/2026 15:04");
+        assert_eq!(f("%m/%d/%Y %I:%M %p"), "03/07/2026 03:04 PM");
+        assert_eq!(f("%d %b %Y %H:%M"), "07 Mar 2026 15:04");
+        assert_eq!(f("%Y-%m-%d %H:%M:%S"), "2026-03-07 15:04:09");
+        assert_eq!(strftime("%I %p %a %%%q", 2026, 1, 1, 0, 0, 0, 4), "12 AM Thu %%q");
+    }
 }

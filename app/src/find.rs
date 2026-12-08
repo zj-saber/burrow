@@ -28,6 +28,9 @@ pub struct Find {
     pub searched: bool,
     /// still looking
     pub running: bool,
+    /// the newest search's first matches replace the list (an older search's matches may be
+    /// showing)
+    fresh: bool,
     timer: Timer,
     /// Burrow's own search, to stop it
     search: Option<Arc<Search>>,
@@ -71,6 +74,7 @@ pub fn run() {
             x.cancel();
         }
         s.find.running = true;
+        s.find.fresh = true;
         update_status(s, ui);
         probe(s, ui);
         Some((s.find.token, s.folder.clone(), s.filter.trim().to_string(), s.show_hidden))
@@ -174,11 +178,12 @@ fn found(token: u64, mut entries: Vec<Entry>, done: bool) {
         if token != s.find.token || s.filter.is_empty() {
             return; // typed on, cleared, or went elsewhere
         }
-        let first = !s.find.searched;
+        let first = s.find.fresh || !s.find.searched;
         let keep = if first { Keep::default() } else { keep_now(s, ui) };
         if first {
             s.entries = entries;
             s.find.searched = true;
+            s.find.fresh = false;
         } else {
             s.entries.append(&mut entries);
         }

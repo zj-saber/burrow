@@ -301,9 +301,15 @@ today's Python app use and test them meanwhile.
                operations, search, views) and fix what's missing, wrong or slow. The
                plan changed here (2026-12-08): Burrow is a basic file explorer first, fast,
                with a clean interface; the ideas below come back one at a time after it.
-               To look at first: a 100,000-file folder takes 94 MB (81.6 MB before part
-               10a) because every row's Date created text is made up front; making row
-               texts only for the rows on screen would cut it.
+               Done so far: rows make their dates and marks only when shown, and share one
+               type name per type (100,000 files: 79.6 MB, was 94.1; CPU 266 ms, was 391;
+               selecting no longer copies every row); the window comes back where it was,
+               as big as it was, maximized or not (`rs_window`, physical px; a place on a
+               screen that's gone is ignored); dates follow `date_format` (the Python app's
+               patterns); hidden files are dimmed; typing on after a search's matches came
+               no longer adds the new matches to the old ones (duplicates). Tests: unit
+               tests for the date patterns; `tests\rs_app.py` moves and resizes the window, restarts and
+               finds it there. Still to do: try it day to day.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).
