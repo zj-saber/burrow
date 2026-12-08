@@ -387,8 +387,18 @@ pub fn set_mode(m: Mode) {
         if s.grid.mode == m {
             return;
         }
+        let was = s.grid.mode;
         s.grid.mode = m;
         ui.set_view_mode(m.index());
+        if (was == Mode::Columns) != (m == Mode::Columns) && !s.layout.sort.folders_first {
+            // Columns view keeps folders first; the others sort as the layout says
+            let keep = crate::keep_now(s, ui);
+            let how = crate::layout::sort_now(s);
+            crate::folder::sort(&mut s.entries, how);
+            let current = ui.get_current();
+            crate::show(s, ui, &keep, current);
+        }
+        crate::layout::show_cols(s, ui);
         if s.settings.set("view_mode", m.name()) {
             save_soon(s);
         }

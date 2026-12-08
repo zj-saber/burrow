@@ -272,20 +272,55 @@ today's Python app use and test them meanwhile.
               clicked selected. The columns are read on threads and kept, so they show at
               once when coming back; they scroll so this column and the next stay in view.
               Search results take the whole width. Tests: a unit test for the folders
-              leading here; `testss_app.py` checks the chain, the peek, the preview with
+              leading here; `tests\rs_app.py` checks the chain, the peek, the preview with
               its picture, Right, Left and a click in the peek. Later parts: media and text
               in the preview (Inspector, 11); folder sizes from Everything in the side
               columns; scrolling the columns sideways by hand (they align themselves only).
-       10. [ ] Column layouts, view presets, save view, mixed sorting.
-       11. [ ] Inspector: details, images, text with syntax colors, folder contents,
-               archives, PDF, media, EPUB, RAW; Quick Look; Office previews.
-       12. [ ] Sidebar in full: bookmarks, cloud and network drives, tags, eject, storage
-               pills, collapsing and reordering sections.
-       13. [ ] Split panes and multiple windows.
-       14. [ ] Settings window and themes, window material (Mica/Acrylic), hover highlight.
-       15. [ ] Tools: compare & sync, find duplicates, bulk rename, folders for loose
-               files, folder colors, extract/compress.
-       16. [ ] Windows integration: open folders in Burrow, Win+E, tray, start with
-               Windows, Quick Access mirror; updates; crash log; installer and build.
+       10. [x] Column layouts and mixed sorting:
+          a. [x] Column layouts and mixed sorting. All nine columns (Name, Size, Type, Date
+              modified, created, accessed, Extension, Attributes, Status), in the Python
+              app's settings (`view`, `folder_layouts`, `auto_fit_columns`), so a layout
+              made in either app shows in both; nothing saved gives "Details + Dates". The
+              header: a click sorts (again: the other way), dragging a column's left edge
+              resizes it (the columns sit against the right end; Name takes the rest),
+              dragging a column moves it (a line shows where), a right-click shows its menu:
+              the columns, Folders first, Fit columns to content, Save layout for all
+              folders / for this folder, Use the shared layout here. Sort ▾ has Folders
+              first too (off: folders sort among the files by the column alone; Columns
+              view keeps them first). Every change is kept at once, in the folder's own
+              layout if it has one. Status shows only in synced folders (OneDrive's
+              folders, or any with cloud files in them). Only the columns in the layout get
+              their texts made. Tests: unit tests for reading layouts as the Python app
+              writes them, folder keys, mixed sorting, attributes and cloud marks;
+              `tests\rs_app.py` sorts by header clicks, turns Folders first off and on,
+              shows a column from the menu, resizes and moves columns, fits them, keeps a
+              folder's own layout and goes back to the shared one, and reads it all back
+              from settings.json. Later: cloud folders from Windows' sync roots (sidebar,
+              12); Name dragged elsewhere than first.
+       11. [ ] Core check: use the Rust app as a daily explorer (browse, tabs, file
+               operations, search, views) and fix what's missing, wrong or slow. The
+               plan changed here (2026-12-08): Burrow is a basic file explorer first, fast,
+               with a clean interface; the ideas below come back one at a time after it.
+               To look at first: a 100,000-file folder takes 94 MB (81.6 MB before part
+               10a) because every row's Date created text is made up front; making row
+               texts only for the rows on screen would cut it.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
-9. [ ] **Parity check and release** – every feature in the README works; all tests ported.
+9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
+       then is it released (with your OK).
+10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
+       nothing running), measured before and after (ready time, memory), and left out if
+       it slows anything down:
+       1. [ ] Bookmarks in the sidebar.
+       2. [ ] A small Settings window: theme, hidden files, Everything's switches.
+       3. [ ] Windows integration: open folders in Burrow, Win+E; then tray, start with
+              Windows, Quick Access mirror, updates, crash log, installer.
+       4. [ ] Space to preview: pictures and text first, in a light window of its own;
+              later the rest of the Inspector (syntax colors, archives, PDF, media, EPUB,
+              RAW, Office).
+       5. [ ] Split panes and multiple windows.
+       6. [ ] View presets (built-in and your own) and Save view (a folder's view mode too).
+       7. [ ] Tools, each in its own window, loaded when opened: compare & sync, find
+              duplicates, bulk rename, folders for loose files, folder colors, compress.
+       8. [ ] The sidebar's other sections (cloud, network, tags, eject, storage pills,
+              reordering), tags, cloud folders from Windows' sync roots, themes and
+              window material (Mica/Acrylic).

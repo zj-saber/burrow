@@ -9,6 +9,11 @@ pub struct Entry {
     pub is_dir: bool,
     pub size: u64,
     pub mtime: f64,
+    /// created, last opened (seconds since 1970)
+    pub ctime: f64,
+    pub atime: f64,
+    /// Windows' attribute bits
+    pub attrs: u32,
     pub ext: String,
     pub key: Vec<u8>,
     pub type_name: String,
@@ -37,6 +42,9 @@ impl Entry {
             is_dir,
             size: item.size,
             mtime: item.mtime,
+            ctime: item.ctime,
+            atime: item.atime,
+            attrs: item.attrs,
             name: item.name,
         }
     }
@@ -48,36 +56,127 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The list's columns, in the Python app's order (their indexes are the same in both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Column {
     Name,
     Size,
     Type,
     Modified,
+    Created,
+    Accessed,
+    Ext,
+    Attrs,
+    Status,
 }
 
 impl Column {
-    pub const ALL: [Column; 4] = [Column::Name, Column::Size, Column::Type, Column::Modified];
+    pub const ALL: [Column; 9] = [
+        Column::Name,
+        Column::Size,
+        Column::Type,
+        Column::Modified,
+        Column::Created,
+        Column::Accessed,
+        Column::Ext,
+        Column::Attrs,
+        Column::Status,
+    ];
     pub fn from_index(i: i32) -> Column {
         Self::ALL.get(i as usize).copied().unwrap_or(Column::Name)
     }
     pub fn index(self) -> i32 {
-        Self::ALL.iter().position(|c| *c == self).unwrap_or(0) as i32
+        self as i32
+    }
+    /// Its name in settings.json.
+    pub fn key(self) -> &'static str {
+        ["name", "size", "type", "modified", "created", "accessed", "ext", "attrs", "status"][self as usize]
+    }
+    pub fn from_key(k: &str) -> Option<Column> {
+        Self::ALL.into_iter().find(|c| c.key() == k)
+    }
+    pub fn title(self) -> &'static str {
+        ["Name", "Size", "Type", "Date modified", "Date created", "Date accessed", "Extension", "Attributes", "Status"][self as usize]
+    }
+    pub fn default_width(self) -> i64 {
+        [340, 90, 150, 140, 140, 140, 80, 80, 62][self as usize]
     }
 }
 
-/// Folders first (always on top, whichever way the sort goes), then by the column; ties
-/// broken by natural name order, so the order never depends on how the disk listed them.
-pub fn sort(entries: &mut [Entry], col: Column, ascending: bool) {
+/// How the list is sorted: by a column, either way, folders on top or mixed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sort {
+    pub col: Column,
+    pub asc: bool,
+    pub folders_first: bool,
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Sort { col: Column::Name, asc: true, folders_first: true }
+    }
+}
+
+const PINNED: u32 = 0x80000; // "Always keep on this device"
+const UNPINNED: u32 = 0x100000; // "Free up space"
+const OFFLINE: u32 = 0x1000;
+const RECALL_ON_OPEN: u32 = 0x40000;
+const RECALL_ON_DATA: u32 = 0x400000;
+pub const CLOUD_BITS: u32 = PINNED | UNPINNED | OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA;
+
+/// A synced folder's item: 3 always kept on this device, 1 online only, 2 on this device.
+pub fn cloud_rank(attrs: u32, is_dir: bool) -> u8 {
+    if attrs & PINNED != 0 {
+        3
+    } else if attrs & (RECALL_ON_DATA | OFFLINE | UNPINNED) != 0 || (is_dir && attrs & RECALL_ON_OPEN != 0) {
+        1
+    } else {
+        2
+    }
+}
+
+/// The Status column's mark, like Explorer's: a cloud (online only), a check (on this
+/// device), a solid check (always kept).
+pub fn cloud_mark(attrs: u32, is_dir: bool) -> &'static str {
+    match cloud_rank(attrs, is_dir) {
+        3 => "\u{EC61}",
+        1 => "\u{E753}",
+        _ => "\u{E930}",
+    }
+}
+
+/// The Attributes column: R H S A C E L, and O for online only.
+pub fn attr_string(attrs: u32) -> String {
+    let mut s: String = [(0x1, 'R'), (0x2, 'H'), (0x4, 'S'), (0x20, 'A'), (0x800, 'C'), (0x4000, 'E'), (0x400, 'L')]
+        .into_iter()
+        .filter(|(bit, _)| attrs & bit != 0)
+        .map(|(_, ch)| ch)
+        .collect();
+    if attrs & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA) != 0 {
+        s.push('O');
+    }
+    s
+}
+
+/// By the column, then by natural name order (so the order never depends on how the disk
+/// listed them); folders on top whichever way it goes, unless mixed.
+pub fn sort(entries: &mut [Entry], how: Sort) {
+    let lower = |e: &Entry| e.type_name.to_lowercase();
     entries.sort_by(|a, b| {
-        let by_col = match col {
+        let by_col = match how.col {
             Column::Name => a.key.cmp(&b.key),
             Column::Size => a.size.cmp(&b.size),
-            Column::Type => a.type_name.to_lowercase().cmp(&b.type_name.to_lowercase()),
+            Column::Type => lower(a).cmp(&lower(b)),
             Column::Modified => a.mtime.total_cmp(&b.mtime),
+            Column::Created => a.ctime.total_cmp(&b.ctime),
+            Column::Accessed => a.atime.total_cmp(&b.atime),
+            Column::Ext => a.ext.cmp(&b.ext),
+            Column::Attrs => a.attrs.cmp(&b.attrs),
+            Column::Status => cloud_rank(a.attrs, a.is_dir).cmp(&cloud_rank(b.attrs, b.is_dir)),
         };
-        let by_col = if ascending { by_col } else { by_col.reverse() };
-        b.is_dir.cmp(&a.is_dir).then(by_col).then_with(|| a.key.cmp(&b.key))
+        let by_col = if how.asc { by_col } else { by_col.reverse() };
+        let dirs = if how.folders_first { b.is_dir.cmp(&a.is_dir) } else { std::cmp::Ordering::Equal };
+        dirs.then(by_col).then_with(|| a.key.cmp(&b.key))
     });
 }
 
@@ -230,22 +329,51 @@ mod tests {
     #[test]
     fn folders_first_natural_order() {
         let mut v = vec![e("file10.txt", false, 5, 1.0), e("b", true, 0, 0.0), e("file2.txt", false, 9, 3.0), e("A", true, 0, 2.0)];
-        sort(&mut v, Column::Name, true);
+        sort(&mut v, by(Column::Name, true));
         assert_eq!(names(&v), ["A", "b", "file2.txt", "file10.txt"]);
-        sort(&mut v, Column::Name, false);
+        sort(&mut v, by(Column::Name, false));
         assert_eq!(names(&v), ["b", "A", "file10.txt", "file2.txt"]);
+    }
+
+    fn by(col: Column, asc: bool) -> Sort {
+        Sort { col, asc, folders_first: true }
+    }
+
+    #[test]
+    fn mixed_sorting_puts_folders_among_files() {
+        let mut v = vec![e("b.txt", false, 5, 2.0), e("a", true, 0, 3.0), e("c", true, 0, 1.0)];
+        sort(&mut v, Sort { col: Column::Name, asc: true, folders_first: false });
+        assert_eq!(names(&v), ["a", "b.txt", "c"]);
+        sort(&mut v, Sort { col: Column::Modified, asc: false, folders_first: false });
+        assert_eq!(names(&v), ["a", "b.txt", "c"]);
+        sort(&mut v, Sort { col: Column::Modified, asc: true, folders_first: false });
+        assert_eq!(names(&v), ["c", "b.txt", "a"]);
+        sort(&mut v, by(Column::Modified, true));
+        assert_eq!(names(&v), ["c", "a", "b.txt"]);
+    }
+
+    #[test]
+    fn attributes_and_cloud_marks() {
+        assert_eq!(attr_string(0x21), "RA");
+        assert_eq!(attr_string(0x2 | 0x4 | 0x400000), "HSO");
+        assert_eq!(cloud_rank(0x80000, false), 3);
+        assert_eq!(cloud_rank(0x400000, false), 1);
+        assert_eq!(cloud_rank(0x40000, true), 1);
+        assert_eq!(cloud_rank(0x20, false), 2);
+        assert_eq!(Column::from_key("accessed"), Some(Column::Accessed));
+        assert_eq!(Column::from_index(Column::Status.index()), Column::Status);
     }
 
     #[test]
     fn by_size_date_and_type() {
         let mut v = vec![e("x.txt", false, 300, 1.0), e("y.png", false, 100, 3.0), e("z.txt", false, 100, 2.0), e("d", true, 0, 9.0)];
-        sort(&mut v, Column::Size, true);
+        sort(&mut v, by(Column::Size, true));
         assert_eq!(names(&v), ["d", "y.png", "z.txt", "x.txt"]);
-        sort(&mut v, Column::Size, false);
+        sort(&mut v, by(Column::Size, false));
         assert_eq!(names(&v), ["d", "x.txt", "y.png", "z.txt"]);
-        sort(&mut v, Column::Modified, false);
+        sort(&mut v, by(Column::Modified, false));
         assert_eq!(names(&v), ["d", "y.png", "z.txt", "x.txt"]);
-        sort(&mut v, Column::Type, true);
+        sort(&mut v, by(Column::Type, true));
         assert_eq!(names(&v), ["d", "y.png", "x.txt", "z.txt"]);
     }
 

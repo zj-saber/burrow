@@ -80,13 +80,13 @@ fn key(path: &str) -> String {
 }
 
 /// Reads a folder for a column (on a thread): sorted as the list is, folders first.
-fn list(path: &str, hidden: bool, col: Column, asc: bool) -> Vec<Item> {
+fn list(path: &str, hidden: bool, how: folder::Sort) -> Vec<Item> {
     if path.is_empty() {
         return shell::drives(false).into_iter().map(|d| Item { name: d.label, is_dir: true, ext: String::new(), size: 0, path: d.path }).collect();
     }
     let Ok(items) = listing::list_dir(path, hidden) else { return vec![] };
     let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| shell::KINDS.type_name(ext, dir))).collect();
-    folder::sort(&mut entries, col, asc);
+    folder::sort(&mut entries, folder::Sort { folders_first: true, ..how });
     entries.into_iter().map(|e| Item { size: e.size, path: String::new(), name: e.name, is_dir: e.is_dir, ext: e.ext }).collect()
 }
 
@@ -125,10 +125,10 @@ pub fn update(s: &mut State, ui: &MainWindow) {
         show_chain(s);
     }
     if !todo.is_empty() {
-        let (hidden, col, asc) = (s.show_hidden, s.sort_col, s.sort_asc);
+        let (hidden, how) = (s.show_hidden, s.layout.sort);
         std::thread::spawn(move || {
             shell::init_com();
-            let read: Vec<(String, Vec<Item>)> = todo.into_iter().map(|p| (key(&p), list(&p, hidden, col, asc))).collect();
+            let read: Vec<(String, Vec<Item>)> = todo.into_iter().map(|p| (key(&p), list(&p, hidden, how))).collect();
             let _ = slint::invoke_from_event_loop(move || {
                 with(|s, ui| {
                     for (k, v) in read {
@@ -209,10 +209,10 @@ fn peek_now(s: &mut State, ui: &MainWindow) {
             s.columns.peek.set_vec(vec![]);
             ui.set_peek_shown(true);
         }
-        let (hidden, col, asc) = (s.show_hidden, s.sort_col, s.sort_asc);
+        let (hidden, how) = (s.show_hidden, s.layout.sort);
         std::thread::spawn(move || {
             shell::init_com();
-            let items = list(&path, hidden, col, asc);
+            let items = list(&path, hidden, how);
             let _ = slint::invoke_from_event_loop(move || {
                 with(|s, ui| {
                     s.columns.listings.insert(key(&path), Arc::new(items.clone()));

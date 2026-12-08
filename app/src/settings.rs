@@ -49,6 +49,11 @@ impl Settings {
         self.data.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
     }
 
+    /// A setting as it is in the file (layouts, presets: whole JSON objects).
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        self.data.get(key)
+    }
+
     pub fn strings(&self, key: &str) -> Vec<String> {
         match self.data.get(key) {
             Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),

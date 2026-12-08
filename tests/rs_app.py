@@ -743,7 +743,7 @@ try:
         s = scale(hwnd)
         click(hwnd, int(SORT_X * s), int(BAR_Y * s))
         p = wait_probe(lambda p: p["menu"] != "")
-        check("the toolbar's Sort button opens its menu", p.get("menu") == "sort_0*,sort_3,sort_2,sort_1,|,sort_asc*,sort_desc", p.get("menu"))
+        check("the toolbar's Sort button opens its menu", p.get("menu") == "sort_0*,sort_3,sort_2,sort_1,|,sort_asc*,sort_desc,|,folders_first*", p.get("menu"))
         for _ in range(4):
             key(hwnd, 0x28)                                            # Name, Date, Type, Size
         key(hwnd, 0x0D)
@@ -753,6 +753,110 @@ try:
         check("...and sorts by what's chosen", p.get("menu", "").startswith("sort_0,sort_3,sort_2,sort_1*,"), p.get("menu"))
         key(hwnd, 0x28); key(hwnd, 0x0D)                               # back to Name
         p = wait_probe(lambda p: p["menu"] == "")
+
+        # the column headers: the shared layout, sorting, mixed, their menu, resizing, moving,
+        # a folder's own layout
+        HDR_Y = int((LIST_Y - 14) * s)
+
+        def edges(p):
+            """column -> (left, right) in the header, logical px (the columns after Name sit
+            against the right end)."""
+            cols = [c.split(":") for c in p.get("header", "").split("|") if c]
+            x = 1200 - 4 - sum(float(w) for _, w in cols)
+            out = {}
+            for k, w in cols:
+                out[k] = (x, x + float(w))
+                x += float(w)
+            return out
+
+        def header_menu(downs):
+            right_click(hwnd, int((LIST_X + 40) * s), HDR_Y)
+            m = wait_probe(lambda p: p["menu"] != "").get("menu", "")
+            for _ in range(downs):
+                key(hwnd, 0x28)
+            key(hwnd, 0x0D)
+            wait_probe(lambda p: p["menu"] == "")
+            return m
+
+        def saved():
+            time.sleep(1.2)                                            # written a moment after a change
+            return json.load(open(settings_file, encoding="utf-8"))
+
+        p = probe()
+        check("the header has the shared layout, Details + Dates (Status only in synced folders)", p.get("header") == "size:90|type:150|created:140|modified:140", p.get("header"))
+        e = edges(p)
+        click(hwnd, int((e["modified"][0] + 40) * s), HDR_Y)
+        p = wait_probe(lambda p: p["sort"] == "modified")
+        click(hwnd, int((e["modified"][0] + 40) * s), HDR_Y)
+        p = wait_probe(lambda p: p["sort"] == "modified desc")
+        check("a click on a header sorts by it, another the other way", p.get("sort") == "modified desc", p.get("sort"))
+        click(hwnd, int((LIST_X + 40) * s), HDR_Y)
+        p = wait_probe(lambda p: p["sort"] == "name")
+        click(hwnd, int(SORT_X * s), int(BAR_Y * s))
+        wait_probe(lambda p: p["menu"] != "")
+        for _ in range(7):
+            key(hwnd, 0x28)                                            # ... Ascending, Descending, Folders first
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["folders_first"] == "0")
+        click(hwnd, int((LIST_X + 40) * s), HDR_Y)                     # Name, the other way
+        p = wait_probe(lambda p: p["sort"] == "name desc")
+        n = names_of(p)
+        check("Folders first off: folders sort in among the files", n[:2] == ["report10.pdf", "report2.pdf"] and n[-1] == "alpha"
+              and n.index("notes.txt") < n.index("Gamma 10"), "|".join(n))
+        v = saved().get("view", {})
+        check("...kept in the shared layout", v.get("folders_first") is False and v.get("sort_desc") is True, str(v))
+        click(hwnd, int((LIST_X + 40) * s), HDR_Y)
+        p = wait_probe(lambda p: p["sort"] == "name")
+        click(hwnd, int(SORT_X * s), int(BAR_Y * s))
+        wait_probe(lambda p: p["menu"] != "")
+        for _ in range(7):
+            key(hwnd, 0x28)
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["folders_first"] == "1")
+        check("...and on again: folders on top", names_of(p)[:2] == ["alpha", "beta"], "|".join(names_of(p)))
+
+        m = header_menu(6)                                             # Size, Type, ... Extension
+        check("a right-click on the header shows its menu", m == "!col_name*,col_size*,col_type*,col_modified*,col_created*,col_accessed,col_ext,col_attrs,col_status*,|,folders_first*,fit_columns,|,layout_all,layout_here", m)
+        p = wait_probe(lambda p: p["header"].endswith("|ext:80"))
+        check("...and a column ticked there shows", p.get("header", "").endswith("|ext:80"), p.get("header"))
+
+        e = edges(p)
+        x0 = int((e["size"][0] + 1) * s)
+        drag(hwnd, x0, HDR_Y, x0 - int(40 * s), HDR_Y)
+        p = wait_probe(lambda p: p["header"].startswith("size:130|"))
+        check("dragging a column's edge makes it wider", p.get("header", "").startswith("size:130|") and p.get("sort") == "name", f"{p.get('header')} {p.get('sort')}")
+        e = edges(p)
+        drag(hwnd, int((e["modified"][0] + 60) * s), HDR_Y, int((e["size"][0] + 10) * s), HDR_Y)
+        p = wait_probe(lambda p: p["header"].startswith("modified:"))
+        check("dragging a column moves it", p.get("header") == "modified:140|size:130|type:150|created:140|ext:80" and p.get("col_drop") == "false", p.get("header"))
+        check("...all of it kept for every folder", saved().get("view", {}).get("columns") == ["name", "status", "modified", "size", "type", "created", "ext"], str(saved().get("view", {}).get("columns")))
+
+        header_menu(10)                                                # Fit columns to content
+        p = wait_probe(lambda p: not p["header"].startswith("modified:140|size:130"))
+        check("Fit columns to content: each as wide as its widest item", not p.get("header", "").startswith("modified:140|size:130"), p.get("header"))
+        header_menu(10)
+        p = wait_probe(lambda p: p["header"].startswith("modified:140|size:130"))
+        check("...and off: your widths come back", p.get("header", "").startswith("modified:140|size:130"), p.get("header"))
+
+        header_menu(12)                                                # Save layout for this folder
+        p = wait_probe(lambda p: p["own_layout"] == "1")
+        header_menu(6)                                                 # Extension off, here only
+        p = wait_probe(lambda p: "ext:" not in p["header"])
+        check("a folder can have its own layout", p.get("own_layout") == "1" and "ext:" not in p.get("header", "") and sandbox.lower() in saved().get("folder_layouts", {}), p.get("header"))
+        go(hwnd, alpha)
+        p = wait_probe(lambda p: p["folder"] == alpha and "ext:" in p["header"])
+        check("...other folders keep the shared one", p.get("own_layout") == "0" and p.get("header", "").endswith("|ext:80"), p.get("header"))
+        go(hwnd, sandbox)
+        p = wait_probe(lambda p: p["folder"] == sandbox and p["own_layout"] == "1")
+        check("...and it comes back with the folder", "ext:" not in p.get("header", ""), p.get("header"))
+        m = header_menu(13)                                            # Use the shared layout here
+        p = wait_probe(lambda p: p["own_layout"] == "0")
+        check("'Use the shared layout here' undoes it", m.endswith(",layout_here,layout_shared") and p.get("header", "").endswith("|ext:80")
+              and sandbox.lower() not in saved().get("folder_layouts", {}), p.get("header"))
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_header.png"))
+        header_menu(6)                                                 # Extension off again
+        p = wait_probe(lambda p: "ext:" not in p["header"] and "layout" not in p["status"], 8)   # (and the message gone)
+        check("...sorted by name, folders first, all along", p.get("sort") == "name" and p.get("folders_first") == "1", f"{p.get('sort')} {p.get('folders_first')}")
 
         # ☰: the menus, one submenu deep
         r = W.RECT(); u32.GetClientRect(hwnd, ctypes.byref(r))

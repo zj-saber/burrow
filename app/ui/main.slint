@@ -7,11 +7,27 @@ export struct RowData {
     size: string,
     kind: string,
     modified: string,
+    created: string,
+    accessed: string,
+    ext: string,
+    attrs: string,
+    status: string,
     icon: image,
     is-dir: bool,
     selected: bool,
     name-w: length,
     place: string,
+}
+
+// One of the list's columns after Name, as the layout has it: `key` is its index in the
+// Python app's order (1 size, 2 type, 3 modified, 4 created, 5 accessed, 6 ext, 7 attrs,
+// 8 status).
+export struct ColInfo {
+    key: int,
+    title: string,
+    w: length,
+    right: bool,
+    icons: bool,
 }
 
 // A picture in Thumbnails or River (only the ones on screen, and a little around them):
@@ -558,14 +574,23 @@ component SectionTitle inherits Rectangle {
 component Cell inherits HorizontalLayout {
     in property <string> text;
     in property <bool> right;
+    in property <bool> icons;         // the Status column's marks
     padding-left: 8px;
     padding-right: 8px;
-    Text {
+    if !icons: Text {
         text: root.text;
         color: Theme.dim;
         horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if icons: Text {
+        text: root.text;
+        font-family: Theme.icons;
+        font-size: 12px;
+        color: root.text == "\u{E753}" ? Theme.dim : #3ba55c;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 
@@ -575,8 +600,18 @@ component HeaderCell inherits Rectangle {
     in property <int> sort-col;
     in property <bool> sort-asc;
     in property <bool> right;
+    in property <bool> movable;       // can be dragged elsewhere; its left edge resizes it
     callback clicked(int);
-    background: touch.has-hover ? Theme.hover : transparent;
+    callback menu(length, length);    // a right-click (window coordinates)
+    callback resized(length);         // its left edge dragged: the new width
+    callback resize-done();
+    callback dragged(length);         // being moved: where (x in the header row)
+    callback dropped(length);
+    property <bool> dragging;
+    property <bool> armed;            // pressed here (a release here is then a click)
+    property <length> start-w;
+    property <length> press-x;
+    background: touch.has-hover || dragging ? Theme.hover : transparent;
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
@@ -597,7 +632,40 @@ component HeaderCell inherits Rectangle {
         }
     }
     touch := TouchArea {
-        clicked => { root.clicked(index); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.armed = true; }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                if root.dragging {
+                    root.dragging = false;
+                    root.dropped(root.x + self.mouse-x);
+                } else if root.armed && self.mouse-x >= 0 && self.mouse-x < self.width && self.mouse-y >= 0 && self.mouse-y < self.height {
+                    root.clicked(index);
+                }
+                root.armed = false;
+            }
+        }
+        moved => {
+            if root.movable && self.pressed && abs(self.mouse-x - self.pressed-x) > 6px { root.dragging = true; }
+            if root.dragging { root.dragged(root.x + self.mouse-x); }
+        }
+    }
+    if movable: TouchArea {
+        x: -3px;
+        width: 7px;
+        mouse-cursor: col-resize;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.start-w = root.width;
+                root.press-x = self.absolute-position.x + self.mouse-x;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.resize-done(); }
+        }
+        moved => {
+            if self.pressed { root.resized(root.start-w - (self.absolute-position.x + self.mouse-x - root.press-x)); }
+        }
     }
 }
 
@@ -704,9 +772,14 @@ export component MainWindow inherits Window {
     in-out property <length> grid-y <=> grid.content-y;
     out property <length> grid-vw: grid.visible-width;
     out property <length> grid-vh: grid.visible-height;
-    property <length> w-size: in-columns ? 0px : 90px;
-    property <length> w-kind: in-columns ? 0px : 170px;
-    property <length> w-date: in-columns ? 0px : 140px;
+    // the list's columns after Name (none outside the list view), and their widths added up
+    in property <[ColInfo]> list-cols;
+    in property <length> cols-w;
+    in property <length> col-drop-x: -1px;    // a column being moved: where it would go
+    callback col-resize(int, length);
+    callback col-resize-done();
+    callback col-drag(int, length, length);   // column, x in the header, the header's width
+    callback col-drop(int, length, length);
 
     callback go(string);
     callback go-typed(string);              // an address typed (or picked from the suggestions)
@@ -936,7 +1009,7 @@ export component MainWindow inherits Window {
     }
 
     // ----- the mouse over the list
-    property <length> name-col-w: list.visible-width - 8px - w-size - w-kind - w-date;
+    property <length> name-col-w: list.visible-width - 8px - cols-w;
     property <int> hover-row: mouse.has-hover && !dragging ? item-at(mouse.mouse-x, mouse.mouse-y) : -1;
     // how far the list (or the tiles) is scrolled: 0 or less
     property <length> scroll-y: tiled ? grid.content-y : list.content-y;
@@ -1204,15 +1277,31 @@ export component MainWindow inherits Window {
             Rectangle { height: 1px; background: Theme.border; }
 
             // column headers
-            if root.view-mode == 0: Rectangle {
+            if root.view-mode == 0: header := Rectangle {
                 height: 28px;
+                clip: true;
                 HorizontalLayout {
                     padding-left: 4px;
                     padding-right: 4px;
-                    HeaderCell { title: "Name"; index: 0; sort-col: root.sort-col; sort-asc: root.sort-asc; horizontal-stretch: 1; clicked(i) => { root.sort-by(i); } }
-                    HeaderCell { title: "Size"; index: 1; sort-col: root.sort-col; sort-asc: root.sort-asc; right: true; width: w-size; clicked(i) => { root.sort-by(i); } }
-                    HeaderCell { title: "Type"; index: 2; sort-col: root.sort-col; sort-asc: root.sort-asc; width: w-kind; clicked(i) => { root.sort-by(i); } }
-                    HeaderCell { title: "Date modified"; index: 3; sort-col: root.sort-col; sort-asc: root.sort-asc; width: w-date; clicked(i) => { root.sort-by(i); } }
+                    HeaderCell {
+                        title: "Name"; index: 0; sort-col: root.sort-col; sort-asc: root.sort-asc; horizontal-stretch: 1; min-width: 80px;
+                        clicked(i) => { root.sort-by(i); }
+                        menu(x, y) => { root.bar-menu("header", x, y); }
+                    }
+                    for c[ci] in root.list-cols: HeaderCell {
+                        title: c.title; index: c.key; sort-col: root.sort-col; sort-asc: root.sort-asc; right: c.right; width: c.w; movable: true;
+                        clicked(i) => { root.sort-by(i); }
+                        menu(x, y) => { root.bar-menu("header", x, y); }
+                        resized(w) => { root.col-resize(ci, w); }
+                        resize-done => { root.col-resize-done(); }
+                        dragged(x) => { root.col-drag(ci, x, header.width); }
+                        dropped(x) => { root.col-drop(ci, x, header.width); }
+                    }
+                }
+                if root.col-drop-x >= 0: Rectangle {
+                    x: root.col-drop-x - 1px;
+                    width: 2px;
+                    background: Theme.accent;
                 }
             }
 
@@ -1403,9 +1492,13 @@ export component MainWindow inherits Window {
                                         horizontal-stretch: 1;
                                     }
                                 }
-                                if !in-columns: Cell { width: w-size; text: r.size; right: true; }
-                                if !in-columns: Cell { width: w-kind; text: r.kind; }
-                                if !in-columns: Cell { width: w-date; text: r.modified; }
+                                for c in root.list-cols: Cell {
+                                    width: c.w;
+                                    right: c.right;
+                                    icons: c.icons;
+                                    text: c.key == 1 ? r.size : c.key == 2 ? r.kind : c.key == 3 ? r.modified : c.key == 4 ? r.created
+                                        : c.key == 5 ? r.accessed : c.key == 6 ? r.ext : c.key == 7 ? r.attrs : r.status;
+                                }
                                 // columns view: a small size at the row's end
                                 if in-columns && r.size != "": Text {
                                     text: r.size;

@@ -186,8 +186,8 @@ fn found(token: u64, mut entries: Vec<Entry>, done: bool) {
             s.find.running = false;
             s.find.search = None;
         }
-        let (c, a) = (s.sort_col, s.sort_asc);
-        folder::sort(&mut s.entries, c, a);
+        let how = crate::layout::sort_now(s);
+        folder::sort(&mut s.entries, how);
         let current = if first { 0 } else { ui.get_current() };
         show(s, ui, &keep, current);
         if first {

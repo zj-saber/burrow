@@ -283,9 +283,14 @@ pub fn chosen(id: SharedString) {
             sync_selection(s, ui);
         }),
         "home" => request(shell::home(), Keep::default(), true, Undo::None, false),
-        "sort_0" | "sort_1" | "sort_2" | "sort_3" => chrome::sort(Some(Column::from_index(id[5..].parse().unwrap_or(0))), None),
-        "sort_asc" => chrome::sort(None, Some(true)),
-        "sort_desc" => chrome::sort(None, Some(false)),
+        "sort_0" | "sort_1" | "sort_2" | "sort_3" => crate::layout::sort(Some(Column::from_index(id[5..].parse().unwrap_or(0))), None),
+        "sort_asc" => crate::layout::sort(None, Some(true)),
+        "sort_desc" => crate::layout::sort(None, Some(false)),
+        "folders_first" => crate::layout::toggle_folders_first(),
+        "fit_columns" => crate::layout::toggle_fit(),
+        "layout_all" => crate::layout::keep_for(true),
+        "layout_here" => crate::layout::keep_for(false),
+        "layout_shared" => crate::layout::use_shared(),
         "toolbar" => chrome::toggle_bar(false),
         "menubar" => chrome::toggle_bar(true),
         "sidebar" => with(|s, ui| {
@@ -297,7 +302,9 @@ pub fn chosen(id: SharedString) {
             let _ = slint::quit_event_loop();
         }
         other => {
-            if let Some(path) = other.strip_prefix("go:") {
+            if let Some(c) = other.strip_prefix("col_").and_then(Column::from_key) {
+                crate::layout::toggle_column(c);
+            } else if let Some(path) = other.strip_prefix("go:") {
                 request(path.to_string(), Keep::default(), true, Undo::None, false);
                 return;
             }

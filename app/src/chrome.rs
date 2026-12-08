@@ -214,7 +214,8 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             on(item("paste_builtin", "Paste with built-in copier", ""), ok),
         ]
     };
-    let sort_col = s.sort_col.index();
+    let sort_col = s.layout.sort.col.index();
+    let columns_view = s.grid.mode == crate::grid::Mode::Columns;
     match kind {
         "new" => vec![item("new_folder", "New folder", "Ctrl+Shift+N"), item("new_file", "New text file", "")],
         "sort" => {
@@ -222,7 +223,29 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
                 .into_iter()
                 .map(|(c, t)| check(item(&format!("sort_{c}"), t, ""), sort_col == c))
                 .collect();
-            v.extend([sep(), check(item("sort_asc", "Ascending", ""), s.sort_asc), check(item("sort_desc", "Descending", ""), !s.sort_asc)]);
+            let asc = s.layout.sort.asc;
+            v.extend([sep(), check(item("sort_asc", "Ascending", ""), asc), check(item("sort_desc", "Descending", ""), !asc)]);
+            // Columns view keeps folders first (as Windows orders its columns)
+            v.extend([sep(), on(check(item("folders_first", "Folders first", ""), s.layout.sort.folders_first || columns_view), !columns_view)]);
+            v
+        }
+        // a right-click on the list's column headers
+        "header" => {
+            let mut v: Vec<MenuItem> = Column::ALL
+                .into_iter()
+                .map(|c| on(check(item(&format!("col_{}", c.key()), c.title(), ""), s.layout.columns.contains(&c)), c != Column::Name))
+                .collect();
+            v.extend([
+                sep(),
+                check(item("folders_first", "Folders first", ""), s.layout.sort.folders_first),
+                check(item("fit_columns", "Fit columns to content", ""), s.settings.bool("auto_fit_columns", false)),
+                sep(),
+                item("layout_all", "Save layout for all folders", ""),
+                item("layout_here", "Save layout for this folder", ""),
+            ]);
+            if s.own_layout {
+                v.push(item("layout_shared", "Use the shared layout here", ""));
+            }
             v
         }
         "view" => {
@@ -286,24 +309,6 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
         "crumbs" => s.chrome.crumbs[..s.chrome.folded].iter().map(|(l, p, _)| item(&format!("go:{p}"), l, "")).collect(),
         _ => vec![],
     }
-}
-
-/// Sorting chosen in the Sort menu: a column (its own direction kept), or a direction.
-pub fn sort(col: Option<Column>, asc: Option<bool>) {
-    with(|s, ui| {
-        let keep = keep_now(s, ui);
-        if let Some(c) = col {
-            s.sort_col = c;
-        }
-        if let Some(a) = asc {
-            s.sort_asc = a;
-        }
-        let (c, a) = (s.sort_col, s.sort_asc);
-        folder::sort(&mut s.entries, c, a);
-        show(s, ui, &keep, 0);
-        ui.invoke_show_row(ui.get_current());
-        probe(s, ui);
-    })
 }
 
 /// The toolbar or the menu bar shown or hidden (kept in settings.json, as the Python app does).

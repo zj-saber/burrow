@@ -18,6 +18,7 @@ mod files;
 mod find;
 mod folder;
 mod grid;
+mod layout;
 mod imgsize;
 mod menu;
 mod selection;
@@ -122,8 +123,15 @@ struct State {
     rows: Rc<VecModel<RowData>>,
     images: HashMap<String, slint::Image>,
     history: History,
-    sort_col: Column,
-    sort_asc: bool,
+    /// the open folder's column layout (its own, or the shared one) and its sort
+    layout: layout::Layout,
+    own_layout: bool,
+    /// a synced folder: the Status column shows
+    in_cloud: bool,
+    /// "Fit columns to content": the widths fitted to this folder
+    fit: HashMap<Column, f32>,
+    /// the header's columns after Name
+    cols: Rc<VecModel<ColInfo>>,
     show_hidden: bool,
     space: Option<(u64, u64)>,
     message: Option<String>,
@@ -165,13 +173,13 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
 
 /// Reads a folder (on a background thread). Type names, icons and name widths are worked out
 /// here too, so the window thread only copies what it's given.
-fn load(path: &str, show_hidden: bool, col: Column, asc: bool) -> Loaded {
+fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
     match listing::list_dir(path, show_hidden) {
         Ok(items) => {
             let kinds = &shell::KINDS;
             let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| kinds.type_name(ext, dir))).collect();
             prepare(&mut entries);
-            folder::sort(&mut entries, col, asc);
+            folder::sort(&mut entries, how);
             Loaded::Folder(entries, shell::disk_space(path))
         }
         Err(e) => {
@@ -206,7 +214,7 @@ fn prepare(entries: &mut [Entry]) {
 
 /// Asks for a folder; the answer arrives in `loaded`.
 fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
-    let (generation, hidden, col, asc) = with(|s, ui| {
+    let (generation, hidden, how) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;
         if !refresh {
@@ -223,11 +231,15 @@ fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
             });
         }
         s.pending = Some(Pending { path: path.clone(), keep, record, undo, refresh });
-        (generation, s.show_hidden, s.sort_col, s.sort_asc)
+        // sorted as that folder's layout says
+        let (lay, _) = layout::for_folder(&s.settings, &path);
+        let mut how = lay.sort;
+        how.folders_first |= s.grid.mode == grid::Mode::Columns;
+        (generation, s.show_hidden, how)
     });
     std::thread::spawn(move || {
         shell::init_com();
-        let result = load(&path, hidden, col, asc);
+        let result = load(&path, hidden, how);
         let _ = slint::invoke_from_event_loop(move || loaded(generation, result));
     });
 }
@@ -278,6 +290,7 @@ fn loaded(generation: u64, result: Loaded) {
                 }
                 s.folder = p.path.clone();
                 s.entries = entries;
+                layout::adopt(s, &p.path);
                 if s.settings.bool("everything_sizes", true) {
                     dirsizes::request(p.path.clone());
                 }
@@ -461,6 +474,12 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
         s.sel.only(current);
     }
     let size = shell::IconSize::for_px(s.grid.icon_px);
+    s.in_cloud = layout::synced(s);
+    // only the columns in the layout get their texts
+    let has = |c: Column| s.layout.columns.contains(&c);
+    let (created, accessed, ext, attrs) = (has(Column::Created), has(Column::Accessed), has(Column::Ext), has(Column::Attrs));
+    let status = has(Column::Status) && s.in_cloud;
+    let text = |on: bool, f: &dyn Fn() -> String| if on { f().into() } else { SharedString::new() };
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
     let rows: Vec<RowData> = view
@@ -473,6 +492,11 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 kind: e.type_name.as_str().into(),
                 modified: shell::local_time(e.mtime).into(),
+                created: text(created, &|| shell::local_time(e.ctime)),
+                accessed: text(accessed, &|| shell::local_time(e.atime)),
+                ext: text(ext, &|| e.ext.clone()),
+                attrs: text(attrs, &|| folder::attr_string(e.attrs)),
+                status: text(status, &|| folder::cloud_mark(e.attrs, e.is_dir).to_string()),
                 icon: image(s, &e.ext, e.is_dir, size),
                 is_dir: e.is_dir,
                 selected: s.sel.is_selected(row),
@@ -485,8 +509,10 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     s.entries = entries;
     s.rows.set_vec(rows);
     ui.set_current(if n == 0 { -1 } else { current as i32 });
-    ui.set_sort_col(s.sort_col.index());
-    ui.set_sort_asc(s.sort_asc);
+    ui.set_sort_col(s.layout.sort.col.index());
+    ui.set_sort_asc(s.layout.sort.asc);
+    layout::fit(s);
+    layout::show_cols(s, ui);
     update_status(s, ui);
     files::after_show(s, ui);
     grid::layout(s, ui);
@@ -581,7 +607,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -599,6 +625,7 @@ fn probe(s: &State, ui: &MainWindow) {
         find::probe_lines(s),
         grid::probe_lines(s, ui),
         columns::probe_lines(s, ui),
+        layout::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
         menu_line(ui),
@@ -727,6 +754,11 @@ fn unstash(s: &mut State, ui: &MainWindow) -> Shown {
     s.space = t.space;
     s.grid.mode = t.mode;
     ui.set_view_mode(t.mode.index());
+    // the folder's layout now (another tab may have changed the shared one)
+    let f = s.folder.clone();
+    layout::adopt(s, &f);
+    let how = layout::sort_now(s);
+    folder::sort(&mut s.entries, how);
     ui.set_active_tab(s.active as i32);
     ui.set_filter(s.filter.as_str().into());
     show_chrome(s, ui);
@@ -936,8 +968,11 @@ fn main() {
             rows,
             images: HashMap::new(),
             history: History::default(),
-            sort_col: Column::Name,
-            sort_asc: true,
+            layout: layout::Layout::from_json(settings.value("view")),
+            own_layout: false,
+            in_cloud: false,
+            fit: HashMap::new(),
+            cols: Rc::new(VecModel::default()),
             show_hidden: settings.bool("show_hidden", false),
             space: None,
             message: None,
@@ -963,6 +998,7 @@ fn main() {
 
     with(|s, ui| {
         ui.set_tiles(ModelRc::from(s.grid.tiles.clone()));
+        ui.set_list_cols(ModelRc::from(s.cols.clone()));
         columns::attach(s, ui);
     });
     thumbs::on_arrival(grid::arrived);
@@ -1028,23 +1064,7 @@ fn main() {
     ui.on_refresh(refresh);
     ui.on_toggle_hidden(toggle_hidden);
     ui.on_activate(activate);
-    ui.on_sort_by(|i| {
-        with(|s, ui| {
-            let keep = keep_now(s, ui);
-            let col = Column::from_index(i);
-            if s.sort_col == col {
-                s.sort_asc = !s.sort_asc;
-            } else {
-                s.sort_col = col;
-                s.sort_asc = true;
-            }
-            let (c, a) = (s.sort_col, s.sort_asc);
-            folder::sort(&mut s.entries, c, a);
-            show(s, ui, &keep, 0);
-            ui.invoke_show_row(ui.get_current());
-            probe(s, ui);
-        })
-    });
+    ui.on_sort_by(layout::sort_by);
 
     // selection
     ui.on_click(|row, ctrl, shift| {
@@ -1178,6 +1198,10 @@ fn main() {
     ui.on_grid_changed(grid::changed);
     ui.on_grid_key(grid::key);
     ui.on_box_rect(grid::box_rect);
+    ui.on_col_resize(layout::resize);
+    ui.on_col_resize_done(layout::resize_done);
+    ui.on_col_drag(layout::drag);
+    ui.on_col_drop(layout::dropped);
     ui.on_column_clicked(columns::clicked);
     menu::warm_up();
     // the window exists once the event loop runs

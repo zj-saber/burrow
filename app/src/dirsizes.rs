@@ -145,10 +145,10 @@ fn apply(s: &mut State, ui: &MainWindow, folder: &str, sizes: &HashMap<String, u
     if changed.is_empty() {
         return;
     }
-    if s.sort_col == Column::Size {
+    if s.layout.sort.col == Column::Size {
         let keep = keep_now(s, ui);
-        let (c, a) = (s.sort_col, s.sort_asc);
-        folder::sort(&mut s.entries, c, a);
+        let how = crate::layout::sort_now(s);
+        folder::sort(&mut s.entries, how);
         let current = ui.get_current();
         show(s, ui, &keep, current);
     } else {
