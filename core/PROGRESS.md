@@ -52,7 +52,21 @@ today's Python app use and test them meanwhile.
        folders), and copy/move totals use it. Same as a plain count (tests/rust_sizes.py);
        C:\Windows 5.1 s → 0.86 s, home folder 4.1 s → 1.3 s. Left out on purpose: sizes for
        every subfolder in the list without Everything (would walk whole drives).
-5. [ ] **Thumbnails** – decode and shrink pictures.
+5. [x] **Thumbnails** – JPEGs: `core/src/jpeg.rs` (jpeg-decoder crate, no rayon; scaled
+       IDCT so a 12 MP photo decodes straight to 500×375; EXIF orientation applied; refuses
+       CMYK/16-bit, non-sRGB ICC profiles, damaged files). `thumbs.fast_jpeg` uses it for
+       local JPEGs that aren't cloud-only; everything else still goes to Windows. Matches
+       Windows' thumbnails within 1/255 (tests/rust_jpeg.py, all 8 orientations). 30 ms each
+       vs Windows 87 ms for photos it hasn't seen; 7 ms slower than Windows' cache (23 ms)
+       for ones it has – asking the cache first costs 17 ms on a miss, so not done. Faster
+       still would need a SIMD decoder (libjpeg-turbo / zune-jpeg with scaling). Measured first (60 photos, 4000×3000 JPEG): thumbnails come from
+       Windows' shell (IShellItemImageFactory, raw.shell_thumbnail): 76 ms each the first
+       time (Windows decodes), 21 ms from its cache (a 768×576 bitmap for a 320 px request;
+       256 px is slower, 35 ms, as that cache size isn't filled). ~95% of the time is inside
+       Windows; Python adds ~2 ms. So moving the same call to Rust gains nothing now; the
+       Rust app will make that call directly anyway. The only real gain: decoding JPEGs
+       ourselves with IDCT downscaling for the first view (needs a JPEG crate, EXIF
+       rotation and color profiles) – undecided.
 6. [ ] **Measure** – side-by-side timings against File Pilot.
 7. [ ] **Choose the interface toolkit** – e.g. native Win32 (windows-rs), Slint, egui, or Qt
        from Rust; a small prototype window of each candidate before deciding.

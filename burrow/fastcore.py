@@ -19,7 +19,7 @@ import struct
 import threading
 import time
 
-ABI = 4                                  # must match core/src/lib.rs
+ABI = 5                                  # must match core/src/lib.rs
 DLL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native", "burrow_core.dll")
 
 _lock = threading.Lock()
@@ -64,6 +64,10 @@ class Core:
         dll.burrow_core_size_poll.argtypes = [ctypes.c_uint64, u64p, u64p, u64p, ctypes.POINTER(ctypes.c_uint8)]
         dll.burrow_core_size_cancel.restype = None
         dll.burrow_core_size_cancel.argtypes = [ctypes.c_uint64]
+        dll.burrow_core_jpeg_thumb.restype = ctypes.c_int32
+        dll.burrow_core_jpeg_thumb.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32,
+                                               ctypes.POINTER(_u8p), ctypes.POINTER(ctypes.c_size_t),
+                                               ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
         dll.burrow_core_free.restype = None
         dll.burrow_core_free.argtypes = [_u8p, ctypes.c_size_t]
 
@@ -169,6 +173,20 @@ class Core:
             if done:
                 return b
             time.sleep(0.005)
+
+    def jpeg_thumb(self, path: str, min_side: int):
+        """(B,G,R,255 pixels, width, height) of a JPEG decoded at reduced size, at least
+        min_side px on its longer side and upright; None when Windows should make it instead
+        (CMYK, a colour profile other than sRGB, damaged, unreadable)."""
+        p = path.encode("utf-8", "surrogatepass")
+        out = _u8p(); n = ctypes.c_size_t(0); w = ctypes.c_uint32(); h = ctypes.c_uint32()
+        if self._dll.burrow_core_jpeg_thumb(p, len(p), min_side, ctypes.byref(out), ctypes.byref(n),
+                                            ctypes.byref(w), ctypes.byref(h)) != 0:
+            return None
+        try:
+            return ctypes.string_at(out, n.value), w.value, h.value
+        finally:
+            self._dll.burrow_core_free(out, n.value)
 
     def panic_is_caught(self) -> bool:
         return self._dll.burrow_core_selftest_panic() == 99

@@ -9,6 +9,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+# JPEG thumbnails decoded at reduced size; no rayon (Burrow runs its own thumbnail workers)
+jpeg-decoder = { version = "0.3.2", default-features = false }
 
 [profile.release]
 opt-level = 3

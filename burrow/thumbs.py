@@ -9,9 +9,11 @@ exactly as in the list. Only the drawing differs:
 - ResultsColumn: search results in columns view, drawn as one wide column in place of the
   folder's own column, so the columns stay on screen while you search.
 
-Pictures are Windows' own thumbnails (the ones Explorer shows, mostly from its cache), made
-on three background threads, newest request first (what's on screen now), and kept in a
-small memory cache. Folders and files without a thumbnail show their icon.
+Pictures are Windows' own thumbnails (the ones Explorer shows, mostly from its cache), except
+JPEGs on this computer, which the Rust core decodes at reduced size (faster than Windows the
+first time, as fast after). Made on three background threads, newest request first (what's
+on screen now), and kept in a small memory cache. Folders and files without a thumbnail show
+their icon.
 """
 from __future__ import annotations
 
@@ -62,13 +64,41 @@ class _Job(QRunnable):
             if key is None:
                 return
             try:
-                img = shell_thumbnail(key[0], THUMB_PX)
+                img = fast_jpeg(key[0]) or shell_thumbnail(key[0], THUMB_PX)
                 if not img.isNull() and max(img.width(), img.height()) > THUMB_PX:
                     img = img.scaled(THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
             except Exception:                    # noqa: BLE001 - a bad file never stops the others
                 img = None
             self.loader._relay.done.emit(key, img)
+
+
+JPEG_EXTS = (".jpg", ".jpeg", ".jpe", ".jfif")
+
+
+def fast_jpeg(path: str):
+    """A JPEG's thumbnail from the Rust core, or None to ask Windows: not a JPEG, not on this
+    computer (reading a network file whole is slower than Windows' cache), only in the cloud
+    (reading it would download it), or something the decoder leaves to Windows (CMYK, colour
+    profiles other than sRGB, damaged files)."""
+    if not path.lower().endswith(JPEG_EXTS):
+        return None
+    from . import fastcore, places
+    from .model import CLOUD_ONLY
+    core = fastcore.lib()
+    if core is None or places.is_remote(path):
+        return None
+    try:
+        if os.stat(path).st_file_attributes & CLOUD_ONLY:
+            return None
+    except OSError:
+        return None
+    got = core.jpeg_thumb(path, THUMB_PX)
+    if got is None:
+        return None
+    from PySide6.QtGui import QImage
+    data, w, h = got
+    return QImage(data, w, h, w * 4, QImage.Format.Format_RGB32).copy()
 
 
 class ThumbLoader(QObject):

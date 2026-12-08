@@ -10,13 +10,14 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+pub mod jpeg;
 pub mod listing;
 pub mod search;
 pub mod sizes;
 pub mod walk;
 
 /// Bumped whenever an exported signature changes; Python refuses a DLL with another number.
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 5;
 
 /// Result codes.
 pub const OK: i32 = 0;
@@ -327,4 +328,41 @@ pub extern "C" fn burrow_core_size_cancel(id: u64) {
             list.remove(pos);
         }
     });
+}
+
+// ----- JPEG thumbnails ----------------------------------------------------------------------
+pub const ERR_REFUSED: i32 = 4;
+
+/// A JPEG thumbnail (see jpeg.rs): at least `min_side` px on its longer side, upright, as
+/// B,G,R,255 pixels in a buffer (free with burrow_core_free) of *width × *height.
+/// ERR_REFUSED when the caller should ask Windows instead (not a JPEG, CMYK, a colour
+/// profile other than sRGB, damaged, unreadable).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn burrow_core_jpeg_thumb(
+    path: *const u8,
+    path_len: usize,
+    min_side: u32,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+    width: *mut u32,
+    height: *mut u32,
+) -> i32 {
+    if out.is_null() || out_len.is_null() || width.is_null() || height.is_null() {
+        return ERR_ARGS;
+    }
+    guard(|| {
+        let Some(p) = (unsafe { input(path, path_len) }) else { return ERR_ARGS };
+        let Ok(p) = std::str::from_utf8(p) else { return ERR_ARGS };
+        match jpeg::thumbnail(p, min_side.clamp(1, 8192) as u16) {
+            Ok(t) => {
+                unsafe {
+                    *width = t.width;
+                    *height = t.height;
+                    give(t.bgra, out, out_len);
+                }
+                OK
+            }
+            Err(_) => ERR_REFUSED,
+        }
+    })
 }
