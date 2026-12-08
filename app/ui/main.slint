@@ -1,0 +1,374 @@
+// Burrow's main window. Colors are the "Burrow" theme of the Python app; light or dark
+// follows Windows.
+import { LineEdit, ListView, ScrollView, Palette } from "std-widgets.slint";
+
+export struct RowData {
+    name: string,
+    size: string,
+    kind: string,
+    modified: string,
+    icon: image,
+    is-dir: bool,
+}
+
+export struct PlaceData {
+    label: string,
+    path: string,
+    icon: image,
+}
+
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> window: dark ? #1b1c1f : #f3f4f6;
+    out property <color> base: dark ? #151618 : #ffffff;
+    out property <color> text: dark ? #e3e4e6 : #1e2227;
+    out property <color> dim: dark ? #8a8d93 : #6b7079;
+    out property <color> border: dark ? #2a2c31 : #e1e3e7;
+    out property <color> accent: dark ? #4d8dff : #2f6fed;
+    out property <color> select: dark ? #24406f : #d6e4ff;
+    out property <color> select-inactive: dark ? #2a3242 : #e6ebf3;
+    out property <color> hover: dark ? #202226 : #f2f5f9;
+    out property <color> seltext: dark ? #ffffff : #0f1a2e;
+    out property <string> icons: "Segoe Fluent Icons";
+}
+
+component NavButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: touch.has-hover && enabled ? Theme.hover : transparent;
+    Text {
+        text: glyph;
+        font-family: Theme.icons;
+        font-size: 14px;
+        color: enabled ? Theme.text : Theme.dim.with-alpha(0.5);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SideItem inherits Rectangle {
+    in property <PlaceData> place;
+    in property <bool> current;
+    callback clicked();
+    callback mouse-nav(bool);
+    height: 30px;
+    border-radius: 6px;
+    background: current ? Theme.select : touch.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 10px;
+        Image {
+            source: place.icon;
+            width: 16px;
+            height: 16px;
+            image-fit: contain;
+        }
+        Text {
+            text: place.label;
+            color: current ? Theme.seltext : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
+        }
+    }
+}
+
+component SectionTitle inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    Text {
+        x: 10px;
+        text: root.text;
+        color: Theme.dim;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.5px;
+        vertical-alignment: center;
+    }
+}
+
+// One cell of a row, padded like its column header so the two line up.
+component Cell inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> right;
+    padding-left: 8px;
+    padding-right: 8px;
+    Text {
+        text: root.text;
+        color: Theme.dim;
+        horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    in property <string> title;
+    in property <int> index;
+    in property <int> sort-col;
+    in property <bool> sort-asc;
+    in property <bool> right;
+    callback clicked(int);
+    background: touch.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: right ? end : start;
+        Text {
+            text: title;
+            color: Theme.dim;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if sort-col == index: Text {
+            text: sort-asc ? "\u{E70E}" : "\u{E70D}";
+            font-family: Theme.icons;
+            font-size: 9px;
+            color: Theme.dim;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(index); }
+    }
+}
+
+export component MainWindow inherits Window {
+    in property <string> window-title: "Burrow";
+    in property <[PlaceData]> places;
+    in property <[PlaceData]> drives;
+    in property <[RowData]> rows;
+    in property <string> folder;
+    in-out property <string> address;
+    in-out property <int> current: -1;
+    in property <int> sort-col: 0;
+    in property <bool> sort-asc: true;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> can-up;
+    in property <string> status;
+    in property <string> empty-text: "This folder is empty";
+    property <length> row-h: 28px;
+    property <length> w-size: 90px;
+    property <length> w-kind: 170px;
+    property <length> w-date: 140px;
+
+    callback go(string);
+    callback back();
+    callback forward();
+    callback up();
+    callback refresh();
+    callback activate(int);
+    callback sort-by(int);
+
+    title: window-title;
+    preferred-width: 1200px;
+    preferred-height: 760px;
+    min-width: 560px;
+    min-height: 320px;
+    background: Theme.base;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 12px;
+    forward-focus: keys;
+
+    // Scrolls the list just enough to show row i.
+    public function show-row(i: int) {
+        if i < 0 { return; }
+        if i * row-h < -list.content-y {
+            list.content-y = -i * row-h;
+        } else if (i + 1) * row-h > -list.content-y + list.visible-height {
+            list.content-y = -((i + 1) * row-h - list.visible-height);
+        }
+    }
+
+    public function scroll-top() {
+        list.content-y = 0;
+    }
+
+    public function focus-list() {
+        keys.focus();
+    }
+
+    function move-to(i: int) {
+        if rows.length == 0 { return; }
+        current = max(0, min(rows.length - 1, i));
+        show-row(current);
+    }
+
+    function nav(forward: bool) {
+        if forward { root.forward(); } else { root.back(); }
+    }
+
+    HorizontalLayout {
+        // ----- sidebar
+        Rectangle {
+            width: 230px;
+            background: Theme.window;
+            ScrollView {
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: 12px;
+                    spacing: 1px;
+                    alignment: start;
+                    SectionTitle { text: "PLACES"; }
+                    for p in places: SideItem {
+                        place: p;
+                        current: p.path == root.folder;
+                        clicked => { root.go(p.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "THIS PC"; }
+                    for d in drives: SideItem {
+                        place: d;
+                        current: d.path == root.folder;
+                        clicked => { root.go(d.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+
+        // ----- address bar, list, status
+        VerticalLayout {
+            Rectangle {
+                height: 48px;
+                background: Theme.window;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    NavButton { glyph: "\u{E72B}"; enabled: can-back; clicked => { root.back(); } }
+                    NavButton { glyph: "\u{E72A}"; enabled: can-forward; clicked => { root.forward(); } }
+                    NavButton { glyph: "\u{E74A}"; enabled: can-up; clicked => { root.up(); } }
+                    NavButton { glyph: "\u{E72C}"; clicked => { root.refresh(); } }
+                    Rectangle { width: 6px; }
+                    address-edit := LineEdit {
+                        text <=> root.address;
+                        accepted(t) => { root.go(t); }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+
+            // column headers
+            Rectangle {
+                height: 28px;
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    HeaderCell { title: "Name"; index: 0; sort-col: root.sort-col; sort-asc: root.sort-asc; horizontal-stretch: 1; clicked(i) => { root.sort-by(i); } }
+                    HeaderCell { title: "Size"; index: 1; sort-col: root.sort-col; sort-asc: root.sort-asc; right: true; width: w-size; clicked(i) => { root.sort-by(i); } }
+                    HeaderCell { title: "Type"; index: 2; sort-col: root.sort-col; sort-asc: root.sort-asc; width: w-kind; clicked(i) => { root.sort-by(i); } }
+                    HeaderCell { title: "Date modified"; index: 3; sort-col: root.sort-col; sort-asc: root.sort-asc; width: w-date; clicked(i) => { root.sort-by(i); } }
+                }
+            }
+
+            keys := FocusScope {
+                vertical-stretch: 1;
+                key-pressed(e) => {
+                    if e.modifiers.alt && e.text == Key.LeftArrow { root.back(); return accept; }
+                    if e.modifiers.alt && e.text == Key.RightArrow { root.forward(); return accept; }
+                    if e.modifiers.alt && e.text == Key.UpArrow { root.up(); return accept; }
+                    if e.text == Key.UpArrow { move-to(current - 1); return accept; }
+                    if e.text == Key.DownArrow { move-to(current + 1); return accept; }
+                    if e.text == Key.Home { move-to(0); return accept; }
+                    if e.text == Key.End { move-to(rows.length - 1); return accept; }
+                    if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1)); return accept; }
+                    if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1)); return accept; }
+                    if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
+                    if e.text == Key.Backspace { root.up(); return accept; }
+                    if e.text == Key.F5 { root.refresh(); return accept; }
+                    if e.text == Key.F4 || (e.modifiers.control && e.text == "l") || (e.modifiers.alt && e.text == "d") {
+                        address-edit.focus();
+                        address-edit.select-all();
+                        return accept;
+                    }
+                    reject
+                }
+                list := ListView {
+                    for r[i] in rows: Rectangle {
+                        height: row-h;
+                        row-touch := TouchArea {
+                            clicked => {
+                                root.current = i;
+                                keys.focus();
+                            }
+                            double-clicked => { root.activate(i); }
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
+                            }
+                        }
+                        Rectangle {
+                            x: 4px;
+                            width: parent.width - 8px;
+                            border-radius: 5px;
+                            background: i == root.current ? (keys.has-focus ? Theme.select : Theme.select-inactive)
+                                : row-touch.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    Image {
+                                        source: r.icon;
+                                        width: 16px;
+                                        height: 16px;
+                                        image-fit: contain;
+                                    }
+                                    Text {
+                                        text: r.name;
+                                        color: i == root.current ? Theme.seltext : Theme.text;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                Cell { width: w-size; text: r.size; right: true; }
+                                Cell { width: w-kind; text: r.kind; }
+                                Cell { width: w-date; text: r.modified; }
+                            }
+                        }
+                    }
+                }
+                if rows.length == 0: Text {
+                    text: root.empty-text;
+                    color: Theme.dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+            Rectangle {
+                height: 26px;
+                background: Theme.window;
+                Text {
+                    x: 12px;
+                    text: root.status;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    width: parent.width - 24px;
+                }
+            }
+        }
+    }
+}

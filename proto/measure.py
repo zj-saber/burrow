@@ -139,6 +139,7 @@ def disk_size(exe):
 
 
 apps = [(n, os.path.join(bin_dir, f"burrow-{n.lower()}.exe")) for n in ("Win32", "egui", "Slint")]
+apps.append(("Burrow (Rust)", os.path.join(os.environ["LOCALAPPDATA"], "Temp", "bapp", "release", "Burrow.exe")))
 apps.append(("Burrow today", os.path.join(root, "dist", "Burrow", "Burrow.exe")))
 apps = [(n, e) for n, e in apps if os.path.isfile(e)]
 appdata = os.path.join(out, "appdata_protos"); shutil.rmtree(appdata, ignore_errors=True)
@@ -160,7 +161,7 @@ try:
         for name, exe in apps:
             env = dict(os.environ); env.pop("QT_QPA_PLATFORM", None); env["APPDATA"] = appdata
             try:
-                shot = os.path.join(shots, f"{name.split()[0].lower()}.png") if label == folders[0][0] else None
+                shot = os.path.join(shots, name.lower().replace(" ", "").replace("(", "-").replace(")", "") + ".png") if label == folders[0][0] else None
                 run_once(desk, desk_name, exe, folder, env, shot)
                 runs = [run_once(desk, desk_name, exe, folder, env) for _ in range(5)]
             except Exception as e:

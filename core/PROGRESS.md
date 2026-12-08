@@ -23,6 +23,8 @@ today's Python app use and test them meanwhile.
 - Rules for every exported function: never panic across the boundary (`guard`), text as UTF-8
   pointer + length, results in buffers freed with `burrow_core_free`. Bump `ABI` in both
   `lib.rs` and `fastcore.py` when a signature changes.
+- Build tools: `tools/rust_env.ps1` (Rust's own LLVM dlltool and rust-lld, short target
+  folders), used by `appuild.ps1` and `protouild.ps1`.
 - Tests: `tests/rust_core.py` (the library and the fallbacks), `tests/rust_listing.py`
   (Rust and Python folder listings identical, and timings), `tests/exe_hidden.py` (the
   built exe on an invisible desktop: starts, loads the core, no crash). Run the suite with
@@ -110,9 +112,18 @@ today's Python app use and test them meanwhile.
 8. [ ] **The Rust app** in `app/` (Slint), in small parts. Each part leaves an app that
        builds, runs and is tested on the invisible desktop; today's Python app stays the
        one in use until part 9.
-       1. [ ] Window: sidebar (places, drives), address bar, back/forward/up, details list
-              (Windows icons, name/size/type/modified, folders first, natural sort, click a
-              header to sort), open files and folders, keyboard, light/dark from Windows.
+       1. [x] Window: sidebar (places, drives), address bar (typed paths, %VARS%, a file
+              path opens the file), back/forward/up/refresh (also Alt+arrows, Backspace,
+              F5, mouse side buttons), details list (Windows icons and type names cached
+              per extension, name/size/type/modified, folders first, natural sort, click a
+              header to sort), Enter/double-click opens, Up selects the folder you came
+              from, light/dark from Windows. `appuild.ps1` builds, `appuild.ps1 test`
+              runs the unit tests (sorting, sizes, paths, history); `testss_app.py` drives
+              the real window on an invisible desktop with posted keys. Measured (busy PC,
+              same run): ready in 130 ms (today's Burrow 674 ms), 15 MB private; 100k files
+              322 ms vs 603 ms, 72 vs 141 MB. The extra ~75 ms over the bare Slint prototype
+              is the sidebar's icons and drive labels, read before the window shows; part 2
+              moves such work off the window thread.
        2. [ ] Reading off the window thread (slow and sleeping drives never freeze it),
               folder watching (changes show up), show/hide hidden files.
        3. [ ] Selection (Ctrl/Shift, drag a box), type to filter, status bar.
