@@ -83,10 +83,56 @@ today's Python app use and test them meanwhile.
        app (part 8) closes it. Found and fixed on the way: since part 4 the inspector added
        up the open folder with nothing selected (6 s of CPU on the user folder, whole drives
        for C:\); it now sizes only a selected folder (tests/rust_sizes.py checks both).
-7. [ ] **Choose the interface toolkit** – e.g. native Win32 (windows-rs), Slint, egui, or Qt
-       from Rust; a small prototype window of each candidate before deciding.
-8. [ ] **The Rust app**, screen by screen (to be split into parts once 7 is decided): window
-       and tabs, folder views, sidebar, toolbar and path bar, file operations, right-click
-       menus and drag and drop, previews and Quick Look, Settings and themes, network and
-       cloud drives, tray and updates.
+7. [x] **Choose the interface toolkit** – **Slint** chosen. Prototypes built and measured:
+       `proto/`: the same small window three ways (sidebar, path bar with Up, a virtual
+       list of the folder, double-click to open), all reading folders with `burrow_core`
+       through `proto/shared`. Build with `proto\build.ps1` (uses LLVM's dlltool and rust-lld
+       from Rust's own tools: the bundled GNU ones can't build or link newer Windows crates);
+       measure with `proto\measure.py` (invisible desktop, 5 runs, medians). Qt from Rust
+       (cxx-qt) wasn't tried: it needs a C++ compiler and Qt's development files.
+
+       | | Size | Ready: user folder / 100k files | CPU to settle | Private memory |
+       |---|---|---|---|---|
+       | Win32 (Windows' own controls) | 0.6 MB | 46 / 307 ms | 94 / 391 ms | 7 / 42 MB |
+       | egui (OpenGL, redraws itself) | 5.1 MB | 140 / 157 ms | 562 / 906 ms | 114 / 133 MB |
+       | Slint (software renderer) | 12.9 MB | 37 / 152 ms | 78 / 203 ms | 11 / 47 MB |
+       | Burrow today (Python + Qt) | 88 MB | 478 / 454 ms | 797 / 1391 ms | 59 / 140 MB |
+       | File Pilot (part 6) | – | 287 / 93 ms | 17.5 / 4.3 s | 556 / 600 MB |
+
+       None use CPU when idle. Why **Slint**: fastest to start, small, a modern
+       dark look close to today's, and its declarative UI files keep many screens
+       manageable; Windows' own parts (right-click menus, icons, thumbnails, drag and drop)
+       are still reachable through the window handle. Its license: GPLv3, or its free
+       royalty-free licence, which asks for a "made with Slint" credit (About box or
+       website). Win32 is the runner-up (smallest, truly native, but dark mode, tabs and
+       a breadcrumb bar would all be hand-drawn); egui is out (most memory and CPU, no
+       Windows icons or native feel).
+8. [ ] **The Rust app** in `app/` (Slint), in small parts. Each part leaves an app that
+       builds, runs and is tested on the invisible desktop; today's Python app stays the
+       one in use until part 9.
+       1. [ ] Window: sidebar (places, drives), address bar, back/forward/up, details list
+              (Windows icons, name/size/type/modified, folders first, natural sort, click a
+              header to sort), open files and folders, keyboard, light/dark from Windows.
+       2. [ ] Reading off the window thread (slow and sleeping drives never freeze it),
+              folder watching (changes show up), show/hide hidden files.
+       3. [ ] Selection (Ctrl/Shift, drag a box), type to filter, status bar.
+       4. [ ] Tabs: new, close, reopen, middle-click, restore at start; settings file.
+       5. [ ] File operations: cut/copy/paste (Explorer's clipboard), delete and permanent
+              delete, rename in place, new folder/text file, progress pill, TeraCopy.
+       6. [ ] Right-click menus (Windows' own) and drag and drop.
+       7. [ ] Toolbar, address bar breadcrumbs and completion, menus and shortcuts.
+       8. [ ] Search (Everything, or the core's own) and folder sizes.
+       9. [ ] Columns view, thumbnails and River views, icon size slider.
+       10. [ ] Column layouts, view presets, save view, mixed sorting.
+       11. [ ] Inspector: details, images, text with syntax colors, folder contents,
+               archives, PDF, media, EPUB, RAW; Quick Look; Office previews.
+       12. [ ] Sidebar in full: bookmarks, cloud and network drives, tags, eject, storage
+               pills, collapsing and reordering sections.
+       13. [ ] Split panes and multiple windows.
+       14. [ ] Settings window and themes, window material (Mica/Acrylic), hover highlight.
+       15. [ ] Tools: compare & sync, find duplicates, bulk rename, folders for loose
+               files, folder colors, extract/compress.
+       16. [ ] Windows integration: open folders in Burrow, Win+E, tray, start with
+               Windows, Quick Access mirror; updates; crash log; installer and build.
+       The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **Parity check and release** – every feature in the README works; all tests ported.

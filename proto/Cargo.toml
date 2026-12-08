@@ -1,0 +1,13 @@
+# Part 7: one small prototype window per interface toolkit, all doing the same job, so they
+# can be compared fairly (startup, memory, size, look, smoothness). Not shipped.
+# Build with a short target folder (this repo's path is deep enough to hit Windows' 260-char
+# limit):  $env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\Temp\bpt"; cargo build --release
+[workspace]
+resolver = "3"
+members = ["shared", "win32", "egui", "slint"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

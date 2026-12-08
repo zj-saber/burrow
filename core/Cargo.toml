@@ -6,7 +6,8 @@ description = "Burrow's fast paths (folder reading, search, sizes, thumbnails), 
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+# cdylib: the DLL today's Python app loads; rlib: used directly by the Rust app (proto/ for now)
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # JPEG thumbnails decoded at reduced size; no rayon (Burrow runs its own thumbnail workers)
