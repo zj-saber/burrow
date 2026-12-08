@@ -881,6 +881,21 @@ try:
         click(hwnd, r.right - int(56 * s), int((NAV_Y - 40) * s))       # the chevron (the row moved up)
         p = wait_probe(lambda p: p["toolbar"] == "1")
         check("...and the chevron brings it back", p.get("toolbar") == "1", p.get("toolbar"))
+        click(hwnd, r.right - int(24 * s), int(NAV_Y * s))             # ☰ ▸ Tools ▸ About Burrow
+        wait_probe(lambda p: p["menu"] != "")
+        for _ in range(5):
+            key(hwnd, 0x28)
+        key(hwnd, 0x27)
+        p = wait_probe(lambda p: " > " in p["menu"])
+        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,about"), p.get("menu"))
+        for _ in range(3):
+            key(hwnd, 0x28)
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
+        check("...which says which build this is", p.get("dialog", "").startswith("About Burrow|Burrow nightly 20"), p.get("dialog"))
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_about.png"))
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["dialog"] == "")
 
         # keys
         p = select(hwnd, "notes.txt")

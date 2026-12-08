@@ -305,7 +305,13 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             on(item("next_tab", "Next tab", "Ctrl+Tab"), s.tabs.len() > 1),
             on(item("prev_tab", "Previous tab", "Ctrl+Shift+Tab"), s.tabs.len() > 1),
         ],
-        "tools" => vec![item("terminal", "Open terminal here", ""), item("explorer", "Show in Explorer", ""), item("properties", "Properties", "Alt+Enter")],
+        "tools" => vec![
+            item("terminal", "Open terminal here", ""),
+            item("explorer", "Show in Explorer", ""),
+            item("properties", "Properties", "Alt+Enter"),
+            sep(),
+            item("about", "About Burrow", ""),
+        ],
         "crumbs" => s.chrome.crumbs[..s.chrome.folded].iter().map(|(l, p, _)| item(&format!("go:{p}"), l, "")).collect(),
         _ => vec![],
     }

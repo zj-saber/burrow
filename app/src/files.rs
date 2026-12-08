@@ -84,6 +84,7 @@ pub fn tell(s: &mut State, ui: &MainWindow, title: &str, text: String, detail: S
 fn show_dialog(s: &mut State, ui: &MainWindow) {
     let Some(d) = s.files.dialogs.front() else {
         ui.set_dialog_shown(false);
+        ui.set_dialog_about(false);
         return;
     };
     ui.set_dialog_title(d.title.as_str().into());

@@ -309,7 +309,11 @@ today's Python app use and test them meanwhile.
                patterns); hidden files are dimmed; typing on after a search's matches came
                no longer adds the new matches to the old ones (duplicates). Tests: unit
                tests for the date patterns; `tests\rs_app.py` moves and resizes the window, restarts and
-               finds it there. Still to do: try it day to day.
+               finds it there. ☰ ▸ Tools ▸ About Burrow says which build it is
+               ("nightly <date> (<commit>)", from build.rs) with Slint's own "made with
+               Slint" credit (AboutSlint), as its royalty-free license asks. Nightly builds
+               are published as GitHub pre-releases (never "latest", so the Python app's
+               updater doesn't offer them).
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

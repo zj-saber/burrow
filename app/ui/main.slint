@@ -1,6 +1,6 @@
 // Burrow's main window. Colors are the "Burrow" theme of the Python app; light or dark
 // follows Windows.
-import { LineEdit, ListView, ScrollView, Palette, Slider } from "std-widgets.slint";
+import { LineEdit, ListView, ScrollView, Palette, Slider, AboutSlint } from "std-widgets.slint";
 
 export struct RowData {
     name: string,
@@ -700,6 +700,7 @@ export component MainWindow inherits Window {
     in property <string> dialog-title;
     in property <string> dialog-text;
     in property <string> dialog-detail;
+    in property <bool> dialog-about;         // About Burrow: Slint's credit under the text
     in property <[string]> dialog-buttons;
     in property <string> dialog-check;      // a check box's text ("" = none)
     in-out property <bool> dialog-checked;
@@ -1953,6 +1954,7 @@ export component MainWindow inherits Window {
                     color: Theme.dim;
                     wrap: word-wrap;
                 }
+                if root.dialog-about: AboutSlint { }
                 if root.dialog-check != "": Rectangle {
                     HorizontalLayout {
                     spacing: 8px;

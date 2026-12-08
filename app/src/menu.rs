@@ -240,6 +240,16 @@ pub fn chosen(id: SharedString) {
                 None => {}
             }
         }
+        "about" => with(|s, ui| {
+            ui.set_dialog_about(true);
+            files::tell(
+                s,
+                ui,
+                "About Burrow",
+                format!("Burrow {}", env!("BURROW_BUILD")),
+                "A fast, tabbed file manager for Windows. This is a nightly build of the Rust version: settings are shared with the Python Burrow (%APPDATA%\\Burrow).".into(),
+            );
+        }),
         "properties" => {
             let target = with(|s, _| selected(s).into_iter().next().map(|(p, _)| p).unwrap_or_else(|| s.folder.clone()));
             if !target.is_empty() {
