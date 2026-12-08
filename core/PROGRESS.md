@@ -160,8 +160,28 @@ today's Python app use and test them meanwhile.
               at exit; at start only the showing tab is read, the others when first shown.
               Tests run with their own APPDATA (unit tests for reading, merging, a BOM, a
               broken file; `tests\rs_app.py` drives tabs, closes and restarts the app).
-       5. [ ] File operations: cut/copy/paste (Explorer's clipboard), delete and permanent
-              delete, rename in place, new folder/text file, progress pill, TeraCopy.
+       5. [x] File operations. Ctrl+C/Ctrl+X/Ctrl+V with Explorer's clipboard formats
+              (CF_HDROP and "Preferred DropEffect", so it works both ways with Explorer; a
+              cut is emptied once pasted). Burrow's own copier on a background thread:
+              Windows' CopyFileEx (dates and attributes kept, a cancelled file leaves no
+              half file), folders copied with links skipped, moves on one drive are renames
+              (a folder onto one of the same name merges), "name - Copy" in the same folder,
+              Replace / Skip these / Keep both / Cancel for names already taken, problems
+              (a missing source, a folder into itself) said first. The progress pill in the
+              status bar fills to the share done, with a cancel button. TeraCopy takes over
+              when found and chosen (`use_teracopy`, `teracopy_path`, `teracopy_close`).
+              Delete (Recycle Bin) and Shift+Delete by Windows on a thread of its own, with
+              the same questions and "Don't ask again"; what Windows couldn't delete is
+              named. F2 renames in place (the name before the extension selected; Enter or a
+              click elsewhere keeps it, Esc doesn't); Ctrl+Shift+N makes a folder and starts
+              renaming it (New text file is ready for the menus of part 7). Questions are
+              drawn in the window. Tests: unit tests for names, plans, copy/move/merge,
+              rename, delete, the TeraCopy command line, and Windows reading our clipboard
+              format; `tests\rs_app.py` copies, pastes, keeps both, replaces, cuts, renames,
+              makes and deletes, using a private clipboard (BURROW_TEST_CLIPBOARD) and never
+              the Recycle Bin. Not yet, as planned for later parts: Delete as administrator
+              and why Windows refused (16), F2 on several items opens Bulk rename (15), cut
+              and copied items tinted (7), previews letting go of files first (11).
        6. [ ] Right-click menus (Windows' own) and drag and drop.
        7. [ ] Toolbar, address bar breadcrumbs and completion, menus and shortcuts.
        8. [ ] Search (Everything, or the core's own) and folder sizes.

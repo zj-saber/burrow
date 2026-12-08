@@ -171,6 +171,24 @@ def tab_xy(hwnd, i):
     return int((TAB_X + i * TAB_W + 110) * scale(hwnd)), int(TAB_Y * scale(hwnd))
 
 
+def names_of(p):
+    return p.get("names", "").split("|") if p.get("names") else []
+
+
+def select(hwnd, name):
+    """Clicks the row called `name`."""
+    p = probe()
+    click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index(name)))
+    return wait_probe(lambda p: p["selected"] == name)
+
+
+def clip_text():
+    try:
+        return open(CLIP, encoding="utf-8").read()
+    except OSError:
+        return ""
+
+
 def middle_click(hwnd, x, y):
     mouse(hwnd, 0x0200, x, y)
     mouse(hwnd, 0x0207, x, y, 0x10)
@@ -273,7 +291,7 @@ settings_file = os.path.join(appdata, "Burrow", "settings.json")
 os.makedirs(os.path.dirname(settings_file))
 beta = os.path.join(sandbox, "beta")
 alpha = os.path.join(sandbox, "alpha")
-json.dump({"theme": "dark", "new_tab_path": beta, "session_tabs": [sandbox + '\\' + "nowhere"]}, open(settings_file, "w"))
+json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "session_tabs": [sandbox + '\\' + "nowhere"]}, open(settings_file, "w"))
 
 desk_name = f"burrow-rs-{os.getpid()}"
 desk = u32.CreateDesktopW(desk_name, None, None, 0, 0x10000000, None)
@@ -283,7 +301,11 @@ pi = PROCESS_INFORMATION()
 t0 = time.perf_counter()
 if os.path.exists(PROBE):
     os.remove(PROBE)
-env = dict(os.environ); env["BURROW_PROBE"] = PROBE; env["APPDATA"] = appdata
+# its own clipboard too: the real one is shared with your desktop, even from an invisible one
+CLIP = os.path.join(out, "rs_app_clipboard.txt")
+if os.path.exists(CLIP):
+    os.remove(CLIP)
+env = dict(os.environ); env["BURROW_PROBE"] = PROBE; env["APPDATA"] = appdata; env["BURROW_TEST_CLIPBOARD"] = CLIP
 block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
 created = k32.CreateProcessW(EXE, f'"{EXE}" "{sandbox}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block), os.path.dirname(EXE),
                              ctypes.byref(si), ctypes.byref(pi))
@@ -496,6 +518,112 @@ try:
         key(hwnd, 0x25, alt=True)                                      # Alt+Left: back
         p = wait_probe(lambda p: p["folder"] == sandbox)
         check("each tab keeps its own history", p.get("folder") == sandbox and p.get("tabs") == f"{sandbox}|{alpha}", p.get("tabs"))
+
+        # ----- files (part 8.5)
+        notes, delta = os.path.join(sandbox, "notes.txt"), os.path.join(sandbox, "delta")
+        select(hwnd, "notes.txt")
+        ctrl_key(hwnd, 0x43)                                           # Ctrl+C
+        p = wait_probe(lambda p: p["status"].startswith("Copied"))
+        check("Ctrl+C puts the file on the clipboard", clip_text() == f"copy\n{notes}" and p.get("status") == "Copied 1 item", repr(clip_text()))
+        ctrl_key(hwnd, 0x56)                                           # Ctrl+V
+        p = wait_probe(lambda p: "notes - Copy.txt" in names_of(p))
+        check("Ctrl+V in the same folder makes “notes - Copy.txt”", "notes - Copy.txt" in names_of(p) and
+              open(os.path.join(sandbox, "notes - Copy.txt"), "rb").read() == b"hello", p.get("names"))
+        select(hwnd, "beta"); key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["folder"] == beta)
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: "notes.txt" in names_of(p))
+        check("pasting into another folder copies it there", names_of(p) == ["notes.txt"], p.get("names"))
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: p["dialog"] != "")
+        check("pasting it again asks: Replace, Skip or Keep both", p.get("dialog") == "Replace or skip|1 item with the same name already exists in “beta”.|Replace,Skip these,Keep both,Cancel", p.get("dialog"))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_dialog.png"))
+        key(hwnd, 0x0D)                                                # Enter: Keep both (the default)
+        p = wait_probe(lambda p: "notes (2).txt" in names_of(p))
+        check("Keep both makes “notes (2).txt”", sorted(names_of(p)) == ["notes (2).txt", "notes.txt"], p.get("names"))
+        open(notes, "w").write("hello again")
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: p["dialog"] != "")
+        key(hwnd, 0x25); key(hwnd, 0x25); key(hwnd, 0x0D)              # Left, Left: Replace
+        t0 = time.time()
+        while time.time() - t0 < 3 and open(os.path.join(beta, "notes.txt")).read() != "hello again":
+            time.sleep(0.05)
+        p = wait_probe(lambda p: p["dialog"] == "")
+        check("Replace replaces it", open(os.path.join(beta, "notes.txt")).read() == "hello again" and len(names_of(p)) == 2, p.get("names"))
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: p["dialog"] != "")
+        key(hwnd, 0x1B)                                                # Esc: Cancel
+        p = wait_probe(lambda p: p["dialog"] == "")
+        time.sleep(0.4)
+        p = probe()
+        check("Esc cancels (nothing copied)", p.get("dialog") == "" and len(names_of(p)) == 2, p.get("names"))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        select(hwnd, "notes - Copy.txt")
+        ctrl_key(hwnd, 0x58)                                           # Ctrl+X
+        p = wait_probe(lambda p: p["status"].startswith("Cut"))
+        check("Ctrl+X marks it to be moved", clip_text().startswith("cut\n"), repr(clip_text()))
+        select(hwnd, "delta"); key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["folder"] == delta)
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: "notes - Copy.txt" in names_of(p))
+        check("cut and paste moves it", "notes - Copy.txt" in names_of(p) and not os.path.exists(os.path.join(sandbox, "notes - Copy.txt")), p.get("names"))
+        check("...and empties the clipboard", clip_text() == "", repr(clip_text()))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        select(hwnd, "added.txt")
+        key(hwnd, 0x71)                                                # F2
+        p = wait_probe(lambda p: p["editing"] == "added.txt")
+        check("F2 renames in place", p.get("editing") == "added.txt", p.get("editing"))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_rename.png"))
+        type_text(hwnd, "renamed")                                     # replaces "added" (the extension stays)
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: "renamed.txt" in names_of(p))
+        check("typing a name and Enter renames it (the extension kept)", "renamed.txt" in names_of(p) and "added.txt" not in names_of(p), p.get("names"))
+        check("...and it stays selected", p.get("selected") == "renamed.txt" and p.get("editing") == "", p.get("selected"))
+        key(hwnd, 0x71)
+        p = wait_probe(lambda p: p["editing"] == "renamed.txt")
+        type_text(hwnd, "zzz")
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["editing"] == "")
+        time.sleep(0.3)
+        p = probe()
+        check("Esc leaves the name as it was", "renamed.txt" in names_of(p) and "zzz.txt" not in names_of(p), p.get("names"))
+        ctrl_shift_key(hwnd, 0x4E)                                     # Ctrl+Shift+N
+        p = wait_probe(lambda p: p["editing"] == "New folder")
+        check("Ctrl+Shift+N makes a folder and starts renaming it", os.path.isdir(os.path.join(sandbox, "New folder")) and p.get("editing") == "New folder", p.get("editing"))
+        type_text(hwnd, "made")
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: "made" in names_of(p))
+        made = os.path.join(sandbox, "made")
+        check("...named as typed", os.path.isdir(made) and p.get("selected") == "made", p.get("names"))
+        key(hwnd, 0x2E)                                                # Delete
+        p = wait_probe(lambda p: p["dialog"] != "")
+        check("Delete asks first", p.get("dialog") == "Delete|Move “made” to the Recycle Bin?|Delete,Cancel", p.get("dialog"))
+        key(hwnd, 0x1B)                                                # (nothing goes to your Recycle Bin)
+        p = wait_probe(lambda p: p["dialog"] == "")
+        check("...and Esc keeps it", os.path.isdir(made), p.get("dialog"))
+        shift_key(hwnd, 0x2E)                                          # Shift+Delete
+        p = wait_probe(lambda p: p["dialog"] != "")
+        check("Shift+Delete asks, Cancel first", p.get("dialog") == "Delete permanently|Permanently delete “made”?|Delete,Cancel", p.get("dialog"))
+        key(hwnd, 0x25); key(hwnd, 0x0D)                               # Left: Delete
+        p = wait_probe(lambda p: "made" not in names_of(p))
+        check("...and deletes it for good", not os.path.exists(made) and "made" not in names_of(p), p.get("names"))
+        big = os.path.join(out, "rs_app_big.bin")
+        with open(big, "wb") as f:
+            f.write(os.urandom(1 << 20) * 192)                           # 192 MB: long enough to see the pill
+        open(CLIP, "w", encoding="utf-8").write(f"copy\n{big}\n{os.path.join(out, 'no such file.txt')}")
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: p["dialog"] != "")
+        check("a file that's gone is named before copying", p.get("dialog") == "Copy|Some items can't be transferred:|OK", p.get("dialog"))
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: "Copying" in p["task"], 5)
+        check("the pill shows the copy", "Copying 1 item" in p.get("task", ""), p.get("task"))
+        p = wait_probe(lambda p: p["task"] == "" and "rs_app_big.bin" in names_of(p), 30)
+        copied = os.path.join(sandbox, "rs_app_big.bin")
+        check("...and goes when it's done", p.get("task") == "" and os.path.getsize(copied) == os.path.getsize(big), p.get("task"))
+        os.remove(big); os.remove(copied)
+        p = wait_probe(lambda p: "rs_app_big.bin" not in names_of(p))
 
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))

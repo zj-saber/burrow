@@ -234,6 +234,23 @@ export component MainWindow inherits Window {
     in property <[TabData]> tabs;
     in property <int> active-tab;
     in-out property <length> list-y <=> list.content-y;
+    // a question in the window (delete, replace or skip, errors)
+    in property <bool> dialog-shown;
+    in property <string> dialog-title;
+    in property <string> dialog-text;
+    in property <string> dialog-detail;
+    in property <[string]> dialog-buttons;
+    in property <string> dialog-check;      // a check box's text ("" = none)
+    in-out property <bool> dialog-checked;
+    in-out property <int> dialog-focus;     // the button Enter presses
+    // what's being copied, moved or deleted (the pill in the status bar)
+    in property <bool> task-shown;
+    in property <string> task-text;
+    in property <float> task-progress;      // 0..1, or below 0 while it isn't known
+    in property <bool> task-cancellable;
+    // renaming in place: the row, and the name as typed
+    in-out property <int> edit-row: -1;
+    in-out property <string> edit-text;
     property <length> row-h: 28px;
     property <length> w-size: 90px;
     property <length> w-kind: 170px;
@@ -267,6 +284,17 @@ export component MainWindow inherits Window {
     callback cycle-tab(int);                // +1 next, -1 previous
     callback open-in-tab(string);           // middle-click on a place: a tab behind this one
     callback open-row-in-tab(int);          // middle-click on a folder in the list
+    // files
+    callback clip-files(bool);                   // Ctrl+C / Ctrl+X (true: cut)
+    callback paste();
+    callback delete(bool);                  // true: permanently (Shift+Del)
+    callback rename-start();                // F2
+    callback rename-done(string);           // the new name (Enter, or a click elsewhere)
+    callback rename-cancelled();
+    callback new-folder();
+    callback new-file();
+    callback cancel-task();
+    callback dialog-answer(int);            // the button, or -1 (Esc)
 
     title: window-title;
     preferred-width: 1200px;
@@ -294,6 +322,26 @@ export component MainWindow inherits Window {
 
     public function focus-list() {
         keys.focus();
+    }
+
+    public function show-dialog() {
+        dialog-keys.focus();
+    }
+
+    // Starts renaming row i; the name is selected up to byte `sel-end` (its extension isn't).
+    public function start-edit(i: int, text: string, sel-end: int) {
+        edit-text = text;
+        edit-row = i;
+        show-row(i);
+        edit-input.focus();
+        edit-input.set-selection-offsets(0, sel-end);
+    }
+
+    function finish-edit(commit: bool) {
+        if edit-row < 0 { return; }
+        edit-row = -1;
+        keys.focus();
+        if commit { root.rename-done(edit-text); } else { root.rename-cancelled(); }
     }
 
     function move-to(i: int, ctrl: bool, shift: bool) {
@@ -462,6 +510,14 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 key-pressed(e) => {
                     if root.tab-key(e) { return accept; }
+                    if e.modifiers.control && !e.modifiers.alt {
+                        if e.text == "c" || e.text == "C" { root.clip-files(false); return accept; }
+                        if e.text == "x" || e.text == "X" { root.clip-files(true); return accept; }
+                        if e.text == "v" || e.text == "V" { root.paste(); return accept; }
+                        if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
+                    }
+                    if e.text == Key.Delete { root.delete(e.modifiers.shift); return accept; }
+                    if e.text == Key.F2 { root.rename-start(); return accept; }
                     if e.modifiers.alt && e.text == Key.LeftArrow { root.back(); return accept; }
                     if e.modifiers.alt && e.text == Key.RightArrow { root.forward(); return accept; }
                     if e.modifiers.alt && e.text == Key.UpArrow { root.up(); return accept; }
@@ -612,6 +668,39 @@ export component MainWindow inherits Window {
                         accept
                     }
                 }
+                // renaming in place: a box over the row's name
+                edit-box := Rectangle {
+                    property <length> row-y: list.y + list.content-y + root.edit-row * row-h;
+                    visible: root.edit-row >= 0 && row-y >= list.y - 2px && row-y < list.y + list.visible-height;
+                    x: list.x + 4px + 8px + 16px + 8px - 6px;
+                    y: row-y + 2px;
+                    width: max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
+                    height: row-h - 4px;
+                    background: Theme.base;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    border-radius: 4px;
+                    clip: true;
+                    edit-input := TextInput {
+                        x: 5px;
+                        width: parent.width - 10px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        single-line: true;
+                        color: Theme.text;
+                        selection-background-color: Theme.select;
+                        selection-foreground-color: Theme.seltext;
+                        text <=> root.edit-text;
+                        accepted => { root.finish-edit(true); }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape { root.finish-edit(false); return accept; }
+                            reject
+                        }
+                        changed has-focus => {
+                            if !self.has-focus && root.edit-row >= 0 { root.finish-edit(true); }
+                        }
+                    }
+                }
                 // dragging the box against the top or bottom edge scrolls the list
                 Timer {
                     interval: 30ms;
@@ -662,6 +751,52 @@ export component MainWindow inherits Window {
                     padding-left: 12px;
                     padding-right: 12px;
                     spacing: 12px;
+                    // the progress pill: filled to the share done, or gliding while that isn't known
+                    if root.task-shown: HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 90px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.border;
+                                clip: true;
+                                Rectangle {
+                                    x: root.task-progress >= 0 ? 0px : mod(animation-tick() / 8ms, 120) * 1px - 30px;
+                                    width: root.task-progress >= 0 ? parent.width * min(1, root.task-progress) : 30px;
+                                    height: parent.height;
+                                    border-radius: 3px;
+                                    background: Theme.accent;
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.task-text;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                        }
+                        if root.task-cancellable: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 4px;
+                                background: cancel-touch.has-hover ? Theme.border : transparent;
+                                Text {
+                                    text: "\u{E711}";
+                                    font-family: Theme.icons;
+                                    font-size: 8px;
+                                    color: Theme.dim;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                cancel-touch := TouchArea {
+                                    clicked => { root.cancel-task(); }
+                                }
+                            }
+                        }
+                    }
                     Text {
                         text: root.status;
                         color: Theme.dim;
@@ -673,6 +808,121 @@ export component MainWindow inherits Window {
                         text: root.status-right;
                         color: Theme.dim;
                         vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- a question, over the whole window
+    Rectangle {
+        visible: root.dialog-shown;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #00000066;
+        TouchArea { }                       // clicks don't reach the window behind
+        dialog-keys := FocusScope {
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.dialog-answer(-1); return accept; }
+                if e.text == Key.Return || e.text == " " { root.dialog-answer(root.dialog-focus); return accept; }
+                if e.text == Key.LeftArrow || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
+                    root.dialog-focus = max(0, root.dialog-focus - 1);
+                    return accept;
+                }
+                if e.text == Key.RightArrow || e.text == Key.Tab {
+                    root.dialog-focus = min(root.dialog-buttons.length - 1, root.dialog-focus + 1);
+                    return accept;
+                }
+                accept                      // nothing else reaches the window behind
+            }
+        }
+        card := Rectangle {
+            width: min(460px, root.width - 40px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.base;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            height: card-layout.preferred-height;
+            card-layout := VerticalLayout {
+                alignment: start;
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: root.dialog-title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.dialog-text;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if root.dialog-detail != "": Text {
+                    text: root.dialog-detail;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                }
+                if root.dialog-check != "": Rectangle {
+                    HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: root.dialog-checked ? Theme.accent : Theme.dim;
+                            background: root.dialog-checked ? Theme.accent : transparent;
+                            Text {
+                                text: root.dialog-checked ? "\u{E73E}" : "";
+                                font-family: Theme.icons;
+                                font-size: 10px;
+                                color: #ffffff;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.dialog-check;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    }
+                    TouchArea {
+                        clicked => { root.dialog-checked = !root.dialog-checked; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    padding-top: 4px;
+                    for b[i] in root.dialog-buttons: Rectangle {
+                        height: 32px;
+                        width: max(88px, label.preferred-width + 28px);
+                        border-radius: 6px;
+                        background: i == root.dialog-focus ? Theme.accent : button-touch.has-hover ? Theme.hover : Theme.window;
+                        border-width: 1px;
+                        border-color: i == root.dialog-focus ? Theme.accent : Theme.border;
+                        label := Text {
+                            text: b;
+                            color: i == root.dialog-focus ? #ffffff : Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        button-touch := TouchArea {
+                            clicked => { root.dialog-answer(i); }
+                        }
                     }
                 }
             }

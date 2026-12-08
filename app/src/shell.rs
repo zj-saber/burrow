@@ -336,3 +336,22 @@ pub fn disk_space(path: &str) -> Option<(u64, u64)> {
     let ok = unsafe { GetDiskFreeSpaceExW(wide(path).as_ptr(), &mut free, &mut total, null_mut()) };
     (ok != 0).then_some((free, total))
 }
+
+/// Where a program is installed, from Windows' "App Paths" (yours, then everyone's).
+pub fn app_path(exe: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let key = wide(&format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"));
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut buf = vec![0u16; 1024];
+        let mut len = (buf.len() * 2) as u32;
+        let r = unsafe { RegGetValueW(hive, key.as_ptr(), null(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut _, &mut len) };
+        if r == 0 {
+            let s = from_buf(&buf);
+            let s = s.trim_matches('"').to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}

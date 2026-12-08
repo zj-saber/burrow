@@ -6,6 +6,9 @@
 //! again when it changes.
 #![windows_subsystem = "windows"]
 
+mod clipboard;
+mod fileops;
+mod files;
 mod folder;
 mod selection;
 mod settings;
@@ -125,6 +128,7 @@ struct State {
     closed: Vec<String>,
     settings: Settings,
     save_timer: Timer,
+    files: files::Files,
 }
 
 thread_local! {
@@ -426,6 +430,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     ui.set_sort_col(s.sort_col.index());
     ui.set_sort_asc(s.sort_asc);
     update_status(s, ui);
+    files::after_show(s, ui);
 }
 
 /// After the selection changed: redraws only the rows whose state changed.
@@ -507,7 +512,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let names: Vec<String> = s.rows.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = s.rows.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\n{}end=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -520,6 +525,7 @@ fn probe(s: &State, ui: &MainWindow) {
         ui.get_status(),
         ui.get_status_right(),
         names.join("|"),
+        files::probe_lines(s, ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
     // a reader it got all of it
@@ -780,6 +786,7 @@ fn main() {
             closed: vec![],
             settings,
             save_timer: Timer::default(),
+            files: files::Files::default(),
         })
     });
 
@@ -979,6 +986,18 @@ fn main() {
             new_tab(p, false);
         }
     });
+
+    // files
+    ui.on_clip_files(files::clip);
+    ui.on_paste(files::paste);
+    ui.on_delete(files::delete);
+    ui.on_rename_start(files::rename_start);
+    ui.on_rename_done(|t| files::rename_done(t.to_string()));
+    ui.on_rename_cancelled(files::rename_cancelled);
+    ui.on_new_folder(|| files::create(true));
+    ui.on_new_file(|| files::create(false));
+    ui.on_cancel_task(files::cancel_tasks);
+    ui.on_dialog_answer(files::answered);
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.run().expect("the window closed with an error");

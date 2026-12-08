@@ -1,0 +1,669 @@
+//! Copying, moving, deleting, renaming and creating files, as the Python app does them.
+//! Everything that touches a disk runs on a background thread; the window only gets told.
+
+use std::os::windows::fs::MetadataExt;
+use std::path::Path;
+use std::ptr::{null, null_mut};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Storage::FileSystem::CopyFileExW;
+
+const PROGRESS_CONTINUE: u32 = 0;
+const PROGRESS_CANCEL: u32 = 1;
+use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW};
+
+use crate::shell::{os_message, wide};
+use burrow_core::walk::join;
+
+const REPARSE_POINT: u32 = 0x400;
+const READONLY: u32 = 0x1;
+
+fn lower(p: &str) -> String {
+    p.trim_end_matches('\\').to_lowercase()
+}
+
+pub fn same_path(a: &str, b: &str) -> bool {
+    lower(a) == lower(b)
+}
+
+/// Whether `child` is `parent` or somewhere inside it.
+pub fn is_inside(child: &str, parent: &str) -> bool {
+    let (c, p) = (lower(child), lower(parent));
+    c == p || c.starts_with(&format!("{p}\\"))
+}
+
+pub fn same_volume(a: &str, b: &str) -> bool {
+    fn volume(p: &str) -> String {
+        if let Some(rest) = p.strip_prefix("\\\\") {
+            // \\pc\share
+            let mut parts = rest.splitn(3, '\\');
+            format!("{}\\{}", parts.next().unwrap_or(""), parts.next().unwrap_or("")).to_lowercase()
+        } else {
+            p.get(..2).unwrap_or(p).to_lowercase()
+        }
+    }
+    volume(a) == volume(b)
+}
+
+pub fn file_name(path: &str) -> &str {
+    let t = path.trim_end_matches('\\');
+    t.rsplit('\\').next().unwrap_or(t)
+}
+
+pub fn parent_of(path: &str) -> &str {
+    let t = path.trim_end_matches('\\');
+    match t.rfind('\\') {
+        Some(i) if i == 2 && t.as_bytes()[1] == b':' => &t[..3], // "C:\"
+        Some(i) => &t[..i],
+        None => t,
+    }
+}
+
+fn stem_ext(name: &str, is_dir: bool) -> (&str, &str) {
+    if is_dir {
+        return (name, "");
+    }
+    match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    }
+}
+
+/// A name in `folder` that isn't taken: the name itself, else "name (2)", "name (3)"…; or, for
+/// a copy into the same folder, "name - Copy", "name - Copy (2)"…
+pub fn free_name(folder: &str, name: &str, is_dir: bool, copy_style: bool, force_new: bool, exists: impl Fn(&str) -> bool) -> String {
+    if !copy_style && !force_new {
+        let p = join(folder, name);
+        if !exists(&p) {
+            return p;
+        }
+    }
+    let (stem, ext) = stem_ext(name, is_dir);
+    (1..)
+        .map(|i| {
+            let cand = match (copy_style, i) {
+                (true, 1) => format!("{stem} - Copy{ext}"),
+                (true, _) => format!("{stem} - Copy ({i}){ext}"),
+                (false, _) => format!("{stem} ({}){ext}", i + 1),
+            };
+            join(folder, &cand)
+        })
+        .find(|p| !exists(p))
+        .unwrap()
+}
+
+pub fn exists(p: &str) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+fn is_dir(p: &str) -> bool {
+    std::fs::metadata(p).map(|m| m.is_dir()).unwrap_or(false)
+}
+
+fn is_link(m: &std::fs::Metadata) -> bool {
+    m.file_attributes() & REPARSE_POINT != 0
+}
+
+fn err_text(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(code) => os_message(code as u32),
+        None => e.to_string(),
+    }
+}
+
+// ----- planning a copy or move
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    New,
+    Overwrite,
+    /// a file or folder of that name is already there: Replace, Skip or Keep both?
+    Conflict,
+}
+
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub src: String,
+    pub dst: String,
+    pub mode: Mode,
+}
+
+#[derive(Default)]
+pub struct Plan {
+    pub steps: Vec<Step>,
+    pub problems: Vec<String>,
+}
+
+impl Plan {
+    pub fn conflicts(&self) -> Vec<&str> {
+        self.steps.iter().filter(|s| s.mode == Mode::Conflict).map(|s| file_name(&s.src)).collect()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Choice {
+    Replace,
+    Skip,
+    KeepBoth,
+}
+
+/// What copying (or moving) `sources` into `target` means, step by step. Touches the disk:
+/// call it on a background thread.
+pub fn plan(sources: &[String], target: &str, moving: bool) -> Plan {
+    let mut plan = Plan::default();
+    if !is_dir(target) {
+        plan.problems.push(format!("The destination folder doesn't exist: {target}"));
+        return plan;
+    }
+    for s in sources {
+        let s = s.trim_end_matches('\\');
+        let name = file_name(s);
+        if !exists(s) {
+            plan.problems.push(format!("Not found: {s}"));
+        } else if s.len() <= 2 {
+            plan.problems.push(format!("Can't copy a whole drive: {s}"));
+        } else if is_dir(s) && is_inside(target, s) {
+            plan.problems.push(format!("Can't put a folder inside itself: {s}"));
+        } else if moving && same_path(parent_of(s), target) {
+            // already there
+        } else {
+            let dst = join(target, name);
+            if same_path(&dst, s) {
+                // a copy into its own folder: "name - Copy"
+                let d = free_name(target, name, is_dir(s), true, false, exists);
+                plan.steps.push(Step { src: s.into(), dst: d, mode: Mode::New });
+            } else if exists(&dst) {
+                if is_inside(s, &dst) {
+                    plan.problems.push(format!("Can't replace “{name}” with an item that is inside it."));
+                } else {
+                    plan.steps.push(Step { src: s.into(), dst, mode: Mode::Conflict });
+                }
+            } else {
+                plan.steps.push(Step { src: s.into(), dst, mode: Mode::New });
+            }
+        }
+    }
+    plan
+}
+
+/// The steps once you've said what to do with the names already taken. (Keep both looks for
+/// free names: background thread.)
+pub fn resolve(steps: Vec<Step>, choice: Choice, target: &str) -> Vec<Step> {
+    steps
+        .into_iter()
+        .filter_map(|mut s| {
+            if s.mode == Mode::Conflict {
+                match choice {
+                    Choice::Replace => s.mode = Mode::Overwrite,
+                    Choice::Skip => return None,
+                    Choice::KeepBoth => {
+                        s.dst = free_name(target, file_name(&s.src), is_dir(&s.src), false, true, exists);
+                        s.mode = Mode::New;
+                    }
+                }
+            }
+            Some(s)
+        })
+        .collect()
+}
+
+// ----- the copier
+
+/// One copy or move, as the window sees it while it runs.
+pub struct Job {
+    pub moving: bool,
+    pub label: String,
+    pub cancel: AtomicBool,
+    pub done: AtomicU64,
+    pub total: AtomicU64,
+    pub finished: AtomicBool,
+    pub errors: Mutex<Vec<String>>,
+}
+
+impl Job {
+    pub fn new(moving: bool, label: String) -> Job {
+        Job {
+            moving,
+            label,
+            cancel: AtomicBool::new(false),
+            done: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            finished: AtomicBool::new(false),
+            errors: Mutex::new(vec![]),
+        }
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+    fn error(&self, path: &str, e: &std::io::Error) {
+        self.errors.lock().unwrap().push(format!("{path}: {}", err_text(e)));
+    }
+}
+
+/// Bytes to copy for one source (a whole folder tree), for the progress pill.
+fn size(path: &str) -> u64 {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return 0 };
+    if !m.is_dir() {
+        return m.len();
+    }
+    if is_link(&m) {
+        return 0;
+    }
+    std::fs::read_dir(path)
+        .map(|rd| rd.flatten().map(|e| size(&e.path().to_string_lossy())).sum())
+        .unwrap_or(0)
+}
+
+fn clear_readonly(p: &str) {
+    if let Ok(m) = std::fs::symlink_metadata(p) {
+        if m.file_attributes() & READONLY != 0 {
+            let mut perms = m.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(p, perms);
+        }
+    }
+}
+
+/// Removes a file, a link, or a whole folder (read-only files included).
+pub fn remove(p: &str) -> std::io::Result<()> {
+    let m = std::fs::symlink_metadata(p)?;
+    if m.is_dir() && !is_link(&m) {
+        for e in std::fs::read_dir(p)?.flatten() {
+            remove(&e.path().to_string_lossy())?;
+        }
+        clear_readonly(p);
+        std::fs::remove_dir(p)
+    } else if m.is_dir() {
+        std::fs::remove_dir(p) // a link to a folder: the link only
+    } else {
+        clear_readonly(p);
+        std::fs::remove_file(p)
+    }
+}
+
+struct Progress<'a> {
+    job: &'a Job,
+    base: u64,
+}
+
+unsafe extern "system" fn on_progress(_total: i64, moved: i64, _: i64, _: i64, _: u32, _: u32, _: HANDLE, _: HANDLE, data: *const core::ffi::c_void) -> u32 {
+    let p = unsafe { &*(data as *const Progress) };
+    p.job.done.store(p.base + moved as u64, Ordering::Relaxed);
+    if p.job.cancelled() { PROGRESS_CANCEL } else { PROGRESS_CONTINUE }
+}
+
+/// One file, by Windows (attributes and dates kept); a cancelled copy leaves no half file.
+fn copy_file(job: &Job, src: &str, dst: &str) -> std::io::Result<()> {
+    if exists(dst) {
+        if is_dir(dst) {
+            remove(dst)?;
+        } else {
+            clear_readonly(dst);
+        }
+    }
+    let progress = Progress { job, base: job.done.load(Ordering::Relaxed) };
+    let (s, d) = (wide(src), wide(dst));
+    let ok = unsafe { CopyFileExW(s.as_ptr(), d.as_ptr(), Some(on_progress), &progress as *const Progress as *const _, null_mut(), 0) };
+    if ok == 0 {
+        let e = std::io::Error::last_os_error();
+        return if job.cancelled() { Ok(()) } else { Err(e) };
+    }
+    Ok(())
+}
+
+/// A folder and everything in it; links and junctions are skipped, not followed.
+fn copy_tree(job: &Job, src: &str, dst: &str) {
+    if exists(dst) && !is_dir(dst) {
+        if let Err(e) = remove(dst) {
+            return job.error(dst, &e);
+        }
+    }
+    if let Err(e) = std::fs::create_dir_all(dst) {
+        return job.error(dst, &e);
+    }
+    let items = match std::fs::read_dir(src) {
+        Ok(rd) => rd.flatten().collect::<Vec<_>>(),
+        Err(e) => return job.error(src, &e),
+    };
+    for e in items {
+        if job.cancelled() {
+            return;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        let (s, d) = (join(src, &name), join(dst, &name));
+        match e.metadata() {
+            Ok(m) if is_link(&m) => job.errors.lock().unwrap().push(format!("{s}: skipped (link or junction)")),
+            Ok(m) if m.is_dir() => copy_tree(job, &s, &d),
+            Ok(_) => {
+                if let Err(err) = copy_file(job, &s, &d) {
+                    job.error(&s, &err);
+                }
+            }
+            Err(err) => job.error(&s, &err),
+        }
+    }
+}
+
+/// A folder moved onto one of the same name on the same drive: their contents merge.
+fn merge_rename(job: &Job, src: &str, dst: &str) {
+    let items = match std::fs::read_dir(src) {
+        Ok(rd) => rd.flatten().collect::<Vec<_>>(),
+        Err(e) => return job.error(src, &e),
+    };
+    for e in items {
+        let name = e.file_name().to_string_lossy().to_string();
+        let (s, d) = (join(src, &name), join(dst, &name));
+        let r = (|| {
+            if exists(&d) {
+                if is_dir(&s) && is_dir(&d) {
+                    merge_rename(job, &s, &d);
+                    return Ok(());
+                }
+                remove(&d)?;
+            }
+            std::fs::rename(&s, &d)
+        })();
+        if let Err(err) = r {
+            job.error(&s, &err);
+        }
+    }
+    let _ = std::fs::remove_dir(src);
+}
+
+fn step(job: &Job, s: &Step) -> std::io::Result<()> {
+    let src_dir = std::fs::symlink_metadata(&s.src).map(|m| m.is_dir() && !is_link(&m)).unwrap_or(false);
+    if job.moving && same_volume(&s.src, &s.dst) {
+        if s.mode == Mode::Overwrite && exists(&s.dst) {
+            if src_dir && is_dir(&s.dst) {
+                merge_rename(job, &s.src, &s.dst);
+                return Ok(());
+            }
+            remove(&s.dst)?;
+        }
+        return std::fs::rename(&s.src, &s.dst);
+    }
+    let errors_before = job.errors.lock().unwrap().len();
+    if src_dir {
+        copy_tree(job, &s.src, &s.dst);
+        if job.moving && !job.cancelled() && job.errors.lock().unwrap().len() == errors_before {
+            remove(&s.src)?;
+        }
+    } else {
+        copy_file(job, &s.src, &s.dst)?;
+        if job.moving && !job.cancelled() {
+            remove(&s.src)?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs a copy or move (on a background thread), collecting errors instead of stopping.
+pub fn run(job: &Job, steps: &[Step]) {
+    let total: u64 = steps.iter().filter(|s| !(job.moving && same_volume(&s.src, &s.dst))).map(|s| size(&s.src)).sum();
+    job.total.store(total, Ordering::Relaxed);
+    for s in steps {
+        if job.cancelled() {
+            break;
+        }
+        if let Err(e) = step(job, s) {
+            job.error(&s.src, &e);
+        }
+    }
+    job.finished.store(true, Ordering::Release);
+}
+
+// ----- delete, rename, create
+
+/// Windows' own delete: to the Recycle Bin, or for good. Windows shows its own progress for
+/// a big one. Returns Windows' code (0 = done) and whether it was cancelled.
+pub fn delete(paths: &[String], permanent: bool) -> (i32, bool) {
+    let mut from: Vec<u16> = vec![];
+    for p in paths {
+        from.extend(p.encode_utf16());
+        from.push(0);
+    }
+    from.push(0);
+    let mut flags = FOF_NOCONFIRMATION | FOF_NOERRORUI;
+    if !permanent {
+        flags |= FOF_ALLOWUNDO | FOF_WANTNUKEWARNING;
+    }
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: null(),
+        fFlags: flags as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: null_mut(),
+        lpszProgressTitle: null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    (code, op.fAnyOperationsAborted != 0)
+}
+
+/// Why a name can't be used, if it can't.
+pub fn bad_name(name: &str) -> Option<String> {
+    let t = name.trim();
+    if t.is_empty() {
+        return Some("A name can't be empty".into());
+    }
+    if let Some(c) = name.chars().find(|c| "\\/:*?\"<>|".contains(*c) || c.is_control()) {
+        return Some(format!("A name can't contain {c}"));
+    }
+    if t == "." || t == ".." || name.ends_with('.') || name.ends_with(' ') {
+        return Some("A name can't end with a dot or a space".into());
+    }
+    None
+}
+
+pub fn rename(folder: &str, old: &str, new: &str) -> Result<(), String> {
+    if let Some(why) = bad_name(new) {
+        return Err(why);
+    }
+    let (from, to) = (join(folder, old), join(folder, new));
+    // only the case changing is fine; anything else must not replace what's there
+    if !old.eq_ignore_ascii_case(new) && exists(&to) {
+        return Err(format!("“{new}” already exists here"));
+    }
+    std::fs::rename(&from, &to).map_err(|e| err_text(&e))
+}
+
+/// A new folder or empty file with a free name; its name.
+pub fn create(folder: &str, name: &str, dir: bool) -> Result<String, String> {
+    let p = free_name(folder, name, dir, false, false, exists);
+    let r = if dir { std::fs::create_dir(&p) } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&p).map(|_| ()) };
+    r.map(|_| file_name(&p).to_string()).map_err(|e| format!("Couldn't create “{}”: {}", file_name(&p), err_text(&e)))
+}
+
+// ----- TeraCopy
+
+/// TeraCopy.exe: the one set in Settings, else where it's usually installed.
+pub fn find_teracopy(configured: &str) -> Option<String> {
+    if !configured.is_empty() && Path::new(configured).is_file() {
+        return Some(configured.to_string());
+    }
+    if let Some(p) = crate::shell::app_path("TeraCopy.exe") {
+        if Path::new(&p).is_file() {
+            return Some(p);
+        }
+    }
+    let local = std::env::var("LOCALAPPDATA").map(|l| format!("{l}\\Programs")).unwrap_or_default();
+    ["ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .chain([local])
+        .filter(|b| !b.is_empty())
+        .map(|b| format!("{b}\\TeraCopy\\TeraCopy.exe"))
+        .find(|p| Path::new(p).is_file())
+}
+
+/// TeraCopy's command line: `TeraCopy.exe Copy|Move <source> <target>\`, the source being
+/// `*"listfile"` for several items. (It reads its command line without backslash escapes.)
+pub fn teracopy_command(exe: &str, sources: &[String], list_file: Option<&str>, target: &str, moving: bool, close: bool) -> String {
+    let op = if moving { "Move" } else { "Copy" };
+    let tgt = if target.ends_with('\\') { target.to_string() } else { format!("{target}\\") };
+    let src = match list_file {
+        Some(l) => format!("*\"{l}\""),
+        None => format!("\"{}\"", sources[0]),
+    };
+    let mut cmd = format!("\"{exe}\" {op} {src} \"{tgt}\"");
+    if close {
+        cmd.push_str(" /Close");
+    }
+    cmd
+}
+
+/// Hands a copy or move to TeraCopy.
+pub fn teracopy(exe: &str, sources: &[String], target: &str, moving: bool, close: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let list = if sources.len() > 1 {
+        let dir = std::env::temp_dir().join("Burrow");
+        let _ = std::fs::create_dir_all(&dir);
+        cleanup_teracopy_lists(&dir);
+        let f = dir.join(format!("teracopy-{}-{}.txt", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+        // UTF-16 with a BOM, one path per line
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in sources.join("\r\n").encode_utf16().chain("\r\n".encode_utf16()) {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        std::fs::write(&f, bytes).map_err(|e| err_text(&e))?;
+        Some(f.to_string_lossy().to_string())
+    } else {
+        None
+    };
+    let cmd = teracopy_command(exe, sources, list.as_deref(), target, moving, close);
+    let args = cmd[exe.len() + 2..].trim_start();
+    std::process::Command::new(exe).raw_arg(args).spawn().map(|_| ()).map_err(|e| format!("Couldn't start TeraCopy: {}", err_text(&e)))
+}
+
+/// TeraCopy file lists older than a day.
+fn cleanup_teracopy_lists(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 86400);
+        if old && e.file_name().to_string_lossy().starts_with("teracopy-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn names_and_paths() {
+        let taken: HashSet<&str> = ["C:\\d\\a.txt", "C:\\d\\a (2).txt", "C:\\d\\a - Copy.txt", "C:\\d\\New folder"].into();
+        let ex = |p: &str| taken.contains(p);
+        assert_eq!(free_name("C:\\d", "b.txt", false, false, false, ex), "C:\\d\\b.txt");
+        assert_eq!(free_name("C:\\d", "a.txt", false, false, false, ex), "C:\\d\\a (3).txt");
+        assert_eq!(free_name("C:\\d", "a.txt", false, true, false, ex), "C:\\d\\a - Copy (2).txt");
+        assert_eq!(free_name("C:\\d", "New folder", true, false, false, ex), "C:\\d\\New folder (2)");
+        assert_eq!(free_name("C:\\d", "b.txt", false, false, true, ex), "C:\\d\\b (2).txt"); // keep both
+        assert_eq!(free_name("C:\\", ".gitignore", false, true, false, ex), "C:\\.gitignore - Copy");
+        assert!(is_inside("C:\\a\\b", "c:\\A"));
+        assert!(is_inside("C:\\a", "C:\\a\\"));
+        assert!(!is_inside("C:\\ab", "C:\\a"));
+        assert!(same_volume("c:\\x", "C:\\y"));
+        assert!(!same_volume("C:\\x", "D:\\x"));
+        assert!(same_volume("\\\\pc\\share\\a", "\\\\PC\\Share\\b"));
+        assert!(!same_volume("\\\\pc\\one\\a", "\\\\pc\\two\\a"));
+        assert_eq!(parent_of("C:\\a\\b.txt"), "C:\\a");
+        assert_eq!(parent_of("C:\\a"), "C:\\");
+        assert_eq!(file_name("C:\\a\\b\\"), "b");
+        assert!(bad_name("a:b").is_some() && bad_name("  ").is_some() && bad_name("x.").is_some());
+        assert!(bad_name("Report (final).txt").is_none());
+    }
+
+    #[test]
+    fn teracopy_command_line() {
+        let one = teracopy_command("C:\\TC\\TeraCopy.exe", &["C:\\a b\\x.txt".into()], None, "D:\\to", false, false);
+        assert_eq!(one, "\"C:\\TC\\TeraCopy.exe\" Copy \"C:\\a b\\x.txt\" \"D:\\to\\\"");
+        let many = teracopy_command("T.exe", &["a".into(), "b".into()], Some("C:\\t\\list.txt"), "D:\\", true, true);
+        assert_eq!(many, "\"T.exe\" Move *\"C:\\t\\list.txt\" \"D:\\\" /Close");
+    }
+
+    fn sandbox(name: &str) -> String {
+        let d = std::env::temp_dir().join(format!("burrow-fileops-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn copy_move_and_conflicts() {
+        let d = sandbox("copy");
+        let (src, dst) = (join(&d, "src"), join(&d, "dst"));
+        std::fs::create_dir_all(join(&src, "folder\\deep")).unwrap();
+        std::fs::write(join(&src, "folder\\deep\\f.txt"), "deep").unwrap();
+        std::fs::write(join(&src, "a.txt"), "new a").unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(join(&dst, "a.txt"), "old a").unwrap();
+
+        let sources = vec![join(&src, "a.txt"), join(&src, "folder")];
+        let p = plan(&sources, &dst, false);
+        assert!(p.problems.is_empty());
+        assert_eq!(p.conflicts(), ["a.txt"]);
+        // Keep both: a (2).txt next to the old one
+        let steps = resolve(p.steps.clone(), Choice::KeepBoth, &dst);
+        let job = Job::new(false, String::new());
+        run(&job, &steps);
+        assert!(job.errors.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(join(&dst, "a.txt")).unwrap(), "old a");
+        assert_eq!(std::fs::read_to_string(join(&dst, "a (2).txt")).unwrap(), "new a");
+        assert_eq!(std::fs::read_to_string(join(&dst, "folder\\deep\\f.txt")).unwrap(), "deep");
+        assert_eq!(job.done.load(Ordering::Relaxed), job.total.load(Ordering::Relaxed));
+        // Replace
+        let steps = resolve(plan(&sources[..1], &dst, false).steps, Choice::Replace, &dst);
+        run(&Job::new(false, String::new()), &steps);
+        assert_eq!(std::fs::read_to_string(join(&dst, "a.txt")).unwrap(), "new a");
+        // Skip
+        std::fs::write(join(&src, "a.txt"), "newer").unwrap();
+        let steps = resolve(plan(&sources[..1], &dst, false).steps, Choice::Skip, &dst);
+        assert!(steps.is_empty());
+        // a copy into its own folder
+        let steps = plan(&[join(&dst, "a.txt")], &dst, false).steps;
+        assert_eq!(file_name(&steps[0].dst), "a - Copy.txt");
+        // problems
+        let p = plan(&[join(&src, "folder"), join(&src, "nope")], &join(&src, "folder\\deep"), false);
+        assert_eq!(p.problems.len(), 2);
+        assert!(plan(&[join(&src, "a.txt")], &src, true).steps.is_empty()); // moving where it is
+
+        // move (same drive): merging a folder onto one of the same name
+        let steps = resolve(plan(&[join(&src, "folder")], &dst, true).steps, Choice::Replace, &dst);
+        std::fs::write(join(&src, "folder\\deep\\g.txt"), "g").unwrap();
+        let job = Job::new(true, String::new());
+        run(&job, &steps);
+        assert!(job.errors.lock().unwrap().is_empty(), "{:?}", job.errors.lock().unwrap());
+        assert!(!exists(&join(&src, "folder")));
+        assert!(exists(&join(&dst, "folder\\deep\\g.txt")) && exists(&join(&dst, "folder\\deep\\f.txt")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn create_rename_remove() {
+        let d = sandbox("create");
+        assert_eq!(create(&d, "New folder", true).unwrap(), "New folder");
+        assert_eq!(create(&d, "New folder", true).unwrap(), "New folder (2)");
+        assert_eq!(create(&d, "New Text Document.txt", false).unwrap(), "New Text Document.txt");
+        assert!(rename(&d, "New folder (2)", "New folder").is_err()); // taken
+        assert!(rename(&d, "New folder (2)", "bad|name").is_err());
+        rename(&d, "New folder (2)", "Second").unwrap();
+        rename(&d, "Second", "SECOND").unwrap(); // only the case
+        assert!(exists(&join(&d, "SECOND")));
+        std::fs::write(join(&d, "SECOND\\ro.txt"), "x").unwrap();
+        let mut perms = std::fs::metadata(join(&d, "SECOND\\ro.txt")).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(join(&d, "SECOND\\ro.txt"), perms).unwrap();
+        remove(&join(&d, "SECOND")).unwrap(); // read-only files too
+        assert!(!exists(&join(&d, "SECOND")));
+        let (code, aborted) = delete(&[join(&d, "New folder")], true);
+        assert_eq!((code, aborted), (0, false));
+        assert!(!exists(&join(&d, "New folder")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
