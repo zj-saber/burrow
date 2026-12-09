@@ -1,8 +1,9 @@
 """Draw Burrow's app icon and write a multi-size .ico (PNG-compressed entries).
 
-The mark: a minimal forest green folder (flat, two tones, no tile), matching the Forest colors.
+The mark: a minimal folder (flat, two tones, no tile) wearing a ferret's mask: a dark band
+with two eyes across the front. Forest green for stable builds, dark blue with --nightly.
 
-Usage: python tools/make_icon.py assets/burrow.ico [preview.png]
+Usage: python tools/make_icon.py assets/burrow.ico [preview.png] [--nightly]
 """
 import struct
 import sys
@@ -11,7 +12,8 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath
 
 SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
-BACK, FRONT = "#265c3a", "#367d4c"     # forest green: back and tab, front
+BACK, FRONT, MASK = "#265c3a", "#367d4c", "#1a4228"     # forest green: back and tab, front, mask
+NIGHTLY = ("#1f3f78", "#2b5aa6", "#142a52")              # dark blue for nightly builds
 
 
 def _rounded(x, y, w, h, r):
@@ -34,6 +36,15 @@ def draw(p: QPainter, size: int):
         _rounded(fx * s, back_y * s, tab_w * s, 40 * s, 16 * s))
     p.fillPath(back, QColor(BACK))
     p.fillPath(_rounded(fx * s, front_y * s, fw * s, (bottom - front_y) * s, 24 * s), QColor(FRONT))
+    # The mask: a rounded band across the middle of the front, with two eyes. Bolder when tiny.
+    mid = (front_y + bottom) / 2
+    band_h, inset, eye_r = (60, 22, 17) if small else (44, 22, 12)
+    p.fillPath(_rounded((fx + inset) * s, (mid - band_h / 2) * s, (fw - 2 * inset) * s, band_h * s,
+                        band_h / 2 * s), QColor(MASK))
+    eye = QPainterPath()
+    for ex in (fx + fw * 0.32, fx + fw * 0.68):
+        eye.addEllipse(QRectF((ex - eye_r) * s, (mid - eye_r) * s, 2 * eye_r * s, 2 * eye_r * s))
+    p.fillPath(eye, QColor("#ffffff"))
 
 
 def render(size: int) -> QImage:
@@ -94,6 +105,9 @@ def write_preview(out: str):
 
 if __name__ == "__main__":
     app = QGuiApplication(sys.argv[:1])  # noqa: F841 - needed for QPainter
-    write_ico(sys.argv[1] if len(sys.argv) > 1 else "assets/burrow.ico")
-    if len(sys.argv) > 2:
-        write_preview(sys.argv[2])
+    args = [a for a in sys.argv[1:] if a != "--nightly"]
+    if "--nightly" in sys.argv:
+        BACK, FRONT, MASK = NIGHTLY
+    write_ico(args[0] if args else "assets/burrow.ico")
+    if len(args) > 1:
+        write_preview(args[1])
