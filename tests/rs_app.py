@@ -321,7 +321,7 @@ os.makedirs(os.path.dirname(settings_file))
 beta = os.path.join(sandbox, "beta")
 alpha = os.path.join(sandbox, "alpha")
 json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "session_tabs": [sandbox + '\\' + "nowhere"],
-           "recent_servers": ["\\\\testpc", "not a server"]}, open(settings_file, "w"))
+           "recent_servers": ["\\\\testpc", "not a server"], "check_updates": False}, open(settings_file, "w"))   # never GitHub
 # folder sizes Everything gave last time (as the Python app keeps them): shown at once
 json.dump({sandbox.lower(): {alpha.lower(): 123456}}, open(os.path.join(appdata, "Burrow", "sizes.json"), "w"))
 
@@ -888,7 +888,7 @@ try:
             key(hwnd, 0x28)
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
-        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,about"), p.get("menu"))
+        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,about,update"), p.get("menu"))
         for _ in range(3):
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
@@ -1103,6 +1103,74 @@ try:
         check("Ctrl+W on the last tab closes the window", k32.WaitForSingleObject(pi2.hProcess, 5000) == 0)
         saved = json.load(open(settings_file, encoding="utf-8"))
         check("...and that tab is the one restored next time", saved.get("session_tabs") == [sandbox], str(saved.get("session_tabs")))
+
+        # updates, offline: a copy of Burrow is told of a newer nightly by a file of ours (never
+        # GitHub), shows Update, and Tools ▸ Update to … swaps its exe and starts the new one
+        import zipfile, hashlib
+        upd = os.path.join(out, "rs_update"); shutil.rmtree(upd, ignore_errors=True)
+        os.makedirs(os.path.join(upd, "app")); os.makedirs(os.path.join(upd, "zip", "Burrow")); os.makedirs(os.path.join(upd, "appdata", "Burrow"))
+        app_exe = os.path.join(upd, "app", "Burrow.exe"); shutil.copy(EXE, app_exe)
+        new_exe = os.path.join(upd, "zip", "Burrow", "Burrow.exe"); shutil.copy(EXE, new_exe)
+        open(new_exe, "ab").write(b"BURROW-UPDATE-TEST")              # runs the same, but it's told apart
+        zpath = os.path.join(upd, "Burrow-nightly-2099-01-01-windows-x64.zip")
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(new_exe, "Burrow/Burrow.exe")
+        feed = os.path.join(upd, "feed.json")
+        json.dump([{"tag_name": "nightly-2099-01-01", "prerelease": True, "target_commitish": "f" * 40, "published_at": "2099-01-01T00:00:00Z",
+                    "assets": [{"name": os.path.basename(zpath), "browser_download_url": "file:///" + zpath.replace(os.sep, "/"),
+                                "digest": "sha256:" + hashlib.sha256(open(zpath, "rb").read()).hexdigest()}]}], open(feed, "w"))
+        json.dump({"session_tabs": [sandbox], "check_updates": True}, open(os.path.join(upd, "appdata", "Burrow", "settings.json"), "w"))
+        env3 = dict(env); env3["APPDATA"] = os.path.join(upd, "appdata"); env3["BURROW_UPDATE_FEED"] = feed
+        block3 = "".join(f"{k}={v}\0" for k, v in env3.items()) + "\0"
+        os.remove(PROBE)
+        pi3 = PROCESS_INFORMATION()
+        k32.CreateProcessW(app_exe, f'"{app_exe}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block3), os.path.dirname(app_exe),
+                           ctypes.byref(si), ctypes.byref(pi3))
+        started.append(pi3)
+        u32.WaitForInputIdle(pi3.hProcess, 10000)
+        h3 = None
+        for _ in range(40):
+            h3 = window(desk, pi3.dwProcessId)
+            if h3:
+                break
+            time.sleep(0.05)
+        p = wait_probe(lambda p: p["update"] != "", 12)
+        check("a newer nightly brings the Update button", p.get("update") == "nightly-2099-01-01", p.get("update"))
+        time.sleep(0.2); snapshot(h3, os.path.join(out, "rs_app_update.png"))
+        r = W.RECT(); u32.GetClientRect(h3, ctypes.byref(r))
+        click(h3, r.right - int(24 * s), int(NAV_Y * s))               # ☰ ▸ Tools ▸ Update to …
+        wait_probe(lambda p: p["menu"] != "")
+        for _ in range(5):
+            key(h3, 0x28)
+        key(h3, 0x27)
+        p = wait_probe(lambda p: " > " in p["menu"])
+        check("...and Tools ▸ Update to it", p.get("menu", "").endswith(",about,update"), p.get("menu"))
+        for _ in range(4):
+            key(h3, 0x28)
+        key(h3, 0x0D)
+        check("...which closes this Burrow", k32.WaitForSingleObject(pi3.hProcess, 20000) == 0)
+        check("...puts the new Burrow.exe in its place", open(app_exe, "rb").read().endswith(b"BURROW-UPDATE-TEST"))
+        if os.path.exists(PROBE):
+            os.remove(PROBE)
+        p = wait_probe(lambda p: p["folder"] == sandbox, 10)
+        check("...and starts it, with the tabs", p.get("folder") == sandbox, p.get("folder"))
+        t0 = time.time()
+        while os.path.exists(app_exe + ".old") and time.time() - t0 < 5:
+            time.sleep(0.1)
+        check("...which removes the old one", not os.path.exists(app_exe + ".old"))
+        def close_all(desk):                                         # the new Burrow isn't one we started
+            hs = []
+            u32.EnumDesktopWindows(desk, ENUMPROC(lambda h, _: hs.append(h) or True), 0)
+            for h in hs:
+                pid = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                k32.OpenProcess.restype = W.HANDLE
+                hp = k32.OpenProcess(0x0001 | 0x00100000 | 0x1000, False, pid.value)   # TERMINATE | SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+                name = ctypes.create_unicode_buffer(600); n = W.DWORD(600)
+                if hp and k32.QueryFullProcessImageNameW(hp, 0, name, ctypes.byref(n)) and os.path.normcase(name.value) == os.path.normcase(app_exe):
+                    k32.TerminateProcess(hp, 0); k32.WaitForSingleObject(hp, 5000)
+                if hp:
+                    k32.CloseHandle(hp)
+        close_all(desk)
 finally:
     for q in started:
         k32.TerminateProcess(q.hProcess, 0); k32.WaitForSingleObject(q.hProcess, 5000)

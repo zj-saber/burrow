@@ -13,6 +13,9 @@ fn main() {
     let (date, hash) = (git(&["log", "-1", "--format=%cs"]), git(&["rev-parse", "--short", "HEAD"]));
     let build = if hash.is_empty() { "nightly".to_string() } else { format!("nightly {date} ({hash})") };
     println!("cargo:rustc-env=BURROW_BUILD={build}");
+    // for the update check: this build's commit and when it was made
+    println!("cargo:rustc-env=BURROW_COMMIT={}", git(&["rev-parse", "HEAD"]));
+    println!("cargo:rustc-env=BURROW_COMMIT_TIME={}", git(&["log", "-1", "--format=%ct"]));
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/refs/heads");
     icon();

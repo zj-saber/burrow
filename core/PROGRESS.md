@@ -332,6 +332,16 @@ today's Python app use and test them meanwhile.
                columns' whole width (min 360 px), so the pane fits and the window can be
                narrow. Not yet: renaming and reordering bookmarks, browsing the network
                (only computers you typed or opened).
+               Nightly updates (app\src\update.rs): 4 s after the start (if `check_updates`)
+               and from Tools ▸ Check for updates, GitHub's releases are read; a nightly of
+               another commit, published after this build's commit (build.rs gives both), puts
+               an Update button left of ☰ (and Tools ▸ Update to …). Installing downloads its
+               zip (only from this repository's release downloads), checks it against the
+               SHA-256 GitHub lists, unpacks it with Windows' tar, renames the running
+               Burrow.exe to Burrow.exe.old, puts the new one in its place and starts it once
+               the window closed (the tabs come back); the next start removes the .old one.
+               No crates: urlmon downloads, BCrypt hashes. Tests never reach GitHub
+               (`BURROW_UPDATE_FEED`: a file of their own, with a fake nightly they install).
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

@@ -322,6 +322,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             item("properties", "Properties", "Alt+Enter"),
             sep(),
             item("about", "About Burrow", ""),
+            item("update", &crate::update::menu_label(s), ""),
         ],
         "crumbs" => s.chrome.crumbs[..s.chrome.folded].iter().map(|(l, p, _)| item(&format!("go:{p}"), l, "")).collect(),
         _ => vec![],

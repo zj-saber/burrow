@@ -27,6 +27,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod thumbs;
+mod update;
 mod watch;
 
 use std::cell::RefCell;
@@ -157,6 +158,7 @@ struct State {
     grid: grid::Grid,
     columns: columns::Columns,
     sidebar: sidebar::Sidebar,
+    update: update::Update,
 }
 
 thread_local! {
@@ -623,7 +625,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
     drop(raw);
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -645,6 +647,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
         sidebar::probe_lines(ui),
+        update::probe_lines(ui),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -1046,6 +1049,7 @@ fn main() {
             grid: grid::Grid::new(start_mode, icon_px),
             columns: columns::Columns::default(),
             sidebar: sidebar::Sidebar::default(),
+            update: update::Update::default(),
         })
     });
 
@@ -1062,6 +1066,7 @@ fn main() {
     with(|s, ui| {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
+        update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", false));
     });
     std::thread::spawn(|| {
@@ -1279,6 +1284,7 @@ fn main() {
         session_changed(s);
         let _ = s.settings.save();
     });
+    update::restart_if_asked();
 }
 
 #[cfg(test)]

@@ -802,6 +802,8 @@ export component MainWindow inherits Window {
     in property <bool> peek-shown;
     in property <bool> preview-shown;
     in property <bool> pane-shown;          // the preview pane (Alt+P)
+    in property <string> update-tag;        // a newer nightly ("" none): the Update button
+    in property <bool> update-busy;         // ...downloading it
     in property <string> preview-name;
     in property <string> preview-kind;
     in property <string> preview-size;
@@ -1355,6 +1357,24 @@ export component MainWindow inherits Window {
                         glyph: root.command-bar ? "\u{E70E}" : "\u{E70D}";
                         tip: root.command-bar ? "Hide the toolbar" : "Show the toolbar";
                         clicked => { root.menu-chosen("toolbar"); }
+                    }
+                    if root.update-tag != "": Rectangle {
+                        width: upd-text.preferred-width + 20px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: root.update-busy ? Theme.hover : upd-touch.has-hover ? Theme.accent.darker(0.15) : Theme.accent;
+                        upd-text := Text {
+                            text: root.update-busy ? "Updating…" : "Update";
+                            color: root.update-busy ? Theme.dim : #ffffff;
+                            font-size: 12px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        upd-touch := TouchArea {
+                            enabled: !root.update-busy;
+                            clicked => { root.menu-chosen("update"); }
+                        }
                     }
                     NavButton {
                         glyph: "\u{E700}";

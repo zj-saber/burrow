@@ -313,6 +313,7 @@ pub fn chosen(id: SharedString) {
         }),
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
         "preview_pane" => with(crate::columns::toggle_pane),
+        "update" => crate::update::chosen(),
         "bookmark" => with(|s, ui| {
             crate::sidebar::toggle(s, ui);
             probe(s, ui);
