@@ -287,6 +287,18 @@ def right_click(hwnd, x, y):
 
 
 def snapshot(hwnd, path):
+    # this script doesn't follow the display's scaling, so Windows would give it a shrunk
+    # rectangle (and the picture would miss the right part): this thread follows it for now
+    u32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    u32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    before = u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # per-monitor aware (v2)
+    try:
+        return _snapshot(hwnd, path)
+    finally:
+        u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
+def _snapshot(hwnd, path):
     r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
     w, h = r.right - r.left, r.bottom - r.top
     bits = ctypes.c_void_p(); dc = g32.CreateCompatibleDC(None)
@@ -321,7 +333,7 @@ os.makedirs(os.path.dirname(settings_file))
 beta = os.path.join(sandbox, "beta")
 alpha = os.path.join(sandbox, "alpha")
 json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "session_tabs": [sandbox + '\\' + "nowhere"],
-           "recent_servers": ["\\\\testpc", "not a server"], "check_updates": False}, open(settings_file, "w"))   # never GitHub
+           "recent_servers": ["\\\\testpc", "not a server"], "check_updates": False, "preview_pane": False}, open(settings_file, "w"))   # never GitHub
 # folder sizes Everything gave last time (as the Python app keeps them): shown at once
 json.dump({sandbox.lower(): {alpha.lower(): 123456}}, open(os.path.join(appdata, "Burrow", "sizes.json"), "w"))
 
@@ -1049,8 +1061,12 @@ try:
         ctrl_shift_key(hwnd, ord("6"))
         p = wait_probe(lambda p: p["view"] == "list" and p["columns"] == "")
         check("...and back to the list: the columns go", p.get("view") == "list" and p.get("columns") == "" and p.get("peek") == "", p.get("columns"))
-        go(hwnd, sandbox)
-        p = wait_probe(lambda p: p["folder"] == sandbox)
+        for _ in range(3):                                             # a posted Shift can go missing ("C;"): type again
+            go(hwnd, sandbox)
+            p = wait_probe(lambda p: p["folder"] == sandbox)
+            if p.get("folder") == sandbox:
+                break
+            key(hwnd, 0x1B); time.sleep(0.2)                           # Esc: out of the address
 
         click(hwnd, bx, row_y(hwnd, 14))
         drag(hwnd, bx, row_y(hwnd, 0) - 4, bx - 60, row_y(hwnd, 3))
@@ -1119,7 +1135,7 @@ try:
         json.dump([{"tag_name": "nightly-2099-01-01", "prerelease": True, "target_commitish": "f" * 40, "published_at": "2099-01-01T00:00:00Z",
                     "assets": [{"name": os.path.basename(zpath), "browser_download_url": "file:///" + zpath.replace(os.sep, "/"),
                                 "digest": "sha256:" + hashlib.sha256(open(zpath, "rb").read()).hexdigest()}]}], open(feed, "w"))
-        json.dump({"session_tabs": [sandbox], "check_updates": True}, open(os.path.join(upd, "appdata", "Burrow", "settings.json"), "w"))
+        json.dump({"session_tabs": [sandbox], "check_updates": True, "preview_pane": False}, open(os.path.join(upd, "appdata", "Burrow", "settings.json"), "w"))
         env3 = dict(env); env3["APPDATA"] = os.path.join(upd, "appdata"); env3["BURROW_UPDATE_FEED"] = feed
         block3 = "".join(f"{k}={v}\0" for k, v in env3.items()) + "\0"
         os.remove(PROBE)

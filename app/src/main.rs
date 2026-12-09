@@ -1067,7 +1067,7 @@ fn main() {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
         update::start(s);
-        ui.set_pane_shown(s.settings.bool("preview_pane", false));
+        ui.set_pane_shown(s.settings.bool("preview_pane", true));
     });
     std::thread::spawn(|| {
         shell::init_com();

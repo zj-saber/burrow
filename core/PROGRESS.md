@@ -342,6 +342,10 @@ today's Python app use and test them meanwhile.
                the window closed (the tabs come back); the next start removes the .old one.
                No crates: urlmon downloads, BCrypt hashes. Tests never reach GitHub
                (`BURROW_UPDATE_FEED`: a file of their own, with a fake nightly they install).
+               The preview pane is on until turned off, with its own button by the toolbar's
+               chevron (lit while it shows); the sidebar's icons sit level with their names.
+               Test pictures now show the whole window (the script follows the display's
+               scaling while it takes one; before, Windows gave it a shrunk rectangle).
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

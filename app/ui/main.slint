@@ -108,11 +108,12 @@ component NavButton inherits Rectangle {
     in property <string> glyph;
     in property <string> tip;
     in property <bool> enabled: true;
+    in property <bool> checked;
     callback clicked();
     width: 32px;
     height: 32px;
     border-radius: 6px;
-    background: touch.has-hover && enabled ? Theme.hover : transparent;
+    background: checked ? Theme.select : touch.has-hover && enabled ? Theme.hover : transparent;
     Text {
         text: glyph;
         font-family: Theme.icons;
@@ -481,11 +482,14 @@ component SideItem inherits Rectangle {
         padding-left: 10px;
         padding-right: 8px;
         spacing: 10px;
-        Image {
-            source: place.icon;
-            width: 16px;
-            height: 16px;
-            image-fit: contain;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: place.icon;
+                width: 16px;
+                height: 16px;
+                image-fit: contain;
+            }
         }
         Text {
             text: place.label;
@@ -1353,6 +1357,13 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { width: 4px; }
+                    NavButton {
+                        glyph: "\u{E8A1}";
+                        tip: "Preview pane (Alt+P)";
+                        checked: root.pane-shown && !in-columns;
+                        enabled: !in-columns;
+                        clicked => { root.menu-chosen("preview_pane"); }
+                    }
                     NavButton {
                         glyph: root.command-bar ? "\u{E70E}" : "\u{E70D}";
                         tip: root.command-bar ? "Hide the toolbar" : "Show the toolbar";
