@@ -194,20 +194,26 @@ pub fn human_size(n: u64) -> String {
     String::new()
 }
 
-/// The parent folder, or None at a drive's root ("C:\") or a share's root (\\pc\share).
+/// The parent folder, or None at a drive's root ("C:\") or a computer (\\pc); a share's
+/// root (\\pc\share) is in its computer.
 pub fn parent(path: &str) -> Option<String> {
     let t = path.trim_end_matches('\\');
     if t.len() <= 2 && t.ends_with(':') {
         return None;
     }
     if let Some(rest) = t.strip_prefix("\\\\") {
-        if rest.matches('\\').count() < 2 {
+        if !rest.contains('\\') {
             return None;
         }
     }
     let i = t.rfind('\\')?;
     let p = &t[..i];
     Some(if p.len() == 2 && p.ends_with(':') { format!("{p}\\") } else { p.to_string() })
+}
+
+/// A computer on the network (\\name), not a folder on it.
+pub fn is_server(path: &str) -> bool {
+    path.strip_prefix("\\\\").map(|r| r.trim_end_matches('\\')).is_some_and(|r| !r.is_empty() && !r.contains('\\'))
 }
 
 /// What a folder is called in its tab and the window title: its name, or "C:" for a drive.
@@ -392,7 +398,10 @@ mod tests {
         assert_eq!(parent("C:\\Users"), Some("C:\\".into()));
         assert_eq!(parent("C:\\"), None);
         assert_eq!(parent("\\\\pc\\share\\a"), Some("\\\\pc\\share".into()));
-        assert_eq!(parent("\\\\pc\\share"), None);
+        assert_eq!(parent("\\\\pc\\share"), Some("\\\\pc".into()));
+        assert_eq!(parent("\\\\pc"), None);
+        assert!(is_server("\\\\pc") && is_server("\\\\pc\\"));
+        assert!(!is_server("\\\\pc\\share") && !is_server("\\\\") && !is_server("C:\\"));
         assert_eq!(display_name("C:\\Users\\z"), "z");
         assert_eq!(display_name("C:\\"), "C:");
         assert_eq!(normalize(" \"c:/users/z/\" "), "C:\\users\\z");

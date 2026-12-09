@@ -113,6 +113,9 @@ pub fn update(s: &mut State, ui: &MainWindow) {
         ui.set_peek_shown(false);
         ui.set_preview_shown(false);
         s.columns.peeked.clear();
+        if ui.get_pane_shown() {
+            current_changed(s, ui);
+        }
         return;
     }
     let chain = chain_of(&s.folder);
@@ -175,11 +178,12 @@ fn show_chain(s: &mut State) {
 
 /// The current row moved: after a moment's rest, the peek or preview shows it.
 pub fn current_changed(s: &mut State, ui: &MainWindow) {
-    if s.grid.mode != Mode::Columns {
+    let pane = pane(s, ui);
+    if s.grid.mode != Mode::Columns && !pane {
         return;
     }
     let target = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)).map(|&i| s.entries[i].path(&s.folder));
-    let Some(target) = target.filter(|_| !s.find.searched) else {
+    let Some(target) = target.filter(|_| pane || !s.find.searched) else {
         s.columns.peeked.clear();
         ui.set_peek_shown(false);
         ui.set_preview_shown(false);
@@ -191,6 +195,28 @@ pub fn current_changed(s: &mut State, ui: &MainWindow) {
     s.columns.timer.start(TimerMode::SingleShot, PEEK_AFTER, || with(peek_now));
 }
 
+/// The preview pane is open (and not in Columns view, which has its own).
+fn pane(s: &State, ui: &MainWindow) -> bool {
+    s.grid.mode != Mode::Columns && ui.get_pane_shown()
+}
+
+/// Alt+P: the preview pane opens or closes.
+pub fn toggle_pane(s: &mut State, ui: &MainWindow) {
+    let on = !ui.get_pane_shown();
+    ui.set_pane_shown(on);
+    if s.settings.set("preview_pane", on) {
+        crate::save_soon(s);
+    }
+    if s.grid.mode != Mode::Columns {
+        ui.set_preview_shown(false);
+        s.columns.peeked.clear();
+        if on {
+            peek_now(s, ui);
+        }
+    }
+    probe(s, ui);
+}
+
 fn peek_now(s: &mut State, ui: &MainWindow) {
     let Some(&i) = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)) else { return };
     let e = s.entries[i].clone();
@@ -198,7 +224,15 @@ fn peek_now(s: &mut State, ui: &MainWindow) {
     s.columns.peeked = path.clone();
     s.columns.token += 1;
     let token = s.columns.token;
-    if e.is_dir {
+    if pane(s, ui) {
+        // the pane: a folder shows like a file (no peek into it)
+        ui.set_preview_name(e.name.as_str().into());
+        ui.set_preview_kind(e.type_name.as_str().into());
+        ui.set_preview_size(if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() });
+        ui.set_preview_date(if e.mtime > 0.0 { shell::local_time(e.mtime).into() } else { SharedString::new() });
+        show_picture(s, ui, &e, &path);
+        ui.set_preview_shown(true);
+    } else if e.is_dir {
         ui.set_preview_shown(false);
         // known already: at once; read again either way
         if let Some(items) = s.columns.listings.get(&key(&path)).cloned() {
@@ -239,13 +273,13 @@ fn peek_now(s: &mut State, ui: &MainWindow) {
 
 /// The file's picture (Windows' thumbnail, made like Thumbnails'), else its big icon.
 fn show_picture(s: &mut State, ui: &MainWindow, e: &Entry, path: &str) {
-    match thumbs::get(&thumbs::key(path.to_string(), e.mtime)) {
+    match if e.is_dir { None } else { thumbs::get(&thumbs::key(path.to_string(), e.mtime)) } {
         Some(img) => {
             ui.set_preview_picture(img);
             ui.set_preview_has_picture(true);
         }
         None => {
-            let icon = image(s, &e.ext, false, IconSize::Jumbo);
+            let icon = image(s, &e.ext, e.is_dir, IconSize::Jumbo);
             ui.set_preview_picture(icon);
             ui.set_preview_has_picture(false);
         }
@@ -254,7 +288,7 @@ fn show_picture(s: &mut State, ui: &MainWindow, e: &Entry, path: &str) {
 
 /// Pictures arrived: the preview's may be among them.
 pub fn arrived(s: &mut State, ui: &MainWindow) {
-    if s.grid.mode != Mode::Columns || !ui.get_preview_shown() || ui.get_preview_has_picture() {
+    if (s.grid.mode != Mode::Columns && !pane(s, ui)) || !ui.get_preview_shown() || ui.get_preview_has_picture() {
         return;
     }
     let Some(&i) = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)) else { return };
@@ -307,11 +341,12 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
         .collect();
     let peek: Vec<String> = if ui.get_peek_shown() { s.columns.peek.iter().map(|r| r.name.to_string()).collect() } else { vec![] };
     format!(
-        "columns={}\npeek={}\npreview={}\npreview_picture={}\n",
+        "columns={}\npeek={}\npreview={}\npreview_picture={}\npreview_px={}\n",
         cols.join("|"),
         peek.join("|"),
         if ui.get_preview_shown() { ui.get_preview_name().to_string() } else { String::new() },
-        ui.get_preview_has_picture() as u8
+        ui.get_preview_has_picture() as u8,
+        ui.get_preview_picture().size().width
     )
 }
 

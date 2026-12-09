@@ -320,7 +320,8 @@ settings_file = os.path.join(appdata, "Burrow", "settings.json")
 os.makedirs(os.path.dirname(settings_file))
 beta = os.path.join(sandbox, "beta")
 alpha = os.path.join(sandbox, "alpha")
-json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "session_tabs": [sandbox + '\\' + "nowhere"]}, open(settings_file, "w"))
+json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "session_tabs": [sandbox + '\\' + "nowhere"],
+           "recent_servers": ["\\\\testpc", "not a server"]}, open(settings_file, "w"))
 # folder sizes Everything gave last time (as the Python app keeps them): shown at once
 json.dump({sandbox.lower(): {alpha.lower(): 123456}}, open(os.path.join(appdata, "Burrow", "sizes.json"), "w"))
 
@@ -873,8 +874,8 @@ try:
         key(hwnd, 0x28); key(hwnd, 0x28); key(hwnd, 0x27)              # View
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...View has the bars", "toolbar*,menubar,fullscreen" in p.get("menu", ""), p.get("menu"))
-        for _ in range(7):
-            key(hwnd, 0x28)                                            # Thumbnails, River, Columns, sidebar, hidden files, Refresh, Toolbar
+        for _ in range(8):
+            key(hwnd, 0x28)                                            # Thumbnails, River, Columns, sidebar, preview pane, hidden files, Refresh, Toolbar
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["toolbar"] == "0")
         check("View ▸ Toolbar hides the command bar", p.get("toolbar") == "0" and p.get("menu") == "", p.get("menu"))
@@ -908,6 +909,36 @@ try:
         key(hwnd, 0x42, alt=True)
         p = wait_probe(lambda p: p["sidebar"] == "1")
         check("...and shows it again", p.get("sidebar") == "1", p.get("sidebar"))
+
+        # the sidebar's sections: bookmarks (Ctrl+B), network (computers opened lately), cloud
+        here = os.path.basename(sandbox)
+        p = probe()
+        check("no bookmarks yet", p.get("bookmarks") == "", p.get("bookmarks"))
+        check("Network lists the computers opened lately", p.get("network", "").endswith("testpc"), p.get("network"))
+        check("...and no network drive under This PC", all(":" in d for d in p.get("side_drives", "").split("|")), p.get("side_drives"))
+        print("     (cloud folders here:", p.get("cloud") or "none", ")")
+        ctrl_key(hwnd, 0x42)                                           # Ctrl+B
+        p = wait_probe(lambda p: p["bookmarks"] != "")
+        check("Ctrl+B bookmarks the folder", p.get("bookmarks") == here and p.get("status", "").startswith("Bookmarked"), f"{p.get('bookmarks')} / {p.get('status')}")
+        ctrl_key(hwnd, 0x42)
+        p = wait_probe(lambda p: p["bookmarks"] == "")
+        check("...and again takes the bookmark away", p.get("bookmarks") == "", p.get("bookmarks"))
+        ctrl_key(hwnd, 0x42)                                           # kept for the restart below
+        wait_probe(lambda p: p["bookmarks"] != "")
+
+        # the preview pane (Alt+P): the current item, in Details view
+        p = select(hwnd, "notes.txt")
+        key(hwnd, 0x50, alt=True)                                      # Alt+P
+        p = wait_probe(lambda p: p["preview"] == "notes.txt", 4)
+        check("Alt+P shows the preview pane, with the current file", p.get("preview") == "notes.txt", p.get("preview"))
+        p = select(hwnd, "alpha")
+        p = wait_probe(lambda p: p["preview"] == "alpha", 4)
+        check("...a folder too, with its big icon", p.get("preview") == "alpha" and int(p.get("preview_px", "0")) >= 48, f"{p.get('preview')} {p.get('preview_px')}px")
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_pane.png"))
+        key(hwnd, 0x50, alt=True)
+        p = wait_probe(lambda p: p["preview"] == "")
+        check("...and Alt+P closes it", p.get("preview") == "", p.get("preview"))
+        wait_probe(lambda p: not p["status"].startswith("Bookmark"), 8)   # the message gone
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_toolbar.png"))
 
         # search: typing looks in the subfolders too (Burrow's own search: Everything's window
@@ -1057,6 +1088,8 @@ try:
         p = wait_probe(lambda p: p["folder"] == sandbox)
         check("the next start restores the tabs", p.get("tabs") == f"{sandbox}|{alpha}" and p.get("active") == "0" and p.get("folder") == sandbox, p.get("tabs"))
         check("...with the sidebar still hidden", p.get("sidebar") == "0" and saved.get("sidebar_shown") is False, p.get("sidebar"))
+        check("...and the bookmark kept", p.get("bookmarks") == os.path.basename(sandbox)
+              and saved.get("bookmarks") == [{"name": os.path.basename(sandbox), "path": sandbox}], str(saved.get("bookmarks")))
         key(h2, 0x42, alt=True)
         back = W.RECT(); u32.GetWindowRect(h2, ctypes.byref(back))
         check("...and the window where it was, as big as it was", (back.left, back.top, back.right, back.bottom) == (moved.left, moved.top, moved.right, moved.bottom)

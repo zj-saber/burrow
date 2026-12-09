@@ -250,7 +250,12 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
         }
         "view" => {
             let mut v = views(s);
-            v.extend([sep(), check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden), check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown())]);
+            v.extend([
+                sep(),
+                check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
+                check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()),
+                check(item("preview_pane", "Preview pane", "Alt+P"), ui.get_pane_shown()),
+            ]);
             v
         }
         "main" => vec![sub("file", "File"), sub("edit", "Edit"), sub("view_menu", "View"), sub("go", "Go"), sub("tools", "Tools")],
@@ -282,7 +287,12 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
         }
         "view_menu" => [
             views(s),
-            vec![sep(), check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()), sep()],
+            vec![
+                sep(),
+                check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()),
+                check(item("preview_pane", "Preview pane", "Alt+P"), ui.get_pane_shown()),
+                sep(),
+            ],
             vec![
             check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
             sep(),
@@ -300,6 +310,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             on(item("up", "Up", "Alt+Up"), folder::parent(&s.folder).is_some()),
             item("home", "Home", "Alt+Home"),
             sep(),
+            check(item("bookmark", "Bookmark this folder", "Ctrl+B"), crate::sidebar::is_bookmarked(s)),
             item("address", "Edit address", "Ctrl+L"),
             sep(),
             on(item("next_tab", "Next tab", "Ctrl+Tab"), s.tabs.len() > 1),

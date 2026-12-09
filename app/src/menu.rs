@@ -312,6 +312,11 @@ pub fn chosen(id: SharedString) {
             probe(s, ui);
         }),
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
+        "preview_pane" => with(crate::columns::toggle_pane),
+        "bookmark" => with(|s, ui| {
+            crate::sidebar::toggle(s, ui);
+            probe(s, ui);
+        }),
         "quit" => {
             with(crate::remember_window);
             let _ = slint::quit_event_loop();

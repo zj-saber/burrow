@@ -317,14 +317,28 @@ today's Python app use and test them meanwhile.
                Burrow.exe and its window carry the nightly icon (assets\burrow-nightly.ico:
                the folder in dark blue; the stable one stays green), written into the exe by
                build.rs (no resource compiler needed). Whether the sidebar is shown is kept
-               (`sidebar_shown`).
+               (`sidebar_shown`). The icon is now the folder wearing a ferret's mask
+               (tools\make_icon.py, `--nightly` for the blue one).
+               The sidebar gained Bookmarks (the Python app's `bookmarks`; Ctrl+B or Go ▸
+               Bookmark this folder adds or removes the open folder; a plain folder icon, so
+               an offline server is never asked), Cloud (Windows' sync roots, OneDrive's
+               variables, the usual folder names: read after the window shows) and Network
+               (mapped drives, moved out of This PC, and the computers opened lately:
+               `recent_servers`). Opening \\computer lists its shared folders (NetShareEnum;
+               not the hidden C$ ones), and a share's parent is its computer. The preview
+               pane (Alt+P, View ▸ Preview pane, kept as `preview_pane`) shows the current
+               item in every view but Columns (which has its own): the Columns preview,
+               made a component both use. The middle of the window no longer needs the
+               columns' whole width (min 360 px), so the pane fits and the window can be
+               narrow. Not yet: renaming and reordering bookmarks, browsing the network
+               (only computers you typed or opened).
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:
-       1. [ ] Bookmarks in the sidebar.
+       1. [x] Bookmarks in the sidebar (with Cloud, Network and the preview pane; see 11).
        2. [ ] A small Settings window: theme, hidden files, Everything's switches.
        3. [ ] Windows integration: open folders in Burrow, Win+E; then tray, start with
               Windows, Quick Access mirror, updates, crash log, installer.

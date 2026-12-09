@@ -557,6 +557,53 @@ component TabItem inherits Rectangle {
     }
 }
 
+// A file's picture (or big icon), name, type, size and date, with an Open button.
+component PreviewCard inherits VerticalLayout {
+    in property <string> name;
+    in property <string> kind;
+    in property <string> size;
+    in property <string> date;
+    in property <image> picture;
+    in property <bool> has-picture;
+    callback open();
+    padding: 16px;
+    spacing: 8px;
+    alignment: start;
+    Rectangle {
+        height: 180px;
+        if root.has-picture: Image {
+            source: root.picture;
+            image-fit: contain;
+            width: parent.width;
+            height: parent.height;
+        }
+        if !root.has-picture: Image {
+            source: root.picture;
+            image-fit: contain;
+            x: (parent.width - 96px) / 2;
+            y: (parent.height - 96px) / 2;
+            width: 96px;
+            height: 96px;
+        }
+    }
+    Text { text: root.name; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+    Text { text: root.kind + (root.size != "" ? " · " + root.size : ""); color: Theme.dim; wrap: word-wrap; }
+    if root.date != "": Text { text: "Modified  " + root.date; color: Theme.dim; }
+    HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            width: open-text.preferred-width + 24px;
+            height: 28px;
+            border-radius: 6px;
+            background: open-touch.has-hover ? Theme.select : Theme.hover;
+            border-width: 1px;
+            border-color: Theme.border;
+            open-text := Text { text: "Open"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+            open-touch := TouchArea { clicked => { root.open(); } }
+        }
+    }
+}
+
 component SectionTitle inherits Rectangle {
     in property <string> text;
     height: 22px;
@@ -674,6 +721,9 @@ export component MainWindow inherits Window {
     in property <string> window-title: "Burrow";
     in property <[PlaceData]> places;
     in property <[PlaceData]> drives;
+    in property <[PlaceData]> bookmarks;
+    in property <[PlaceData]> cloud;
+    in property <[PlaceData]> network;
     in property <[RowData]> rows;
     in property <string> folder;
     in-out property <string> address;
@@ -751,6 +801,7 @@ export component MainWindow inherits Window {
     in property <[ColRow]> peek-rows;
     in property <bool> peek-shown;
     in property <bool> preview-shown;
+    in property <bool> pane-shown;          // the preview pane (Alt+P)
     in property <string> preview-name;
     in property <string> preview-kind;
     in property <string> preview-size;
@@ -1088,12 +1139,35 @@ export component MainWindow inherits Window {
                     padding-top: 12px;
                     spacing: 1px;
                     alignment: start;
+                    SectionTitle { text: "BOOKMARKS"; }
+                    for b in bookmarks: SideItem {
+                        place: b;
+                        current: b.path == root.folder;
+                        clicked => { root.go(b.path); }
+                        middle-clicked => { root.open-in-tab(b.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
+                    if bookmarks.length == 0: HorizontalLayout {
+                        height: 26px;
+                        padding-left: 10px;
+                        Text { text: "Ctrl+B bookmarks this folder"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                    }
+                    Rectangle { height: 10px; }
                     SectionTitle { text: "PLACES"; }
                     for p in places: SideItem {
                         place: p;
                         current: p.path == root.folder;
                         clicked => { root.go(p.path); }
                         middle-clicked => { root.open-in-tab(p.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
+                    if cloud.length > 0: Rectangle { height: 10px; }
+                    if cloud.length > 0: SectionTitle { text: "CLOUD"; }
+                    for c in cloud: SideItem {
+                        place: c;
+                        current: c.path == root.folder;
+                        clicked => { root.go(c.path); }
+                        middle-clicked => { root.open-in-tab(c.path); }
                         mouse-nav(f) => { root.nav(f); }
                     }
                     Rectangle { height: 10px; }
@@ -1105,6 +1179,15 @@ export component MainWindow inherits Window {
                         middle-clicked => { root.open-in-tab(d.path); }
                         mouse-nav(f) => { root.nav(f); }
                     }
+                    if network.length > 0: Rectangle { height: 10px; }
+                    if network.length > 0: SectionTitle { text: "NETWORK"; }
+                    for n in network: SideItem {
+                        place: n;
+                        current: n.path == root.folder;
+                        clicked => { root.go(n.path); }
+                        middle-clicked => { root.open-in-tab(n.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
                 }
             }
         }
@@ -1112,6 +1195,10 @@ export component MainWindow inherits Window {
 
         // ----- tabs, address bar, list, filter, status
         VerticalLayout {
+            // its own least width, not the columns' sum (the list scrolls sideways), so the
+            // preview pane fits and the window can be narrow
+            min-width: 360px;
+            horizontal-stretch: 1;
             strip := Rectangle {
                 height: 38px;
                 background: Theme.window;
@@ -1339,6 +1426,7 @@ export component MainWindow inherits Window {
                     if e.modifiers.alt && !e.modifiers.control {
                         if e.text == Key.Home { root.menu-chosen("home"); return accept; }
                         if e.text == "b" || e.text == "B" { root.menu-chosen("sidebar"); return accept; }
+                        if e.text == "p" || e.text == "P" { root.menu-chosen("preview_pane"); return accept; }
                     }
                     if e.text == Key.F11 { root.menu-chosen("fullscreen"); return accept; }
                     if (e.text == Key.F10 && e.modifiers.shift) || e.text == Key.Menu { key-menu(); return accept; }
@@ -1348,6 +1436,7 @@ export component MainWindow inherits Window {
                         if e.text == "c" || e.text == "C" { root.clip-files(false); return accept; }
                         if e.text == "x" || e.text == "X" { root.clip-files(true); return accept; }
                         if e.text == "v" || e.text == "V" { root.paste(); return accept; }
+                        if !e.modifiers.shift && (e.text == "b" || e.text == "B") { root.menu-chosen("bookmark"); return accept; }
                         if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
                     }
                     if e.text == Key.Delete { root.delete(e.modifiers.shift); return accept; }
@@ -1408,47 +1497,18 @@ export component MainWindow inherits Window {
                         icon-px: icon-px;
                         clicked(r, double) => { keys.focus(); root.column-clicked(-1, r, double); }
                     }
-                    if root.preview-shown && !root.wide-column: VerticalLayout {
+                    if root.preview-shown && !root.wide-column: PreviewCard {
                         x: main-x + col-w + 1px;
                         y: 0px;
                         width: 280px;
                         height: self.preferred-height;
-                        padding: 16px;
-                        spacing: 8px;
-                        alignment: start;
-                        Rectangle {
-                            height: 180px;
-                            if root.preview-has-picture: Image {
-                                source: root.preview-picture;
-                                image-fit: contain;
-                                width: parent.width;
-                                height: parent.height;
-                            }
-                            if !root.preview-has-picture: Image {
-                                source: root.preview-picture;
-                                image-fit: contain;
-                                x: (parent.width - 96px) / 2;
-                                y: (parent.height - 96px) / 2;
-                                width: 96px;
-                                height: 96px;
-                            }
-                        }
-                        Text { text: root.preview-name; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
-                        Text { text: root.preview-kind + (root.preview-size != "" ? " · " + root.preview-size : ""); color: Theme.dim; wrap: word-wrap; }
-                        Text { text: "Modified  " + root.preview-date; color: Theme.dim; }
-                        HorizontalLayout {
-                            alignment: start;
-                            Rectangle {
-                                width: open-text.preferred-width + 24px;
-                                height: 28px;
-                                border-radius: 6px;
-                                background: open-touch.has-hover ? Theme.select : Theme.hover;
-                                border-width: 1px;
-                                border-color: Theme.border;
-                                open-text := Text { text: "Open"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
-                                open-touch := TouchArea { clicked => { keys.focus(); if root.current >= 0 { root.activate(root.current); } } }
-                            }
-                        }
+                        name: root.preview-name;
+                        kind: root.preview-kind;
+                        size: root.preview-size;
+                        date: root.preview-date;
+                        picture: root.preview-picture;
+                        has-picture: root.preview-has-picture;
+                        open => { keys.focus(); if root.current >= 0 { root.activate(root.current); } }
                     }
                 }
                 list := ListView {
@@ -1814,6 +1874,30 @@ export component MainWindow inherits Window {
                         Text { text: "□"; font-size: 15px; color: Theme.dim; vertical-alignment: center; }
                     }
                 }
+            }
+        }
+        // ----- preview pane (Alt+P): the current item, in every view but Columns (which has its own)
+        if root.pane-shown && !in-columns: Rectangle { width: 1px; background: Theme.border; }
+        if root.pane-shown && !in-columns: Rectangle {
+            width: 280px;
+            background: Theme.window;
+            if root.preview-shown: PreviewCard {
+                y: 0px;
+                height: self.preferred-height;
+                name: root.preview-name;
+                kind: root.preview-kind;
+                size: root.preview-size;
+                date: root.preview-date;
+                picture: root.preview-picture;
+                has-picture: root.preview-has-picture;
+                open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
+            }
+            if !root.preview-shown: Text {
+                y: 24px;
+                width: parent.width;
+                horizontal-alignment: center;
+                text: "Nothing selected";
+                color: Theme.dim;
             }
         }
     }

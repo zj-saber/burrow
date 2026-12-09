@@ -403,6 +403,142 @@ pub fn drives(full: bool) -> Vec<Place> {
     v
 }
 
+// folders cloud services make in your home when Windows doesn't list them as sync roots
+const COMMON_CLOUD: [(&str, &str); 9] = [
+    ("iCloud Drive", "iCloudDrive"), ("Dropbox", "Dropbox"), ("Google Drive", "Google Drive"), ("Google Drive", "My Drive"),
+    ("Box", "Box"), ("MEGA", "MEGA"), ("pCloud", "pCloud Drive"), ("Nextcloud", "Nextcloud"), ("Sync", "Sync"),
+];
+
+/// Folders a cloud service keeps in sync (OneDrive, iCloud, Dropbox, Google Drive…): Windows'
+/// sync roots, OneDrive's environment variables, then the usual folder names in your home, as
+/// the Python app finds them. Only yours, only folders that are there; `full` reads icons.
+pub fn cloud_folders(full: bool) -> Vec<Place> {
+    let home = home();
+    let home_l = home.to_lowercase();
+    let users_l = home_l.rsplit_once('\\').map(|(u, _)| u.to_string()).unwrap_or_default();
+    let mut roots = sync_roots();
+    roots.sort_by_key(|(name, _)| name.to_lowercase());
+    for (var, name) in [("OneDriveCommercial", "OneDrive - Work"), ("OneDriveConsumer", "OneDrive"), ("OneDrive", "OneDrive")] {
+        if let Ok(p) = std::env::var(var) {
+            roots.push((name.into(), p));
+        }
+    }
+    for (name, dir) in COMMON_CLOUD {
+        roots.push((name.into(), format!("{home}\\{dir}")));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for (label, path) in roots {
+        let path = crate::folder::normalize(&path);
+        let key = path.to_lowercase();
+        // another user's sync root
+        if key.starts_with(&format!("{users_l}\\")) && !(key == home_l || key.starts_with(&format!("{home_l}\\"))) {
+            continue;
+        }
+        if path.is_empty() || seen.contains(&key) || !std::path::Path::new(&path).is_dir() {
+            continue;
+        }
+        seen.insert(key);
+        out.push(Place { label, icon: if full { path_icon(&path) } else { None }, path });
+    }
+    out
+}
+
+/// Windows' cloud sync roots: (the service's name, the folder).
+fn sync_roots() -> Vec<(String, String)> {
+    use windows_sys::Win32::System::Registry::*;
+    let mut roots = vec![];
+    let open = |parent: HKEY, name: &str| -> Option<HKEY> {
+        let mut k: HKEY = null_mut();
+        (unsafe { RegOpenKeyExW(parent, wide(name).as_ptr(), 0, KEY_READ, &mut k) } == 0).then_some(k)
+    };
+    let Some(base) = open(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager") else { return roots };
+    for i in 0.. {
+        let mut buf = [0u16; 512];
+        let mut n = buf.len() as u32;
+        if unsafe { RegEnumKeyExW(base, i, buf.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut()) } != 0 {
+            break;
+        }
+        let sub = String::from_utf16_lossy(&buf[..n as usize]);
+        let Some(sk) = open(base, &sub) else { continue };
+        let mut label = reg_text(sk, "DisplayNameResource").map(|s| indirect(&s)).unwrap_or_default();
+        if label.is_empty() {
+            label = sub.split('!').next().unwrap_or("").to_string();
+        }
+        if let Some(uk) = open(sk, "UserSyncRoots") {
+            for j in 0.. {
+                let mut name = [0u16; 512];
+                let mut nl = name.len() as u32;
+                let mut data = vec![0u16; 1024];
+                let mut dl = (data.len() * 2) as u32;
+                let mut ty = 0u32;
+                let r = unsafe { RegEnumValueW(uk, j, name.as_mut_ptr(), &mut nl, null(), &mut ty, data.as_mut_ptr() as *mut u8, &mut dl) };
+                if r != 0 {
+                    break;
+                }
+                if ty == REG_SZ || ty == REG_EXPAND_SZ {
+                    roots.push((label.clone(), from_buf(&data)));
+                }
+            }
+            unsafe { RegCloseKey(uk) };
+        }
+        unsafe { RegCloseKey(sk) };
+    }
+    unsafe { RegCloseKey(base) };
+    roots
+}
+
+fn reg_text(key: windows_sys::Win32::System::Registry::HKEY, value: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    let mut buf = vec![0u16; 1024];
+    let mut len = (buf.len() * 2) as u32;
+    let r = unsafe { RegGetValueW(key, null(), wide(value).as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut _, &mut len) };
+    (r == 0).then(|| from_buf(&buf))
+}
+
+/// "@C:\…\x.dll,-101" names, read from where they point.
+fn indirect(s: &str) -> String {
+    if !s.starts_with('@') {
+        return s.to_string();
+    }
+    let mut buf = [0u16; 512];
+    let r = unsafe { SHLoadIndirectString(wide(s).as_ptr(), buf.as_mut_ptr(), buf.len() as u32, null_mut()) };
+    if r == 0 { from_buf(&buf) } else { String::new() }
+}
+
+/// The shared folders of a computer on the network (\\name): the ones you can open, not the
+/// hidden admin shares (C$…). Waits on the network: for a background thread.
+pub fn shares(server: &str) -> Result<Vec<String>, String> {
+    use windows_sys::Win32::NetworkManagement::NetManagement::NetApiBufferFree;
+    let mut buf: *mut u8 = null_mut();
+    let (mut read, mut total) = (0u32, 0u32);
+    let r = unsafe { NetShareEnum(wide(server).as_ptr(), 1, &mut buf, u32::MAX, &mut read, &mut total, null_mut()) };
+    if r != 0 {
+        return Err(os_message(r));
+    }
+    let mut names = vec![];
+    unsafe {
+        let infos = std::slice::from_raw_parts(buf as *const SHARE_INFO_1, read as usize);
+        for i in infos {
+            // disk shares only (no printers, no IPC$), and not the hidden ones
+            if i.shi1_type & 0xFF == STYPE_DISKTREE && i.shi1_type & STYPE_SPECIAL == 0 {
+                let name = from_wide(i.shi1_netname);
+                if !name.ends_with('$') {
+                    names.push(name);
+                }
+            }
+        }
+        NetApiBufferFree(buf as *const _);
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    Ok(names)
+}
+
+/// The network icon, for computers in the sidebar.
+pub fn network_icon() -> Option<RawIcon> {
+    stock_icon(SIID_SERVER)
+}
+
 /// Opens a file with its default app, through the shell like a double-click in Explorer.
 pub fn open(path: &str) -> Result<(), String> {
     let file = wide(path);

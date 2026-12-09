@@ -25,6 +25,7 @@ mod menu;
 mod selection;
 mod settings;
 mod shell;
+mod sidebar;
 mod thumbs;
 mod watch;
 
@@ -155,6 +156,7 @@ struct State {
     find: find::Find,
     grid: grid::Grid,
     columns: columns::Columns,
+    sidebar: sidebar::Sidebar,
 }
 
 thread_local! {
@@ -175,14 +177,18 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
 /// Reads a folder (on a background thread). Type names, icons and name widths are worked out
 /// here too, so the window thread only copies what it's given.
 fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
+    // a computer on the network (\\name): its shared folders
+    if folder::is_server(path) {
+        return match shell::shares(path) {
+            Ok(names) => {
+                let items = names.into_iter().map(|name| listing::Item { name, attrs: 0x10, size: 0, mtime: 0.0, ctime: 0.0, atime: 0.0 }).collect();
+                folder_of(items, None, how)
+            }
+            Err(e) => Loaded::Error(e),
+        };
+    }
     match listing::list_dir(path, show_hidden) {
-        Ok(items) => {
-            let kinds = &shell::KINDS;
-            let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| kinds.type_name(ext, dir))).collect();
-            prepare(&mut entries);
-            folder::sort(&mut entries, how);
-            Loaded::Folder(entries, shell::disk_space(path))
-        }
+        Ok(items) => folder_of(items, shell::disk_space(path), how),
         Err(e) => {
             let p = std::path::Path::new(path);
             if p.is_file() {
@@ -197,6 +203,14 @@ fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
             }
         }
     }
+}
+
+fn folder_of(items: Vec<listing::Item>, space: Option<(u64, u64)>, how: folder::Sort) -> Loaded {
+    let kinds = &shell::KINDS;
+    let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| kinds.type_name(ext, dir))).collect();
+    prepare(&mut entries);
+    folder::sort(&mut entries, how);
+    Loaded::Folder(entries, space)
 }
 
 /// Icons looked up (cached) and names measured, off the window's thread.
@@ -291,6 +305,7 @@ fn loaded(generation: u64, result: Loaded) {
                 }
                 s.folder = p.path.clone();
                 s.entries = entries;
+                sidebar::visited(s, ui);
                 layout::adopt(s, &p.path);
                 if s.settings.bool("everything_sizes", true) {
                     dirsizes::request(p.path.clone());
@@ -608,7 +623,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
     drop(raw);
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -629,6 +644,7 @@ fn probe(s: &State, ui: &MainWindow) {
         layout::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
+        sidebar::probe_lines(ui),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -1029,6 +1045,7 @@ fn main() {
             find: find::Find::default(),
             grid: grid::Grid::new(start_mode, icon_px),
             columns: columns::Columns::default(),
+            sidebar: sidebar::Sidebar::default(),
         })
     });
 
@@ -1039,16 +1056,24 @@ fn main() {
     });
     thumbs::on_arrival(grid::arrived);
 
-    // the sidebar shows at once; drive names and icons follow (a sleeping disk can take seconds)
+    // the sidebar shows at once; drive names and icons follow (a sleeping disk can take seconds),
+    // and the cloud folders (the registry and a look at each folder)
     ui.set_places(places_model(shell::places(false)));
-    ui.set_drives(places_model(shell::drives(false)));
+    with(|s, ui| {
+        sidebar::set_drives(s, ui, shell::drives(false));
+        sidebar::show_bookmarks(s, ui);
+        ui.set_pane_shown(s.settings.bool("preview_pane", false));
+    });
     std::thread::spawn(|| {
         shell::init_com();
-        let (places, drives) = (shell::places(true), shell::drives(true));
+        let (places, drives, cloud) = (shell::places(true), shell::drives(true), shell::cloud_folders(true));
+        let server = shell::network_icon();
         let _ = slint::invoke_from_event_loop(move || {
-            with(|_, ui| {
+            with(|s, ui| {
                 ui.set_places(places_model(places));
-                ui.set_drives(places_model(drives));
+                sidebar::set_drives(s, ui, drives);
+                sidebar::set_cloud(s, ui, cloud);
+                sidebar::set_server_icon(s, ui, server);
             })
         });
     });
