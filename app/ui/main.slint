@@ -808,6 +808,14 @@ export component MainWindow inherits Window {
     in property <bool> pane-shown;          // the preview pane (Alt+P)
     in property <string> update-tag;        // a newer nightly ("" none): the Update button
     in property <bool> update-busy;         // ...downloading it
+    // the command palette (Ctrl+Shift+P)
+    in property <bool> palette-open;
+    in-out property <string> palette-text;
+    in property <[MenuItem]> palette-items;
+    in-out property <int> palette-current;
+    callback palette-edited(string);
+    callback palette-run(int);
+    callback palette-close();
     in property <string> preview-name;
     in property <string> preview-kind;
     in property <string> preview-size;
@@ -939,6 +947,9 @@ export component MainWindow inherits Window {
         grid.content-y = 0;
     }
 
+    public function focus-palette() {
+        pal-input.focus();
+    }
     public function focus-list() {
         keys.focus();
     }
@@ -1469,6 +1480,7 @@ export component MainWindow inherits Window {
                         if e.text == "v" || e.text == "V" { root.paste(); return accept; }
                         if !e.modifiers.shift && (e.text == "b" || e.text == "B") { root.menu-chosen("bookmark"); return accept; }
                         if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
+                        if e.modifiers.shift && (e.text == "p" || e.text == "P") { root.menu-chosen("palette"); return accept; }
                     }
                     if e.text == Key.Delete { root.delete(e.modifiers.shift); return accept; }
                     if e.text == Key.F2 { root.rename-start(); return accept; }
@@ -1933,6 +1945,125 @@ export component MainWindow inherits Window {
         }
     }
 
+    }
+
+    // ----- the command palette (Ctrl+Shift+P): every menu entry and a few settings, by name
+    Rectangle {
+        visible: root.palette-open;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #00000030;
+        TouchArea {
+            clicked => { root.palette-close(); }
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 64px;
+            width: min(600px, parent.width - 40px);
+            height: pal-lay.preferred-height;
+            background: Theme.base;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000060;
+            TouchArea { }   // a click inside doesn't close it
+            // the current entry stays in sight
+            property <int> cur: root.palette-current;
+            changed cur => {
+                if cur * 30px < -pal-list.content-y {
+                    pal-list.content-y = -cur * 30px;
+                } else if (cur + 1) * 30px > -pal-list.content-y + pal-list.visible-height {
+                    pal-list.content-y = -((cur + 1) * 30px - pal-list.visible-height);
+                }
+            }
+            pal-lay := VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 6px;
+                    background: Theme.window;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    if root.palette-text == "": Text {
+                        x: 12px;
+                        height: parent.height;
+                        text: "Type a command or a setting…";
+                        color: Theme.dim;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                    pal-input := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        single-line: true;
+                        font-size: 14px;
+                        color: Theme.text;
+                        selection-background-color: Theme.select;
+                        selection-foreground-color: Theme.seltext;
+                        text <=> root.palette-text;
+                        edited => { root.palette-edited(self.text); }
+                        accepted => { root.palette-run(root.palette-current); }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape { root.palette-close(); return accept; }
+                            if e.text == Key.DownArrow { root.palette-current = min(root.palette-items.length - 1, root.palette-current + 1); return accept; }
+                            if e.text == Key.UpArrow { root.palette-current = max(0, root.palette-current - 1); return accept; }
+                            if e.text == Key.PageDown { root.palette-current = min(root.palette-items.length - 1, root.palette-current + 9); return accept; }
+                            if e.text == Key.PageUp { root.palette-current = max(0, root.palette-current - 9); return accept; }
+                            reject
+                        }
+                    }
+                }
+                pal-list := ListView {
+                    height: min(12, max(1, root.palette-items.length)) * 30px;
+                    for it[i] in root.palette-items: Rectangle {
+                        height: 30px;
+                        border-radius: 4px;
+                        background: i == root.palette-current ? Theme.select : pt.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            Text {
+                                width: 14px;
+                                text: it.checked ? "✓" : "";
+                                color: i == root.palette-current ? Theme.seltext : Theme.text;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: it.text;
+                                color: !it.enabled ? Theme.dim : i == root.palette-current ? Theme.seltext : Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: it.keys;
+                                color: Theme.dim;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        pt := TouchArea {
+                            clicked => { root.palette-run(i); }
+                        }
+                    }
+                }
+            }
+            if root.palette-items.length == 0: Text {
+                x: 18px;
+                y: 48px;
+                height: 30px;
+                text: "Nothing by that name";
+                color: Theme.dim;
+                vertical-alignment: center;
+            }
+        }
     }
 
     // ----- folders the typed address could go on to

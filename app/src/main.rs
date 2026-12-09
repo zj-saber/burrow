@@ -18,10 +18,12 @@ mod files;
 mod find;
 mod folder;
 mod grid;
+mod instance;
 mod layout;
 mod rows;
 mod imgsize;
 mod menu;
+mod palette;
 mod selection;
 mod settings;
 mod shell;
@@ -159,6 +161,7 @@ struct State {
     columns: columns::Columns,
     sidebar: sidebar::Sidebar,
     update: update::Update,
+    palette: palette::Palette,
 }
 
 thread_local! {
@@ -625,7 +628,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
     drop(raw);
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -648,6 +651,7 @@ fn probe(s: &State, ui: &MainWindow) {
         chrome::probe_lines(s, ui),
         sidebar::probe_lines(ui),
         update::probe_lines(ui),
+        palette::probe_lines(s, ui),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -862,6 +866,17 @@ fn save_soon(s: &mut State) {
 }
 
 /// Opens a tab after the showing one: shown at once, or left behind it (read when it shows).
+/// Another start's folders (one window): each a tab here, the last one shown; this window
+/// comes forward either way.
+fn arrived(paths: Vec<String>) {
+    let paths: Vec<String> = paths.iter().map(|p| folder::normalize(p)).filter(|p| !p.is_empty()).collect();
+    let n = paths.len();
+    for (i, p) in paths.into_iter().enumerate() {
+        new_tab(p, i + 1 == n);
+    }
+    with(|_, ui| menu::bring_forward(ui));
+}
+
 fn new_tab(path: String, activate: bool) {
     let go = with(|s, ui| {
         let at = s.active + 1;
@@ -972,14 +987,19 @@ fn is_filter_text(text: &str, filter_empty: bool) -> bool {
 
 fn main() {
     shell::init_com();
+    let settings = Settings::load();
+    let args: Vec<String> = std::env::args().skip(1).map(|a| folder::normalize(&a)).filter(|a| !a.is_empty()).collect();
+    // a Burrow is open already: the folders go to it, as tabs (before any window is made)
+    let one_window = settings.bool("single_instance", true);
+    if one_window && instance::hand_off(&args) {
+        return;
+    }
     let ui = MainWindow::new().expect("can't create the window");
     let rows = Rc::new(rows::Rows::default());
     ui.set_rows(ModelRc::from(rows.clone()));
-    let settings = Settings::load();
 
     // the tabs to open: the folders given on the command line, else last time's tabs (only
     // the showing one is read now; the others when they're first shown)
-    let args: Vec<String> = std::env::args().skip(1).map(|a| folder::normalize(&a)).filter(|a| !a.is_empty()).collect();
     let (paths, current) = if !args.is_empty() {
         (args, 0)
     } else {
@@ -1050,6 +1070,7 @@ fn main() {
             columns: columns::Columns::default(),
             sidebar: sidebar::Sidebar::default(),
             update: update::Update::default(),
+            palette: palette::Palette::default(),
         })
     });
 
@@ -1220,6 +1241,9 @@ fn main() {
         switch_tab(i);
     });
     ui.on_open_in_tab(|p| new_tab(p.to_string(), false));
+    ui.on_palette_edited(palette::edited);
+    ui.on_palette_run(palette::run);
+    ui.on_palette_close(palette::close);
     ui.on_open_row_in_tab(|row| {
         let path = with(|s, _| {
             let &i = s.view.get(row.max(0) as usize)?;
@@ -1272,6 +1296,9 @@ fn main() {
     menu::warm_up();
     // the window exists once the event loop runs
     files::later(menu::accept_drops);
+    if one_window {
+        instance::listen(arrived);
+    }
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.window().on_close_requested(|| {

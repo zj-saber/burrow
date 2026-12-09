@@ -346,6 +346,17 @@ today's Python app use and test them meanwhile.
                chevron (lit while it shows); the sidebar's icons sit level with their names.
                Test pictures now show the whole window (the script follows the display's
                scaling while it takes one; before, Windows gave it a shrunk rectangle).
+               One window (instance.rs): a second start hands its folders to the open
+               Burrow over a named pipe (one per settings folder) and ends before making a
+               window (~40 ms); each becomes a tab there and the window comes forward. The
+               Python app's `single_instance` turns it off; a Burrow started by an update
+               skips the hand-off (the old one may still be listening).
+               Command palette (palette.rs, Ctrl+Shift+P, View ▸ Command palette): every
+               entry of the menus (File, Edit, View, Sort, Columns, Go, Tools; taken from
+               chrome::items, run through menu::chosen, so new entries show up by
+               themselves) and settings with no menu entry (check for updates, one window,
+               folder sizes from Everything), found by any words of their names; the ones
+               whose name starts with what's typed come first. In place of a Settings window.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

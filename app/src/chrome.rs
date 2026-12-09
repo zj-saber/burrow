@@ -301,6 +301,8 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             check(item("toolbar", "Toolbar", ""), ui.get_command_bar()),
             check(item("menubar", "Menu bar", ""), ui.get_menubar_shown()),
             check(item("fullscreen", "Full screen", "F11"), ui.window().is_fullscreen()),
+            sep(),
+            item("palette", "Command palette", "Ctrl+Shift+P"),
             ],
         ]
         .concat(),

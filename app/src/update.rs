@@ -249,7 +249,8 @@ fn swap(new_exe: &Path) -> Result<(), String> {
 pub fn restart_if_asked() {
     if RESTART.load(Ordering::SeqCst) {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).spawn();
+            // the old Burrow may still be listening for later starts as it ends
+            let _ = std::process::Command::new(exe).env(crate::instance::NO_HANDOFF, "1").spawn();
         }
     }
 }

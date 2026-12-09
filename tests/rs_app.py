@@ -950,6 +950,44 @@ try:
         key(hwnd, 0x50, alt=True)
         p = wait_probe(lambda p: p["preview"] == "")
         check("...and Alt+P closes it", p.get("preview") == "", p.get("preview"))
+
+        # the command palette: every menu entry and a few settings, by name
+        ctrl_shift_key(hwnd, ord("P"))
+        p = wait_probe(lambda p: p["palette"] == "1")
+        items = p.get("palette_items", "").split("|")
+        check("Ctrl+Shift+P opens the command palette, with the menus' entries", p.get("palette") == "1"
+              and {"new_tab", "preview_pane", "hidden", "sort_asc", "col_size", "about", "set:check_updates"} <= set(items) and "palette" not in items, p.get("palette_items"))
+        type_text(hwnd, "prev pane")
+        p = wait_probe(lambda p: p["palette_items"] == "preview_pane")
+        check("...typing narrows it", p.get("palette_items") == "preview_pane", p.get("palette_items"))
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["palette"] == "0" and p["preview"] != "", 4)
+        check("...and Enter runs it (the preview pane shows)", p.get("palette") == "0" and p.get("preview") != "", f"{p.get('palette')} {p.get('preview')}")
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        type_text(hwnd, "preview pane"); wait_probe(lambda p: p["palette_items"] == "preview_pane"); key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["palette"] == "0" and p["preview"] == "", 4)
+        check("...again: it hides", p.get("preview") == "", p.get("preview"))
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        type_text(hwnd, "folder sizes everything")
+        p0 = wait_probe(lambda p: p["palette_items"] == "set:everything_sizes")
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["status"].startswith("Folder sizes from Everything"), 4)
+        check("...settings too: Enter turns one off", p.get("status") == "Folder sizes from Everything: off",
+              f"{p.get('status')} | items before Enter: {p0.get('palette_items')} | palette {p.get('palette')}")
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        type_text(hwnd, "folder sizes everything"); wait_probe(lambda p: p["palette_items"] == "set:everything_sizes"); key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["status"] == "Folder sizes from Everything: on", 4)
+        check("...and on again", p.get("status") == "Folder sizes from Everything: on", p.get("status"))
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_palette.png"))
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["palette"] == "0")
+        check("...and Esc closes it", p.get("palette") == "0", p.get("palette"))
+        wait_probe(lambda p: not p["status"].startswith("Folder sizes"), 8)   # the message gone
         wait_probe(lambda p: not p["status"].startswith("Bookmark"), 8)   # the message gone
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_toolbar.png"))
 
@@ -1040,7 +1078,7 @@ try:
         key(hwnd, 0x28)                                                # square.png: its picture
         p = wait_probe(lambda p: p["preview"] == "square.png" and p["preview_picture"] == "1", 6)
         check("...with the picture for a photo", p.get("preview") == "square.png" and p.get("preview_picture") == "1", f"{p.get('preview')} {p.get('preview_picture')}")
-        key(hwnd, 0x24); time.sleep(0.2); key(hwnd, 0x27)              # Home, Right: into "sub"
+        key(hwnd, 0x24); wait_probe(lambda p: p["current"] == "sub"); key(hwnd, 0x27)   # Home, Right: into "sub"
         p = wait_probe(lambda p: p["folder"] == os.path.join(pics, "sub") and p["columns"].endswith(">sub") and p["current"] == "inside.txt")
         check("Right goes into the folder; its column follows", p.get("folder") == os.path.join(pics, "sub") and p.get("columns", "").endswith(pics + ">sub")
               and p.get("current") == "inside.txt", f"{p.get('folder')} {p.get('current')}")
@@ -1187,6 +1225,34 @@ try:
                 if hp:
                     k32.CloseHandle(hp)
         close_all(desk)
+
+        # one window: a second start hands its folder to the open Burrow (a tab there) and ends
+        one = os.path.join(out, "rs_one_appdata"); shutil.rmtree(one, ignore_errors=True); os.makedirs(os.path.join(one, "Burrow"))
+        json.dump({"session_tabs": [sandbox], "check_updates": False, "preview_pane": False}, open(os.path.join(one, "Burrow", "settings.json"), "w"))
+        env4 = dict(env); env4["APPDATA"] = one
+        block4 = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in env4.items()) + "\0")
+        if os.path.exists(PROBE):
+            os.remove(PROBE)
+        def start(args):
+            q = PROCESS_INFORMATION()
+            k32.CreateProcessW(EXE, f'"{EXE}" {args}', None, None, False, 0x400, block4, os.path.dirname(EXE), ctypes.byref(si), ctypes.byref(q))
+            started.append(q)
+            return q
+        pa = start("")
+        p = wait_probe(lambda p: p["folder"] == sandbox, 8)
+        check("one window: the first start opens", p.get("folder") == sandbox, p.get("folder"))
+        t0 = time.perf_counter()
+        pb = start(f'"{beta}"')
+        ended = k32.WaitForSingleObject(pb.hProcess, 5000) == 0
+        code = W.DWORD(); k32.GetExitCodeProcess(pb.hProcess, ctypes.byref(code))
+        check("...a second start ends at once", ended and code.value == 0, f"{(time.perf_counter() - t0) * 1000:.0f} ms, exit {code.value:#x}")
+        p = wait_probe(lambda p: p["folder"] == beta, 5)
+        check("...its folder opens as a tab in the first", p.get("tabs") == f"{sandbox}|{beta}" and p.get("folder") == beta, p.get("tabs"))
+        pc = start("")
+        ended = k32.WaitForSingleObject(pc.hProcess, 5000) == 0
+        p = wait_probe(lambda p: p["tabs"] == f"{sandbox}|{beta}", 2)
+        check("...a start with no folder just brings it forward", ended and p.get("tabs") == f"{sandbox}|{beta}", p.get("tabs"))
+        k32.TerminateProcess(pa.hProcess, 0); k32.WaitForSingleObject(pa.hProcess, 5000)
 finally:
     for q in started:
         k32.TerminateProcess(q.hProcess, 0); k32.WaitForSingleObject(q.hProcess, 5000)

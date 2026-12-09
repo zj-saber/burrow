@@ -322,6 +322,8 @@ pub fn chosen(id: SharedString) {
             with(crate::remember_window);
             let _ = slint::quit_event_loop();
         }
+        "palette" => crate::palette::open(),
+        set if set.starts_with("set:") => crate::palette::toggle_setting(&set[4..]),
         other => {
             if let Some(c) = other.strip_prefix("col_").and_then(Column::from_key) {
                 crate::layout::toggle_column(c);
@@ -410,6 +412,20 @@ pub fn warm_up() {
 }
 
 // ----- drag and drop
+
+/// Another start handed us its folders: this window comes to the front (restored if it was
+/// minimized).
+pub fn bring_forward(ui: &MainWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    if let Some(h) = hwnd(ui) {
+        unsafe {
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            }
+            SetForegroundWindow(h);
+        }
+    }
+}
 
 fn hwnd(ui: &MainWindow) -> Option<HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
