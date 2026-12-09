@@ -58,6 +58,8 @@ export struct PlaceData {
     label: string,
     path: string,
     icon: image,
+    has-space: bool,   // a drive whose space is known: a bar of how full it is
+    used: float,
 }
 
 export struct TabData {
@@ -472,9 +474,15 @@ component MenuPanel inherits Rectangle {
 component SideItem inherits Rectangle {
     in property <PlaceData> place;
     in property <bool> current;
+    // bookmarks: dragged up or down to a new place; `line` marks where it would go (1 above, 2 below)
+    in property <bool> draggable;
+    in property <int> line;
+    property <bool> dragging;
     callback clicked();
     callback middle-clicked();
     callback mouse-nav(bool);
+    callback drag(length);
+    callback drop(length);
     height: 30px;
     border-radius: 6px;
     background: current ? Theme.select : touch.has-hover ? Theme.hover : transparent;
@@ -491,16 +499,47 @@ component SideItem inherits Rectangle {
                 image-fit: contain;
             }
         }
-        Text {
-            text: place.label;
-            color: current ? Theme.seltext : Theme.text;
-            vertical-alignment: center;
-            overflow: elide;
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: place.label;
+                color: current ? Theme.seltext : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if place.has-space: Rectangle {
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.border;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * max(0.02, min(1, place.used));
+                    height: parent.height;
+                    border-radius: 1.5px;
+                    background: place.used > 0.9 ? #d9534f : Theme.accent;
+                }
+            }
         }
     }
+    if line != 0: Rectangle {
+        x: 6px;
+        y: line == 1 ? -1.5px : parent.height - 0.5px;
+        width: parent.width - 12px;
+        height: 2px;
+        background: Theme.accent;
+    }
     touch := TouchArea {
-        clicked => { root.clicked(); }
+        clicked => { if !root.dragging { root.clicked(); } }
+        moved => {
+            if root.draggable && self.pressed && (root.dragging || abs(self.mouse-y - self.pressed-y) > 6px) {
+                root.dragging = true;
+                root.drag(self.mouse-y);
+            }
+        }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.dragging = false; }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.dragging { root.drop(self.mouse-y); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.middle-clicked(); }
@@ -876,7 +915,11 @@ export component MainWindow inherits Window {
     callback reopen-tab();
     callback select-tab(int);
     callback cycle-tab(int);                // +1 next, -1 previous
-    callback open-in-tab(string);           // middle-click on a place: a tab behind this one
+    callback open-in-tab(string);
+    callback bookmark-move(int, int);       // a bookmark dragged from one place to another
+    callback cancel-cut();                  // Esc after Ctrl+X
+    property <int> bm-from: -1;             // the bookmark being dragged, and where it would go
+    property <int> bm-to: -1;           // middle-click on a place: a tab behind this one
     callback open-row-in-tab(int);          // middle-click on a folder in the list
     // files
     callback clip-files(bool);                   // Ctrl+C / Ctrl+X (true: cut)
@@ -1157,9 +1200,21 @@ export component MainWindow inherits Window {
                     spacing: 1px;
                     alignment: start;
                     SectionTitle { text: "BOOKMARKS"; }
-                    for b in bookmarks: SideItem {
+                    for b[i] in bookmarks: SideItem {
                         place: b;
                         current: b.path == root.folder;
+                        draggable: true;
+                        line: root.bm-from < 0 || root.bm-to == root.bm-from || root.bm-to == root.bm-from + 1 ? 0
+                            : root.bm-to == i ? 1 : i == bookmarks.length - 1 && root.bm-to == bookmarks.length ? 2 : 0;
+                        drag(y) => {
+                            root.bm-from = i;
+                            root.bm-to = max(0, min(bookmarks.length, round((i * 31px + y) / 31px)));
+                        }
+                        drop(y) => {
+                            if root.bm-to != i && root.bm-to != i + 1 { root.bookmark-move(i, root.bm-to); }
+                            root.bm-from = -1;
+                            root.bm-to = -1;
+                        }
                         clicked => { root.go(b.path); }
                         middle-clicked => { root.open-in-tab(b.path); }
                         mouse-nav(f) => { root.nav(f); }
@@ -1494,7 +1549,7 @@ export component MainWindow inherits Window {
                     if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
-                    if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } return accept; }
+                    if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } else { root.cancel-cut(); } return accept; }
                     if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
                     if e.text == Key.F5 { root.refresh(); return accept; }
                     if e.modifiers.control && (e.text == "h" || e.text == "H") { root.toggle-hidden(); return accept; }

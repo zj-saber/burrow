@@ -17,7 +17,13 @@ pub struct Sidebar {
 }
 
 fn data(p: Place) -> PlaceData {
-    PlaceData { label: p.label.into(), path: p.path.into(), icon: p.icon.map(|i| i.image()).unwrap_or_default() }
+    PlaceData {
+        label: p.label.into(),
+        path: p.path.into(),
+        icon: p.icon.map(|i| i.image()).unwrap_or_default(),
+        has_space: p.used.is_some(),
+        used: p.used.unwrap_or_default(),
+    }
 }
 
 fn model(v: Vec<PlaceData>) -> ModelRc<PlaceData> {
@@ -41,7 +47,7 @@ pub fn is_bookmarked(s: &State) -> bool {
 pub fn show_bookmarks(s: &mut State, ui: &MainWindow) {
     // a folder's own icon would mean asking a disk (or an offline server): the plain one
     let icon = crate::image(s, "", true, IconSize::Small);
-    let v = bookmarks(s).into_iter().map(|(name, path)| PlaceData { label: name.into(), path: path.into(), icon: icon.clone() }).collect();
+    let v = bookmarks(s).into_iter().map(|(name, path)| PlaceData { label: name.into(), path: path.into(), icon: icon.clone(), ..Default::default() }).collect();
     ui.set_bookmarks(model(v));
 }
 
@@ -64,6 +70,41 @@ pub fn toggle(s: &mut State, ui: &MainWindow) {
     crate::save_soon(s);
     show_bookmarks(s, ui);
     crate::message(s, ui, text);
+}
+
+/// A bookmark dragged from place `from` to before place `to` (`to` may be the end).
+pub fn move_bookmark(from: i32, to: i32) {
+    crate::with(|s, ui| {
+        let mut list: Vec<Value> = s.settings.value("bookmarks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let (from, to) = (from.max(0) as usize, to.max(0) as usize);
+        if from >= list.len() {
+            return;
+        }
+        let b = list.remove(from);
+        let to = if to > from { to - 1 } else { to }.min(list.len());
+        list.insert(to, b);
+        s.settings.set("bookmarks", Value::Array(list));
+        crate::save_soon(s);
+        show_bookmarks(s, ui);
+        crate::probe(s, ui);
+    })
+}
+
+/// A folder of a local drive was read, and with it the drive's space: its bar follows.
+pub fn drive_space(ui: &MainWindow, path: &str, space: Option<(u64, u64)>) {
+    use slint::Model;
+    let Some(used) = space.and_then(shell::used_of) else { return };
+    let drives = ui.get_drives();
+    for i in 0..drives.row_count() {
+        let Some(mut d) = drives.row_data(i) else { continue };
+        if d.has_space && path.len() >= 3 && d.path.eq_ignore_ascii_case(&path[..3]) {
+            if (d.used - used).abs() > 0.0005 {
+                d.used = used;
+                drives.set_row_data(i, d);
+            }
+            return;
+        }
+    }
 }
 
 /// The drives arrived: the local ones go under This PC, mapped network drives under Network.
@@ -91,7 +132,7 @@ fn show_network(s: &State, ui: &MainWindow) {
     }
     let mut v = s.sidebar.net_drives.clone();
     for server in s.settings.strings("recent_servers").into_iter().filter(|p| folder::is_server(p)).take(8) {
-        v.push(PlaceData { label: server[2..].into(), path: server.into(), icon: s.sidebar.server_icon.clone() });
+        v.push(PlaceData { label: server[2..].into(), path: server.into(), icon: s.sidebar.server_icon.clone(), ..Default::default() });
     }
     ui.set_network(model(v));
 }
@@ -126,5 +167,8 @@ pub fn probe_lines(ui: &MainWindow) -> String {
         names(ui.get_cloud()),
         names(ui.get_network()),
         names(ui.get_drives())
+    ) + &format!(
+        "drive_used={}\n",
+        ui.get_drives().iter().filter(|d| d.has_space).map(|d| format!("{}{:.3}", d.path, d.used)).collect::<Vec<_>>().join("|")
     )
 }

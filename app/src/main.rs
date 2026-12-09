@@ -162,6 +162,10 @@ struct State {
     sidebar: sidebar::Sidebar,
     update: update::Update,
     palette: palette::Palette,
+    /// what was cut (Ctrl+X), lower-case: drawn faded until it's pasted or Esc
+    cut: HashSet<String>,
+    /// each folder left in this session: what was selected there and how far it was scrolled
+    places_seen: HashMap<String, (Keep, f32)>,
 }
 
 thread_local! {
@@ -289,6 +293,14 @@ fn loaded(generation: u64, result: Loaded) {
                     let from = s.folder.clone();
                     s.history.visit(&from);
                 }
+                if new_folder && !s.folder.is_empty() && !s.find.searched {
+                    // where we were here, for coming back
+                    if s.places_seen.len() > 500 {
+                        s.places_seen.clear();
+                    }
+                    let scroll = if s.grid.mode.tiled() { ui.get_grid_y() } else { ui.get_list_y() };
+                    s.places_seen.insert(s.folder.to_lowercase(), (keep_now(s, ui), scroll));
+                }
                 if new_folder {
                     s.filter.clear(); // a filter belongs to the folder it was typed in
                     find::stop(s);
@@ -315,15 +327,26 @@ fn loaded(generation: u64, result: Loaded) {
                 if s.settings.bool("everything_sizes", true) {
                     dirsizes::request(p.path.clone());
                 }
+                sidebar::drive_space(ui, &p.path, space);
                 s.space = space;
                 show_chrome(s, ui);
                 let row = tab_data(&p.path);
                 s.tab_rows.set_row_data(s.active, row);
                 session_changed(s);
                 let old_current = ui.get_current();
-                show(s, ui, &p.keep, if p.refresh { old_current } else { 0 });
+                // back in a folder seen before: as it was left (unless told what to select)
+                let seen = if new_folder { s.places_seen.get(&p.path.to_lowercase()).cloned() } else { None };
+                let keep = match &seen {
+                    Some((k, _)) if p.keep.current.is_none() && p.keep.selected.is_empty() => k.clone(),
+                    _ => p.keep.clone(),
+                };
+                show(s, ui, &keep, if p.refresh { old_current } else { 0 });
                 if !p.refresh {
-                    ui.invoke_scroll_top();
+                    match seen {
+                        Some((_, y)) if s.grid.mode.tiled() => ui.set_grid_y(y),
+                        Some((_, y)) => ui.set_list_y(y),
+                        None => ui.invoke_scroll_top(),
+                    }
                     ui.invoke_show_row(ui.get_current());
                 }
                 watch(s);
@@ -464,6 +487,13 @@ fn image(s: &mut State, ext: &str, is_dir: bool, size: shell::IconSize) -> slint
 }
 
 /// The current row and the selected rows, by name, to find them again after a change.
+/// The rows drawn again as they are (what's faded changed), selection and scroll kept.
+fn redraw_rows(s: &mut State, ui: &MainWindow) {
+    let keep = keep_now(s, ui);
+    let current = ui.get_current();
+    show(s, ui, &keep, current);
+}
+
 fn keep_now(s: &State, ui: &MainWindow) -> Keep {
     let name = |i: usize| s.view.get(i).map(|&e| s.entries[e].name.to_lowercase());
     Keep {
@@ -521,7 +551,8 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
                 ext: if ext { e.ext.as_str().into() } else { SharedString::new() },
                 icon: image(s, &e.ext, e.is_dir, size),
                 is_dir: e.is_dir,
-                dim: e.attrs & 0x2 != 0, // hidden: drawn dimmed
+                // hidden, or cut (to be moved): drawn dimmed
+                dim: e.attrs & 0x2 != 0 || (!s.cut.is_empty() && s.cut.contains(&e.path(&s.folder).to_lowercase())),
                 selected: s.sel.is_selected(row),
                 name_w: e.name_w,
                 place: e.place.as_str().into(),
@@ -628,7 +659,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
     drop(raw);
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -650,6 +681,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
         sidebar::probe_lines(ui),
+        files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui),
         menu_line(ui),
@@ -971,7 +1003,7 @@ fn close_tab(i: usize) {
 fn places_model(v: Vec<shell::Place>) -> ModelRc<PlaceData> {
     ModelRc::new(VecModel::from(
         v.into_iter()
-            .map(|p| PlaceData { label: p.label.into(), path: p.path.into(), icon: p.icon.map(|i| i.image()).unwrap_or_default() })
+            .map(|p| PlaceData { label: p.label.into(), path: p.path.into(), icon: p.icon.map(|i| i.image()).unwrap_or_default(), ..Default::default() })
             .collect::<Vec<_>>(),
     ))
 }
@@ -1071,6 +1103,8 @@ fn main() {
             sidebar: sidebar::Sidebar::default(),
             update: update::Update::default(),
             palette: palette::Palette::default(),
+            cut: HashSet::new(),
+            places_seen: HashMap::new(),
         })
     });
 
@@ -1241,6 +1275,8 @@ fn main() {
         switch_tab(i);
     });
     ui.on_open_in_tab(|p| new_tab(p.to_string(), false));
+    ui.on_bookmark_move(sidebar::move_bookmark);
+    ui.on_cancel_cut(files::cancel_cut);
     ui.on_palette_edited(palette::edited);
     ui.on_palette_run(palette::run);
     ui.on_palette_close(palette::close);

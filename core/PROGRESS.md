@@ -357,6 +357,13 @@ today's Python app use and test them meanwhile.
                themselves) and settings with no menu entry (check for updates, one window,
                folder sizes from Everything), found by any words of their names; the ones
                whose name starts with what's typed come first. In place of a Settings window.
+               8.15: a bar under each local drive in the sidebar, how full it is (red past
+               90%), read with the drives in the background and kept current from the
+               space each folder load reads anyway. Ctrl+X fades what's cut and says
+               "3 items cut — Ctrl+V to paste, Esc to cancel"; Esc lets the clipboard go.
+               Bookmarks drag into a new order. A folder seen before (Back, a bookmark,
+               the address) shows as it was left: its selection and scroll position
+               (this session only; Up still selects the folder you came out of).
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

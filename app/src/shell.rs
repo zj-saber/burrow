@@ -331,6 +331,8 @@ pub struct Place {
     pub label: String,
     pub path: String,
     pub icon: Option<RawIcon>,
+    /// how full the drive is (0..1), for a drive whose space is known
+    pub used: Option<f32>,
 }
 
 pub fn home() -> String {
@@ -354,7 +356,7 @@ pub fn places(full: bool) -> Vec<Place> {
         .iter()
         .filter_map(|(label, id)| known_folder(id).map(|path| (label, path)))
         .filter(|(_, path)| !full || std::path::Path::new(path).is_dir())
-        .map(|(label, path)| Place { label: label.to_string(), icon: if full { path_icon(&path) } else { None }, path })
+        .map(|(label, path)| Place { label: label.to_string(), icon: if full { path_icon(&path) } else { None }, path, used: None })
         .collect()
 }
 
@@ -398,7 +400,9 @@ pub fn drives(full: bool) -> Vec<Place> {
         if label.is_empty() {
             label = fallback.into();
         }
-        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None } });
+        // how full: local drives only (a network drive could take a while to answer)
+        let used = if full && (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) { disk_space(&root).and_then(used_of) } else { None };
+        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None }, used });
     }
     v
 }
@@ -439,7 +443,7 @@ pub fn cloud_folders(full: bool) -> Vec<Place> {
             continue;
         }
         seen.insert(key);
-        out.push(Place { label, icon: if full { path_icon(&path) } else { None }, path });
+        out.push(Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None });
     }
     out
 }
@@ -716,6 +720,11 @@ pub fn name_widths<'a>(names: impl Iterator<Item = &'a str>) -> Vec<f32> {
 }
 
 /// Free and total bytes on the drive holding `path` (may wait on a network drive).
+/// (free, total) as how full: 0..1.
+pub fn used_of((free, total): (u64, u64)) -> Option<f32> {
+    (total > 0).then(|| (1.0 - free as f64 / total as f64) as f32)
+}
+
 pub fn disk_space(path: &str) -> Option<(u64, u64)> {
     let (mut free, mut total) = (0u64, 0u64);
     let ok = unsafe { GetDiskFreeSpaceExW(wide(path).as_ptr(), &mut free, &mut total, null_mut()) };

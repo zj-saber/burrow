@@ -199,6 +199,29 @@ pub fn cancel_tasks() {
 
 // ----- clipboard, copy and move
 
+/// Esc after a cut: nothing will move, and the clipboard lets go of the files.
+pub fn cancel_cut() {
+    with(|s, ui| {
+        if s.cut.is_empty() {
+            return;
+        }
+        let (paths, cut) = clipboard::files();
+        if cut && paths.iter().all(|p| s.cut.contains(&p.to_lowercase())) {
+            clipboard::clear();
+        }
+        s.cut.clear();
+        crate::redraw_rows(s, ui);
+        message(s, ui, "Cut cancelled".into());
+        probe(s, ui);
+    })
+}
+
+/// For the probe: what's cut, and the rows drawn faded.
+pub fn cut_lines(s: &State) -> String {
+    let dim: Vec<String> = s.rows.raw().iter().filter(|r| r.dim).map(|r| r.name.to_string()).collect();
+    format!("cut={}\ndim_rows={}\n", s.cut.len(), dim.join("|"))
+}
+
 pub(crate) fn selected_paths(s: &State) -> Vec<String> {
     s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| s.entries[i].path(&s.folder)).collect()
 }
@@ -210,7 +233,14 @@ pub fn clip(cut: bool) {
             return;
         }
         if clipboard::set_files(&paths, cut) {
-            message(s, ui, format!("{} {}", if cut { "Cut" } else { "Copied" }, items(paths.len())));
+            // what's cut is drawn faded until it's pasted (or Esc)
+            s.cut = if cut { paths.iter().map(|p| p.to_lowercase()).collect() } else { std::collections::HashSet::new() };
+            crate::redraw_rows(s, ui);
+            if cut {
+                message(s, ui, format!("{} cut — Ctrl+V to paste, Esc to cancel", items(paths.len())));
+            } else {
+                message(s, ui, format!("Copied {}", items(paths.len())));
+            }
         } else {
             message(s, ui, "Couldn't use the clipboard (another program has it open)".into());
         }
@@ -233,6 +263,12 @@ pub fn paste(engine: Engine) {
         return;
     }
     let (paths, cut) = clipboard::files();
+    if cut {
+        with(|s, ui| {
+            s.cut.clear();
+            crate::redraw_rows(s, ui);
+        });
+    }
     if paths.is_empty() {
         with(|s, ui| {
             message(s, ui, "There are no files on the clipboard".into());

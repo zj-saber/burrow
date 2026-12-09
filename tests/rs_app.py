@@ -607,16 +607,26 @@ try:
         p = wait_probe(lambda p: p["folder"] == sandbox)
         select(hwnd, "notes - Copy.txt")
         ctrl_key(hwnd, 0x58)                                           # Ctrl+X
-        p = wait_probe(lambda p: p["status"].startswith("Cut"))
+        p = wait_probe(lambda p: "cut" in p["status"])
         check("Ctrl+X marks it to be moved", clip_text().startswith("cut\n"), repr(clip_text()))
+        check("...drawn faded, with a note", p.get("dim_rows") == "notes - Copy.txt" and p.get("status") == "1 item cut — Ctrl+V to paste, Esc to cancel",
+              f"{p.get('dim_rows')} / {p.get('status')}")
         select(hwnd, "delta"); key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["folder"] == delta)
         ctrl_key(hwnd, 0x56)
         p = wait_probe(lambda p: "notes - Copy.txt" in names_of(p))
         check("cut and paste moves it", "notes - Copy.txt" in names_of(p) and not os.path.exists(os.path.join(sandbox, "notes - Copy.txt")), p.get("names"))
         check("...and empties the clipboard", clip_text() == "", repr(clip_text()))
+        check("...and nothing's faded any more", p.get("cut") == "0" and p.get("dim_rows") == "", f"{p.get('cut')} {p.get('dim_rows')}")
         key(hwnd, 0x08)
         p = wait_probe(lambda p: p["folder"] == sandbox)
+        select(hwnd, "notes.txt")
+        ctrl_key(hwnd, 0x58)
+        wait_probe(lambda p: p["cut"] == "1")
+        key(hwnd, 0x1B)                                                # Esc: not cut after all
+        p = wait_probe(lambda p: p["cut"] == "0")
+        check("Esc cancels a cut", p.get("cut") == "0" and p.get("dim_rows") == "" and clip_text() == "" and p.get("status") == "Cut cancelled",
+              f"{p.get('dim_rows')} {clip_text()!r} {p.get('status')}")
         select(hwnd, "added.txt")
         key(hwnd, 0x71)                                                # F2
         p = wait_probe(lambda p: p["editing"] == "added.txt")
@@ -937,6 +947,35 @@ try:
         check("...and again takes the bookmark away", p.get("bookmarks") == "", p.get("bookmarks"))
         ctrl_key(hwnd, 0x42)                                           # kept for the restart below
         wait_probe(lambda p: p["bookmarks"] != "")
+        p = wait_probe(lambda p: p["drive_used"] != "", 5)
+        used = dict((d[:3], float(d[3:])) for d in p.get("drive_used", "").split("|") if d)
+        check("local drives show how full they are", 0 < used.get("C:\\", -1) < 1, p.get("drive_used"))
+
+        # bookmarks dragged into a new order
+        alpha_dir = os.path.join(sandbox, "alpha")
+        go(hwnd, alpha_dir)
+        wait_probe(lambda p: p["folder"] == alpha_dir)
+        ctrl_key(hwnd, 0x42)
+        p = wait_probe(lambda p: p["bookmarks"] == f"{here}|alpha")
+        k = scale(hwnd)
+        drag(hwnd, int(60 * k), int(81 * k), int(60 * k), int(38 * k))    # the second above the first
+        p = wait_probe(lambda p: p["bookmarks"] == f"alpha|{here}")
+        check("a bookmark dragged above another goes there", p.get("bookmarks") == f"alpha|{here}" and p.get("folder") == alpha_dir,
+              f"{p.get('bookmarks')} in {p.get('folder')}")
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_sidebar.png"))
+        ctrl_key(hwnd, 0x42)                                           # only the sandbox's again
+        wait_probe(lambda p: p["bookmarks"] == here)
+
+        # a folder seen before shows as it was left
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        select(hwnd, "delta")
+        go(hwnd, alpha_dir)
+        wait_probe(lambda p: p["folder"] == alpha_dir)
+        key(hwnd, 0x25, alt=True)                                      # Alt+Left: back
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        check("back in a folder, what was selected there is again", p.get("current") == "delta" and p.get("selected") == "delta", f"{p.get('current')} / {p.get('selected')}")
+        wait_probe(lambda p: not p["status"].startswith("Bookmark"), 8)
 
         # the preview pane (Alt+P): the current item, in Details view
         p = select(hwnd, "notes.txt")
