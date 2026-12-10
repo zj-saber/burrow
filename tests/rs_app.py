@@ -40,6 +40,7 @@ ENUMPROC = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 u32.EnumDesktopWindows.argtypes = [W.HANDLE, ENUMPROC, W.LPARAM]
 u32.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
 u32.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
+u32.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
 u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 u32.PrintWindow.argtypes = [W.HWND, W.HDC, W.UINT]
 u32.GetWindowRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
@@ -66,11 +67,15 @@ def window(desk, pid):
     found = []
     def cb(hwnd, _):
         p = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
-        if p.value == pid and u32.IsWindowVisible(hwnd):
+        if p.value == pid and u32.IsWindowVisible(hwnd) and win_class(hwnd) == "Window Class":   # (not winit's own)
             found.append(hwnd)
         return True
     u32.EnumDesktopWindows(desk, ENUMPROC(cb), 0)
     return found[0] if found else None
+
+
+def win_class(hwnd):
+    b = ctypes.create_unicode_buffer(256); u32.GetClassNameW(hwnd, b, 256); return b.value
 
 
 def title(hwnd):
