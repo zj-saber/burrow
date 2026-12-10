@@ -348,6 +348,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             check(item("integrate_folders", "Open folders in Burrow", ""), crate::integration::folders_command().is_some()),
             check(item("integrate_win_e", "Win+E opens Burrow", ""), crate::integration::win_e_command().is_some()),
             sep(),
+            item("settings", "Settings…", "Ctrl+,"),
             item("about", "About Burrow", ""),
             item("update", &crate::update::menu_label(s), ""),
         ],

@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use slint::{ModelRc, VecModel};
+use slint::{Model, ModelRc, VecModel};
 
 use crate::{chrome, with, MainWindow, MenuItem, State};
 
@@ -114,8 +114,12 @@ pub fn pick(id: &str) {
                 apply_theme(s, ui);
                 format!("Text size {name}")
             }
-            ["pick", "spacing", "roomy"] => {
-                let roomy = s.settings.string("spacing") != "roomy";
+            ["pick", "spacing", which] => {
+                let roomy = match *which {
+                    "standard" => false,
+                    "on" => true,
+                    _ => s.settings.string("spacing") != "roomy",
+                };
                 s.settings.set("spacing", if roomy { "roomy" } else { "standard" });
                 apply_theme(s, ui);
                 (if roomy { "Roomy spacing" } else { "Standard spacing" }).to_string()
@@ -304,5 +308,86 @@ pub fn dark_title(ui: &MainWindow, dark: bool) {
         unsafe {
             windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(h, 20, (&v as *const i32).cast(), 4);
         }
+    }
+}
+
+// ----- the Settings window (tools/settings.rs) shows the same settings, laid out
+fn row(kind: i32, id: &str, label: &str, options: Vec<String>, index: usize, on: bool) -> crate::SettingRow {
+    let options: Vec<slint::SharedString> = options.into_iter().map(Into::into).collect();
+    crate::SettingRow { kind, id: id.into(), label: label.into(), options: ModelRc::new(VecModel::from(options)), index: index as i32, on }
+}
+
+/// The Settings window's rows: headings, choices (with the one set), switches.
+pub fn settings_rows(s: &State) -> Vec<crate::SettingRow> {
+    let mut v = vec![row(0, "", "Appearance", vec![], 0, false)];
+    let theme = theme_index(&s.settings.string("theme")) as usize;
+    v.push(row(1, "theme", "Theme", vec!["As Windows".into(), "Light".into(), "Dark".into()], theme, false));
+    let palette = s.settings.string("palette");
+    let choices = crate::themes::choices();
+    let at = choices.iter().position(|(k, _)| *k == palette || (palette == "minimal" && k == "minimal-white")).unwrap_or(0);
+    v.push(row(1, "palette", "Colors", choices.into_iter().map(|(_, n)| n).collect(), at, false));
+    let size = s.settings.value("text_size").and_then(|v| v.as_i64()).unwrap_or(100);
+    let at = crate::themes::TEXT_SIZES.iter().position(|t| t.0 == size).unwrap_or(1);
+    v.push(row(1, "text_size", "Text size", crate::themes::TEXT_SIZES.iter().map(|(p, n)| format!("{n} ({p}%)")).collect(), at, false));
+    let roomy = s.settings.string("spacing") == "roomy";
+    v.push(row(1, "spacing", "Spacing", vec!["Standard".into(), "Roomy (taller rows)".into()], roomy as usize, false));
+    v.push(row(0, "", "Files and tabs", vec![], 0, false));
+    let date = s.settings.string("date_format");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
+    let at = DATE_FORMATS.iter().position(|f| *f == date).unwrap_or(0);
+    v.push(row(1, "date_format", "Dates", DATE_FORMATS.iter().map(|f| crate::shell::local_time_as(now, f)).collect(), at, false));
+    let new_tab = s.settings.string("new_tab_path");
+    let home = new_tab.is_empty() || new_tab.starts_with("::");
+    let mut tabs = vec!["Home".to_string()];
+    if !home {
+        tabs.push(format!("The folder {}", crate::folder::display_name(&new_tab)));
+    }
+    if !s.folder.is_empty() && (home || !new_tab.eq_ignore_ascii_case(&s.folder)) {
+        tabs.push(format!("This folder ({})", crate::folder::display_name(&s.folder)));
+    }
+    v.push(row(1, "new_tab", "New tabs open", tabs, (!home) as usize, false));
+    v.push(row(0, "", "Behavior", vec![], 0, false));
+    for (key, name, default) in SETTINGS {
+        v.push(row(2, key, name, vec![], 0, s.settings.bool(key, default)));
+    }
+    v
+}
+
+/// A choice made in the Settings window: row `id`, option `index`.
+pub fn settings_choose(id: &str, index: i32) {
+    let i = index.max(0) as usize;
+    let pick_id = match id {
+        "theme" => format!("pick:theme:{i}"),
+        "palette" => match crate::themes::choices().get(i) {
+            Some((k, _)) => format!("pick:palette:{k}"),
+            None => return,
+        },
+        "text_size" => match crate::themes::TEXT_SIZES.get(i) {
+            Some((p, _)) => format!("pick:text_size:{p}"),
+            None => return,
+        },
+        "spacing" => format!("pick:spacing:{}", if i == 1 { "on" } else { "standard" }),
+        "date_format" => format!("pick:date_format:{i}"),
+        "new_tab" => {
+            // Home, then the folder set now (if any), then this folder
+            let last = with(|s, _| settings_rows(s).iter().find(|r| r.id == "new_tab").map(|r| r.options.row_count()).unwrap_or(1));
+            if i == 0 {
+                "newtab:home".into()
+            } else if i + 1 == last && i > 0 && with(|s, _| !s.folder.is_empty()) {
+                "newtab:here".into()
+            } else {
+                return; // the folder already set: nothing changes
+            }
+        }
+        _ => return,
+    };
+    pick(&pick_id);
+}
+
+/// A switch in the Settings window.
+pub fn settings_switch(key: &str, on: bool) {
+    let now = with(|s, _| SETTINGS.iter().find(|x| x.0 == key).map(|&(_, _, d)| s.settings.bool(key, d)));
+    if now.is_some_and(|n| n != on) {
+        toggle_setting(key);
     }
 }

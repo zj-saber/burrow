@@ -461,6 +461,8 @@ today's Python app use and test them meanwhile.
        click on a sidebar heading folds its section; Folder color (Explorer's too); the
        Python app's color themes, text size and roomy spacing; symbols fall back to Segoe
        MDL2 Assets where Segoe Fluent Icons is missing.
+       1.0.2: a Settings window (☰ ▸ Tools ▸ Settings…, Ctrl+,) with the palette's
+       settings laid out; folder colors read on a thread, never while the list is drawn.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

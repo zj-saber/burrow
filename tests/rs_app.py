@@ -972,8 +972,8 @@ try:
             key(hwnd, 0x28)
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
-        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,|,integrate_folders,integrate_win_e,|,about,update"), p.get("menu"))
-        for _ in range(8):
+        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,|,integrate_folders,integrate_win_e,|,settings,about,update"), p.get("menu"))
+        for _ in range(9):                                             # (Settings… comes before About)
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
@@ -1373,6 +1373,17 @@ try:
                         return h
                 time.sleep(0.05)
             return None
+        # Settings: a window with the settings the palette finds (Ctrl+, or ☰ ▸ Tools ▸ Settings…)
+        sh = tool_window("tools settings", "Settings")
+        p = wait_probe(lambda p: p.get("settings_open") == "1")
+        rows = p.get("settings_rows", "").split("|")
+        check("Settings opens its window, showing what's set", sh is not None and "theme=2" in rows and "palette=0" in rows and "spacing=0" in rows
+              and "text_size=1" in rows and "run_in_background=0" in rows, p.get("settings_rows"))
+        if sh:
+            time.sleep(0.3); snapshot(sh, os.path.join(out, "rs_app_settings.png"))
+            key(sh, 0x1B)
+            p = wait_probe(lambda p: p.get("settings_open") == "0")
+            check("...Esc closes it", p.get("settings_open") == "0", p.get("settings_open"))
         # bulk rename: the selected items, "IMG_" taken out, Enter; Ctrl+Z undoes it
         go(hwnd, ren)
         p = wait_probe(lambda p: p["folder"] == ren)
@@ -1628,7 +1639,7 @@ try:
         key(h3, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...and Tools ▸ Update to it", p.get("menu", "").endswith(",about,update"), p.get("menu"))
-        for _ in range(9):
+        for _ in range(10):
             key(h3, 0x28)
         key(h3, 0x0D)
         check("...which closes this Burrow", k32.WaitForSingleObject(pi3.hProcess, 20000) == 0)

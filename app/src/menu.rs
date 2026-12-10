@@ -86,7 +86,7 @@ pub(crate) fn color_targets(s: &State) -> Vec<String> {
 pub(crate) fn color_items(s: &State) -> Vec<MenuItem> {
     let folders = color_targets(s);
     let current = match folders.as_slice() {
-        [one] => crate::foldercolor::color_of(one, crate::foldercolor::attrs(one)),
+        [one] => crate::foldercolor::color_now(one),
         _ => None,
     };
     let mut v: Vec<MenuItem> = crate::folderpaint::COLORS
@@ -424,7 +424,7 @@ pub fn chosen(id: SharedString) {
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
         "preview_pane" => with(crate::columns::toggle_pane),
         "update" => crate::update::chosen(),
-        "tool_rename" | "tool_dupes" | "tool_compare" => crate::tools::chosen(id.as_str()),
+        "tool_rename" | "tool_dupes" | "tool_compare" | "settings" => crate::tools::chosen(id.as_str()),
         "bookmark" => with(|s, ui| {
             crate::sidebar::toggle(s, ui);
             probe(s, ui);

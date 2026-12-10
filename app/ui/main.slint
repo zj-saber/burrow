@@ -1,7 +1,7 @@
 // Burrow's main window. Colors are the "Burrow" theme of the Python app; light or dark
 // follows Windows.
 import { LineEdit, ListView, ScrollView, Palette, Slider, AboutSlint } from "std-widgets.slint";
-export { RenameWindow, RenameRow, DupesWindow, DupeRow, CompareWindow, CmpRow } from "tools.slint";
+export { RenameWindow, RenameRow, DupesWindow, DupeRow, CompareWindow, CmpRow, SettingsWindow, SettingRow } from "tools.slint";
 
 export struct RowData {
     name: string,
@@ -1991,6 +1991,7 @@ export component MainWindow inherits Window {
                                 if !e.modifiers.shift && (e.text == "b" || e.text == "B") { root.menu-chosen("bookmark"); return accept; }
                                 if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
                                 if e.modifiers.shift && (e.text == "p" || e.text == "P") { root.menu-chosen("palette"); return accept; }
+                                if !e.modifiers.shift && e.text == "," { root.menu-chosen("settings"); return accept; }
                             }
                             if e.text == Key.Delete { root.delete(e.modifiers.shift); return accept; }
                             if e.text == Key.F2 { root.rename-start(); return accept; }
