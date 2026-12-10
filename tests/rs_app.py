@@ -716,7 +716,7 @@ try:
         right_click(hwnd, name_x(hwnd), row_y(hwnd, rows_now.index("beta")))
         p = wait_probe(lambda p: p["menu"] != "")
         check("right-click on another row selects just that row", p.get("selected") == "beta" and p.get("current") == "beta", p.get("selected"))
-        check("...and a folder's menu has Open in new tab, not Open with", p.get("menu", "").startswith("open,open_tab,|,cut,"), p.get("menu"))
+        check("...and a folder's menu has Open in new tab and new window, not Open with", p.get("menu", "").startswith("open,open_tab,open_window,|,cut,"), p.get("menu"))
         key(hwnd, 0x1B)
         p = wait_probe(lambda p: p["menu"] == "")
         empty_y = row_y(hwnd, len(rows_now))                            # just below the last row
@@ -1815,7 +1815,7 @@ try:
             p = wait_probe(lambda p: p["preview"] == "tone.wav", 4)
             if p.get("preview_playable") == "1":
                 check("music shows a Play button in the preview pane", True)
-                palette_run(h7, "play preview pane", "preview_play")
+                palette_run(h7, "play video music", "preview_play")
                 p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 10)
                 check("...Play opens Windows' player there (or steps back if it can't here)", p.get("preview_playing") in ("2", "0"), p.get("preview_playing"))
                 key(h7, 0x24)                                          # Home: another item stops it
