@@ -405,6 +405,7 @@ name = "burrow_app"
 version = "1.0.0"
 dependencies = [
  "burrow_core",
+ "miniz_oxide 0.8.9",
  "raw-window-handle",
  "serde_json",
  "slint",

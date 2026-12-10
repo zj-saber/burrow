@@ -399,6 +399,16 @@ today's Python app use and test them meanwhile.
                place to %APPDATA%\Burrow\crash.log (256 KB at most). Tests: a dry run of the
                hand-off with the Python updater's own prepare and swap script, a fake Python
                install and a registry file of the tests' own; a crash on purpose.
+               8.19: Space, richer. PDFs, Office files, mail, video and music go to Windows'
+               own previewer (winprev.rs: the one Explorer's pane uses, in Windows' preview
+               process; COM on a thread of its own; it draws in a child window laid over
+               Space's picture area, hidden while a menu, dialog or the palette is over it).
+               Only for those types: pictures and text stay Burrow's own (faster, zoomable).
+               Office files without Office: officedoc.rs reads .docx (headings, lists,
+               tables), .xlsx (a table per sheet) and .pptx (each slide's text) itself, from
+               the XML only (a small zip reader; miniz_oxide, already in the build, inflates).
+               Pictures zoom: the wheel at the pointer, drag to move, double-click 2.5x and
+               back; zoomed in, the picture is made again at up to 4096 px. Long text scrolls.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

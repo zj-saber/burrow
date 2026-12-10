@@ -898,6 +898,12 @@ export component MainWindow inherits Window {
     in property <bool> big-has-picture;
     callback big-toggle();
     callback big-close();
+    in property <bool> big-prose;           // the text is a document's (Word, PowerPoint): not monospaced
+    callback big-area(length, length, length, length);   // where Windows' previewer goes
+    callback big-zoomed();                  // the picture was zoomed in: a sharper one is wanted
+    callback big-cover(bool);               // a menu, dialog or the palette is over Space
+    out property <bool> big-covered: root.big-shown && (root.menu-shown || root.dialog-shown || root.palette-open);
+    changed big-covered => { root.big-cover(self.big-covered); }
     // the command palette (Ctrl+Shift+P)
     in property <bool> palette-open;
     in-out property <string> palette-text;
@@ -2081,11 +2087,66 @@ export component MainWindow inherits Window {
             spacing: 14px;
             Rectangle {
                 vertical-stretch: 1;
-                if root.big-has-picture: Image {
-                    source: root.big-picture;
-                    image-fit: contain;
-                    width: parent.width;
-                    height: parent.height;
+                init => { root.big-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                changed width => { root.big-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                changed height => { root.big-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                // a picture: the wheel zooms (where the pointer is), dragging moves it, a double-click
+                // goes from fitting to 2.5x and back
+                if root.big-has-picture: Rectangle {
+                    clip: true;
+                    property <float> zoom: 1;
+                    property <length> ox: 0;
+                    property <length> oy: 0;
+                    property <string> name: root.big-name;
+                    changed name => { self.zoom = 1; self.ox = 0; self.oy = 0; }
+                    function limit() {
+                        self.ox = max(-self.width * (self.zoom - 1) / 2, min(self.width * (self.zoom - 1) / 2, self.ox));
+                        self.oy = max(-self.height * (self.zoom - 1) / 2, min(self.height * (self.zoom - 1) / 2, self.oy));
+                    }
+                    function zoom-to(z: float, px: length, py: length) {
+                        let to = max(1, min(8, z));
+                        self.ox = (px - self.width / 2) - (px - self.width / 2 - self.ox) * to / self.zoom;
+                        self.oy = (py - self.height / 2) - (py - self.height / 2 - self.oy) * to / self.zoom;
+                        self.zoom = to;
+                        self.limit();
+                        if to > 1 { root.big-zoomed(); }
+                    }
+                    Image {
+                        source: root.big-picture;
+                        image-fit: contain;
+                        width: parent.width * parent.zoom;
+                        height: parent.height * parent.zoom;
+                        x: (parent.width - self.width) / 2 + parent.ox;
+                        y: (parent.height - self.height) / 2 + parent.oy;
+                    }
+                    TouchArea {
+                        property <length> from-x;
+                        property <length> from-y;
+                        property <length> start-x;
+                        property <length> start-y;
+                        mouse-cursor: parent.zoom > 1 ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                self.from-x = self.mouse-x;
+                                self.from-y = self.mouse-y;
+                                self.start-x = parent.ox;
+                                self.start-y = parent.oy;
+                            }
+                        }
+                        moved => {
+                            if self.pressed && parent.zoom > 1 {
+                                parent.ox = self.start-x + self.mouse-x - self.from-x;
+                                parent.oy = self.start-y + self.mouse-y - self.from-y;
+                                parent.limit();
+                            }
+                        }
+                        double-clicked => { parent.zoom-to(parent.zoom > 1 ? 1 : 2.5, self.mouse-x, self.mouse-y); }
+                        scroll-event(e) => {
+                            if e.delta-y == 0 { return reject; }
+                            parent.zoom-to(parent.zoom * (e.delta-y > 0 ? 1.25 : 0.8), self.mouse-x, self.mouse-y);
+                            return accept;
+                        }
+                    }
                 }
                 if root.big-text != "": Rectangle {
                     x: max(0px, (parent.width - 900px) / 2);
@@ -2093,18 +2154,25 @@ export component MainWindow inherits Window {
                     background: Theme.base;
                     border-radius: 8px;
                     clip: true;
-                    Text {
+                    Flickable {
                         x: 16px;
                         y: 12px;
                         width: parent.width - 32px;
                         height: parent.height - 24px;
-                        text: root.big-text;
-                        color: Theme.text;
-                        font-family: "Consolas";
-                        font-size: 13px;
-                        wrap: no-wrap;
-                        overflow: clip;
-                        vertical-alignment: top;
+                        content-width: root.big-prose ? self.width : max(self.width, big-text.preferred-width);
+                        content-height: big-text.preferred-height;
+                        big-text := Text {
+                            x: 0;
+                            y: 0;
+                            width: root.big-prose ? parent.width : self.preferred-width;
+                            height: self.preferred-height;
+                            text: root.big-text;
+                            color: Theme.text;
+                            font-family: root.big-prose ? "Segoe UI" : "Consolas";
+                            font-size: root.big-prose ? 14px : 13px;
+                            wrap: root.big-prose ? word-wrap : no-wrap;
+                            vertical-alignment: top;
+                        }
                     }
                 }
                 if !root.big-has-picture && root.big-text == "": Image {

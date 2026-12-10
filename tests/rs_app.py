@@ -5,7 +5,7 @@ its window never appears on your screen or takes focus. Opens a sandbox folder u
 folder, Backspace goes back up (selecting the folder it came from), Alt+Left goes back.
 The window title tells where it is. Also times startup and saves a picture of the window
 to %TEMP%\\burrow-tests\\rs_app.png."""
-import ctypes, os, sys, time, shutil, struct, random, json
+import ctypes, os, sys, time, shutil, struct, random, json, zipfile
 from ctypes import wintypes as W
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.stdout.reconfigure(encoding="utf-8")
@@ -1208,6 +1208,55 @@ try:
         key(hwnd, 0x20); wait_probe(lambda p: p["big"] == "1"); key(hwnd, 0x1B)
         p = wait_probe(lambda p: p["big"] == "0")
         check("...and so does Esc", p.get("big") == "0" and p.get("current") == "tall.jpg", p.get("big"))
+
+        # Space, more: zooming into a big photo, Office files without Office, a PDF
+        looks = os.path.join(out, "rs_app_look"); shutil.rmtree(looks, ignore_errors=True); os.makedirs(looks)
+        img = QImage(3000, 2000, QImage.Format_RGB32); img.fill(QColor("#806040")); img.save(os.path.join(looks, "big.png"))
+        def office(name, parts):
+            with zipfile.ZipFile(os.path.join(looks, name), "w", zipfile.ZIP_DEFLATED) as z:
+                for n, x in parts.items():
+                    z.writestr(n, x)
+        office("report.docx", {"word/document.xml": '<w:document xmlns:w="w"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+                                '<w:r><w:t>Quarterly report</w:t></w:r></w:p><w:p><w:r><w:t>Sales went up &amp; costs down.</w:t></w:r></w:p></w:body></w:document>'})
+        office("sheet.xlsx", {"xl/workbook.xml": '<workbook><sheets><sheet name="Prices" sheetId="1" r:id="rId1"/></sheets></workbook>',
+                              "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+                              "xl/sharedStrings.xml": '<sst><si><t>Apples</t></si><si><t>Pears</t></si></sst>',
+                              "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>3</v></c></row>'
+                                                          '<row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><v>5</v></c></row></sheetData></worksheet>'})
+        office("deck.pptx", {"ppt/slides/slide1.xml": '<p:sld><a:p><a:r><a:t>Welcome</a:t></a:r></a:p></p:sld>',
+                             "ppt/slides/slide2.xml": '<p:sld><a:p><a:r><a:t>Thanks</a:t></a:r></a:p></p:sld>'})
+        pdf = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj "
+               b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+        open(os.path.join(looks, "mini.pdf"), "wb").write(pdf)
+        go(hwnd, looks)
+        p = wait_probe(lambda p: p["folder"] == looks)
+        select(hwnd, "big.png")
+        key(hwnd, 0x20)
+        p = wait_probe(lambda p: p["big"] == "1" and int(p["big_px"] or 0) >= 1600, 6)
+        check("Space: a big photo shows at 1600 px", int(p.get("big_px") or 0) == 1600, p.get("big_px"))
+        r = W.RECT(); u32.GetClientRect(hwnd, ctypes.byref(r))
+        pt = W.POINT(r.right // 2, r.bottom // 2); u32.ClientToScreen(hwnd, ctypes.byref(pt))
+        mouse(hwnd, 0x0200, r.right // 2, r.bottom // 2)
+        for _ in range(2):
+            u32.PostMessageW(hwnd, 0x020A, (120 & 0xFFFF) << 16, (pt.y << 16) | (pt.x & 0xFFFF))   # the wheel, away from you
+        p = wait_probe(lambda p: int(p["big_px"] or 0) > 1600, 8)
+        check("...the wheel zooms in, and it's made again sharper", int(p.get("big_px") or 0) == 3000, p.get("big_px"))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_big_zoom.png"))
+        for name, want, prose in (("deck.pptx", "SLIDE 1", True), ("mini.pdf", None, None), ("report.docx", "QUARTERLY REPORT", True), ("sheet.xlsx", "Prices", False)):
+            key(hwnd, 0x28)                                            # big, deck, mini, report, sheet (by name)
+            p = wait_probe(lambda p, n=name: p["big_name"] == n and (p["big_text"] != "" or p["big_previewer"] != "0" or n == "mini.pdf"), 6)
+            if want:
+                check(f"...{name} without Office: its text", p.get("big_text") == want or p.get("big_previewer") == "2", f"{p.get('big_text')!r} previewer {p.get('big_previewer')}")
+            else:
+                p = wait_probe(lambda p: p["big_name"] == "mini.pdf" and p["big_previewer"] != "1", 10)
+                check("...a PDF goes to Windows' previewer (shown, or the page's picture if it can't here)", p.get("big_name") == "mini.pdf" and p.get("big_previewer") in ("0", "2"),
+                      f"previewer {p.get('big_previewer')} px {p.get('big_px')}")
+            if name == "report.docx":
+                time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_big_docx.png"))
+        key(hwnd, 0x1B)
+        wait_probe(lambda p: p["big"] == "0")
+        go(hwnd, pics)
+        p = wait_probe(lambda p: p["folder"] == pics)
         ctrl_shift_key(hwnd, ord("7"))                                 # Ctrl+Shift+7
         p = wait_probe(lambda p: p["view"] == "thumbs" and p["tiles"] == "5")
         check("Ctrl+Shift+7 shows Thumbnails", p.get("view") == "thumbs" and p.get("tiles") == "5", f"{p.get('view')} {p.get('tiles')}")

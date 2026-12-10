@@ -28,6 +28,7 @@ mod layout;
 mod rows;
 mod imgsize;
 mod menu;
+mod officedoc;
 mod palette;
 mod peektext;
 mod selection;
@@ -38,6 +39,7 @@ mod thumbs;
 mod undo;
 mod update;
 mod watch;
+mod winprev;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -711,7 +713,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui),
-        look::probe_lines(ui),
+        look::probe_lines(s, ui),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
         drives::probe_lines(s),
@@ -1326,6 +1328,9 @@ fn main() {
     ui.on_cancel_cut(files::cancel_cut);
     ui.on_big_toggle(look::toggle);
     ui.on_big_close(look::close);
+    ui.on_big_area(look::area);
+    ui.on_big_zoomed(look::zoomed);
+    ui.on_big_cover(look::covered);
     ui.on_palette_edited(palette::edited);
     ui.on_palette_run(palette::run);
     ui.on_palette_close(palette::close);

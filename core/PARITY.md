@@ -1,4 +1,4 @@
-# Rust port: parity with the Python app (as of part 8.18, 2026-12-10)
+# Rust port: parity with the Python app (as of part 8.19, 2026-12-10)
 
 What the Python Burrow (0.13.x) does, and where the Rust app stands. Step 9 (Rust becomes
 the stable release) needs every **Before 9** line done; **After 9** lines are the ideas list
@@ -41,20 +41,34 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Moving Python users over | ✅ | the Python updater installs a stable Rust release as it is; the Rust build removes the Python files and updates Settings ▸ Apps. Dry run in the tests. |
 | A crash log | ✅ | %APPDATA%\Burrow\crash.log |
 
+## Also before 9 (asked for on 2026-12-10: what Python users would otherwise lose)
+
+| Python app | Rust | Notes |
+|---|---|---|
+| PDF preview, zoomable | ✅ | Space: Windows' previewer (Edge's); the pane shows the page's picture |
+| Office previews | ✅ | Space: Windows' previewer when Office is installed, else Burrow reads .docx/.xlsx/.pptx |
+| Outlook mail (.msg) preview | ✅ | Space: Windows' previewer |
+| Video and music playing | 🟡 | Space: Windows Media Player's previewer; the pane shows a still |
+| Zoomable photo viewer | ✅ | Space: wheel, drag, double-click; made again at up to 4096 px |
+| Bulk rename | ❌ | its own window, loaded when opened |
+| Find duplicates | ❌ | its own window |
+| Compare & sync folders | ❌ | its own window |
+| Several windows | ❌ | |
+| Split panes | ❌ | |
+| Run in the background (tray) | ❌ | suggested dropped: the Rust app starts in ~60 ms |
+
 ## After 9: the ideas list, in order
 
 | Python app | Rust | Notes |
 |---|---|---|
 | Syntax colors in text previews | ❌ | |
-| PDF, Office, EPUB, RAW, video/audio previews | ❌ | each loaded only when used |
-| Zoomable photo/PDF viewer | ❌ | |
+| EPUB, RAW previews | ❌ | each loaded only when used |
 | Archive contents in the preview | ❌ | |
-| Split panes, several windows | ❌ | |
 | View presets, Save view | ❌ | per-folder layout covers most of it |
-| Tools: bulk rename, duplicates, compare & sync, folderize | ❌ | each its own window, loaded when opened |
+| Folderize (folders for loose files) | ❌ | its own window, loaded when opened |
 | Folder colors (Explorer's), color tags | ❌ | |
 | Sidebar: tags section, custom order, hide sections | 🟡 | cloud/network can be hidden in settings.json |
-| Run in the background (tray), start with Windows | ❌ | |
+| Start with Windows | ❌ | |
 | Quick Access mirror, network keep-alive | ❌ | |
 | Window material (Mica/Acrylic), themes, text size, roomy rows | ❌ | polish |
 | Smooth wheel scrolling (glide) | ❌ | polish; Slint scrolls fine |
