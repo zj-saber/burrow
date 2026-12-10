@@ -13,7 +13,7 @@ use crate::{clipboard, dnd, fileops};
 // ----- the menu
 
 pub(crate) fn item(id: &str, text: &str, keys: &str) -> MenuItem {
-    MenuItem { id: id.into(), text: text.into(), keys: keys.into(), enabled: true, checked: false, separator: false, submenu: false }
+    MenuItem { id: id.into(), text: text.into(), keys: keys.into(), enabled: true, checked: false, separator: false, submenu: false, swatch: Default::default() }
 }
 
 pub(crate) fn sep() -> MenuItem {
@@ -42,7 +42,7 @@ fn show_menu(s: &State, ui: &MainWindow, items: Vec<MenuItem>, x: f32, y: f32, k
 }
 
 /// The selected items: path, and whether it's a folder.
-fn selected(s: &State) -> Vec<(String, bool)> {
+pub(crate) fn selected(s: &State) -> Vec<(String, bool)> {
     s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| (s.entries[i].path(&s.folder), s.entries[i].is_dir)).collect()
 }
 
@@ -69,8 +69,50 @@ fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
         }
         v.push(item("compress", "Add to archive…", ""));
     }
+    // folders on this PC can be colored (Explorer shows it too)
+    if sel.iter().any(|(p, d)| *d && !p.starts_with(r"\\") && p.len() > 3) {
+        v.extend([sep(), sub("folder_color", "Folder color")]);
+    }
     v.extend([sep(), item("explorer", "Show in Explorer", ""), item("properties", "Properties", "Alt+Enter")]);
     v
+}
+
+/// The folders "Folder color" colors: the selected ones on this PC (not drives).
+pub(crate) fn color_targets(s: &State) -> Vec<String> {
+    selected(s).into_iter().filter(|(p, d)| *d && !p.starts_with(r"\\") && p.len() > 3).map(|(p, _)| p).collect()
+}
+
+/// Folder color's entries: the ten colors (the one set ticked), then Default.
+pub(crate) fn color_items(s: &State) -> Vec<MenuItem> {
+    let folders = color_targets(s);
+    let current = match folders.as_slice() {
+        [one] => crate::foldercolor::color_of(one, crate::foldercolor::attrs(one)),
+        _ => None,
+    };
+    let mut v: Vec<MenuItem> = crate::folderpaint::COLORS
+        .iter()
+        .enumerate()
+        .map(|(i, (name, rgb))| MenuItem { checked: current == Some(i), swatch: slint::Color::from_argb_encoded(0xff00_0000 | rgb), ..item(&format!("color_{i}"), name, "") })
+        .collect();
+    v.extend([sep(), item("color_default", "Default", "")]);
+    v
+}
+
+/// A color chosen (or Default): the selected folders get it, and the list shows it.
+fn set_folder_color(color: Option<usize>) {
+    let folders = with(|s, _| color_targets(s));
+    if folders.is_empty() {
+        return;
+    }
+    let errors: Vec<String> = folders.iter().filter_map(|f| crate::foldercolor::set_color(f, color).err()).collect();
+    let text = if errors.is_empty() {
+        let what = color.map_or("the default", |i| crate::folderpaint::COLORS[i].0);
+        format!("Set {} folder(s) to {what}. Explorer shows it too.", folders.len())
+    } else {
+        format!("Couldn't change the color of: {}", errors.join(", "))
+    };
+    refresh();
+    with(|s, ui| crate::message(s, ui, text));
 }
 
 fn background_items(s: &State) -> Vec<MenuItem> {
@@ -324,6 +366,12 @@ pub fn chosen(id: SharedString) {
         "new_folder" => files::create(true),
         "new_file" => files::create(false),
         "refresh" => refresh(),
+        "color_default" => set_folder_color(None),
+        c if c.starts_with("color_") => {
+            if let Some(i) = c[6..].parse::<usize>().ok().filter(|&i| i < crate::folderpaint::COLORS.len()) {
+                set_folder_color(Some(i));
+            }
+        }
         "hidden" => toggle_hidden(),
         "view_list" => crate::grid::set_mode(crate::grid::Mode::List),
         "view_thumbs" => crate::grid::set_mode(crate::grid::Mode::Thumbs),

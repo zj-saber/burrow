@@ -6,6 +6,11 @@
 //!
 //! Only for the types in RICH: pictures and text are drawn by Burrow itself (faster, and
 //! zoomable), so PowerToys' web-page previewers for code, SVG and Markdown are left alone.
+//!
+//! Video and music don't wait for a previewer (Windows 11 often has none for them): Media
+//! Foundation's player (MFPlay, the same decoders as Windows' Media Player) draws into the
+//! same window. PLAYER stands for it where a previewer's class goes; while it plays, its
+//! place and length are told to look::media_status a few times a second.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -17,7 +22,7 @@ use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
 use windows_sys::Win32::System::Com::{CLSIDFromString, CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{AssocQueryStringW, SHCreateItemFromParsingName, SHCreateStreamOnFileEx};
@@ -37,6 +42,28 @@ const IID_INIT_FILE: GUID = GUID::from_u128(0xb7d14566_0509_4cce_a71f_0a554233bd
 const IID_INIT_STREAM: GUID = GUID::from_u128(0xb824b49d_22ac_4161_ac8a_9916e8fa3f7f);
 const IID_INIT_ITEM: GUID = GUID::from_u128(0x7f73be3f_fb79_493c_a6c7_7ee14e245841);
 const IID_SHELLITEM: GUID = GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe);
+
+/// Stands for Media Foundation's player where a previewer's class goes.
+pub const PLAYER: GUID = GUID::from_u128(0);
+
+/// The types Media Foundation's player plays (video and music).
+pub const MEDIA: &[&str] = &[
+    "mp4", "m4v", "mkv", "avi", "wmv", "mov", "webm", "mpg", "mpeg", "3gp", "ts", "m2ts", "mts", "mp3", "wav", "wma", "m4a",
+    "flac", "aac", "ogg", "opus", "aiff", "aif",
+];
+
+pub fn is_media(ext: &str) -> bool {
+    MEDIA.contains(&ext.to_ascii_lowercase().as_str())
+}
+
+/// What shows a file: the player for video and music, else Windows' previewer for the type.
+pub fn shower_for(ext: &str) -> Option<GUID> {
+    if is_media(ext) { Some(PLAYER) } else { handler_for(ext) }
+}
+
+fn same_guid(a: &GUID, b: &GUID) -> bool {
+    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
+}
 
 /// Windows' previewer for a file type (its class), if there's one and the type is in RICH.
 pub fn handler_for(ext: &str) -> Option<GUID> {
@@ -85,6 +112,9 @@ enum Cmd {
     Show { token: u64, path: String, clsid: GUID, host: isize, w: i32, h: i32 },
     Size(i32, i32),
     Unload,
+    /// the player: pause or go on, and jump to a place (0..1 of its length)
+    Toggle,
+    Seek(f32),
 }
 
 struct Worker {
@@ -112,11 +142,61 @@ fn send(c: Cmd) {
 struct Current {
     handler: usize,
     keep: usize,
+    /// Media Foundation's player (IMFPMediaPlayer), and the file's token for its news
+    player: usize,
+    token: u64,
+}
+
+/// A PROPVARIANT holding a 64-bit number (VT_I8), as the player's places are given.
+#[repr(C)]
+struct Pv {
+    vt: u16,
+    r: [u16; 3],
+    val: i64,
+    pad: i64,
+}
+
+const VT_I8: u16 = 20;
+// IMFPMediaPlayer's table (mfplay.h)
+const MFP_PLAY: usize = 3;
+const MFP_PAUSE: usize = 4;
+const MFP_SET_POSITION: usize = 7;
+const MFP_GET_POSITION: usize = 8;
+const MFP_GET_DURATION: usize = 9;
+const MFP_GET_STATE: usize = 13;
+const MFP_UPDATE_VIDEO: usize = 32;
+const MFP_SHUTDOWN: usize = 38;
+const MFP_STATE_PLAYING: i32 = 2;
+const STATUS_TIMER: usize = 0xB0;
+
+type CreatePlayer = unsafe extern "system" fn(*const u16, i32, u32, *mut c_void, HWND, *mut *mut c_void) -> i32;
+
+fn create_player() -> Option<CreatePlayer> {
+    static F: OnceLock<usize> = OnceLock::new();
+    let f = *F.get_or_init(|| unsafe {
+        let lib = LoadLibraryW(wide("mfplay.dll").as_ptr());
+        if lib.is_null() {
+            return 0;
+        }
+        GetProcAddress(lib, c"MFPCreateMediaPlayer".as_ptr().cast()).map_or(0, |f| f as usize)
+    });
+    (f != 0).then(|| unsafe { std::mem::transmute::<usize, CreatePlayer>(f) })
 }
 
 impl Current {
     unsafe fn show(&mut self, path: &str, clsid: &GUID, host: isize, w: i32, h: i32) -> bool {
         unsafe {
+            if same_guid(clsid, &PLAYER) {
+                let Some(create) = create_player() else { return false };
+                let mut p = null_mut();
+                // starts playing at once (Play was pressed, or Space opened on it)
+                if create(wide(path).as_ptr(), 1, 0, null_mut(), host as HWND, &mut p) != 0 || p.is_null() {
+                    return false;
+                }
+                self.player = p as usize;
+                SetTimer(null_mut(), STATUS_TIMER, 250, None);
+                return true;
+            }
             let mut ph = null_mut();
             if CoCreateInstance(clsid, null_mut(), CLSCTX_LOCAL_SERVER, &IID_PREVIEW, &mut ph) != 0 || ph.is_null() {
                 return false;
@@ -177,6 +257,13 @@ impl Current {
     }
 
     unsafe fn size(&self, w: i32, h: i32) {
+        if self.player != 0 {
+            unsafe {
+                let p = self.player as *mut c_void;
+                let update: unsafe extern "system" fn(*mut c_void) -> i32 = method(p, MFP_UPDATE_VIDEO);
+                update(p);
+            }
+        }
         if self.handler != 0 {
             unsafe {
                 let ph = self.handler as *mut c_void;
@@ -186,8 +273,64 @@ impl Current {
         }
     }
 
+    /// The player's place, length (ms) and whether it plays, if it's on.
+    unsafe fn status(&self) -> Option<(i64, i64, bool)> {
+        if self.player == 0 {
+            return None;
+        }
+        unsafe {
+            let p = self.player as *mut c_void;
+            let any: GUID = std::mem::zeroed(); // MFP_POSITIONTYPE_100NS
+            let get_pos: unsafe extern "system" fn(*mut c_void, *const GUID, *mut Pv) -> i32 = method(p, MFP_GET_POSITION);
+            let get_len: unsafe extern "system" fn(*mut c_void, *const GUID, *mut Pv) -> i32 = method(p, MFP_GET_DURATION);
+            let get_state: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 = method(p, MFP_GET_STATE);
+            let mut pos: Pv = std::mem::zeroed();
+            let mut len: Pv = std::mem::zeroed();
+            let mut state = 0;
+            let at = if get_pos(p, &any, &mut pos) == 0 && pos.vt == VT_I8 { pos.val / 10_000 } else { 0 };
+            let total = if get_len(p, &any, &mut len) == 0 && len.vt == VT_I8 { len.val / 10_000 } else { 0 };
+            get_state(p, &mut state);
+            Some((at, total, state == MFP_STATE_PLAYING))
+        }
+    }
+
+    unsafe fn toggle(&self) {
+        if let Some((at, total, playing)) = unsafe { self.status() } {
+            unsafe {
+                let p = self.player as *mut c_void;
+                if !playing && total > 0 && at >= total - 100 {
+                    self.seek(0.0); // at the end: from the start again
+                }
+                let f: unsafe extern "system" fn(*mut c_void) -> i32 = method(p, if playing { MFP_PAUSE } else { MFP_PLAY });
+                f(p);
+            }
+        }
+    }
+
+    unsafe fn seek(&self, f: f32) {
+        if let Some((_, total, _)) = unsafe { self.status() } {
+            if total <= 0 {
+                return;
+            }
+            unsafe {
+                let p = self.player as *mut c_void;
+                let any: GUID = std::mem::zeroed();
+                let at = Pv { vt: VT_I8, r: [0; 3], val: (total as f64 * f.clamp(0.0, 1.0) as f64) as i64 * 10_000, pad: 0 };
+                let set: unsafe extern "system" fn(*mut c_void, *const GUID, *const Pv) -> i32 = method(p, MFP_SET_POSITION);
+                set(p, &any, &at);
+            }
+        }
+    }
+
     unsafe fn unload(&mut self) {
         unsafe {
+            if self.player != 0 {
+                KillTimer(null_mut(), STATUS_TIMER);
+                let p = self.player as *mut c_void;
+                let shutdown: unsafe extern "system" fn(*mut c_void) -> i32 = method(p, MFP_SHUTDOWN);
+                shutdown(p);
+                release(p);
+            }
             if self.handler != 0 {
                 let ph = self.handler as *mut c_void;
                 let unload: unsafe extern "system" fn(*mut c_void) -> i32 = method(ph, 6);
@@ -217,18 +360,32 @@ fn run(rx: Receiver<Cmd>, id: Sender<u32>) {
                         Cmd::Show { token, path, clsid, host, w, h } if Some(i) == last => {
                             cur.unload();
                             let ok = cur.show(&path, &clsid, host, w, h);
+                            cur.token = token;
                             let _ = slint::invoke_from_event_loop(move || crate::look::previewer_done(token, ok));
                         }
                         Cmd::Show { .. } => {}
                         Cmd::Size(w, h) => cur.size(w, h),
                         Cmd::Unload => cur.unload(),
+                        Cmd::Toggle => cur.toggle(),
+                        Cmd::Seek(f) => cur.seek(f),
                     }
                 }
+                tell(&cur);
+            } else if msg.message == WM_TIMER && msg.hwnd.is_null() {
+                tell(&cur);
             } else {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
+    }
+}
+
+/// The player's place and length go to the window (look::media_status).
+fn tell(cur: &Current) {
+    if let Some((at, total, playing)) = unsafe { cur.status() } {
+        let token = cur.token;
+        let _ = slint::invoke_from_event_loop(move || crate::look::media_status(token, at, total, playing));
     }
 }
 
@@ -247,7 +404,7 @@ fn host(parent: HWND) -> HWND {
         let class = wide("BurrowPreviewer");
         let inst = GetModuleHandleW(null());
         let wc = WNDCLASSW {
-            lpfnWndProc: Some(DefWindowProcW),
+            lpfnWndProc: Some(host_proc),
             hInstance: inst,
             hbrBackground: GetStockObject(BLACK_BRUSH) as _,
             lpszClassName: class.as_ptr(),
@@ -257,6 +414,29 @@ fn host(parent: HWND) -> HWND {
         let h = CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD | WS_CLIPCHILDREN, 0, 0, 1, 1, parent, null_mut(), inst, null());
         HOST.set(h as isize);
         h
+    }
+}
+
+/// A click on the player pauses it or goes on (the previewers have their own controls).
+unsafe extern "system" fn host_proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if msg == WM_LBUTTONUP {
+        send(Cmd::Toggle);
+        return 0;
+    }
+    unsafe { DefWindowProcW(h, msg, w, l) }
+}
+
+/// The player: pause or go on.
+pub fn toggle() {
+    if SHOWING.get() {
+        send(Cmd::Toggle);
+    }
+}
+
+/// The player: jump to `f` (0..1) of its length.
+pub fn seek(f: f32) {
+    if SHOWING.get() {
+        send(Cmd::Seek(f));
     }
 }
 
@@ -316,5 +496,12 @@ mod tests {
         assert!(super::handler_for("txt").is_none());
         assert!(super::handler_for("png").is_none());
         assert!(super::handler_for("").is_none());
+    }
+
+    #[test]
+    fn media_plays_in_burrow() {
+        assert!(super::is_media("MP4") && super::is_media("flac"));
+        assert!(!super::is_media("pdf") && !super::is_media(""));
+        assert!(super::same_guid(&super::shower_for("mkv").unwrap(), &super::PLAYER));
     }
 }

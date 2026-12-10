@@ -19,6 +19,8 @@ mod fileops;
 mod files;
 mod find;
 mod folder;
+mod foldercolor;
+mod folderpaint;
 mod grid;
 mod handoff;
 mod instance;
@@ -486,6 +488,7 @@ fn changed() {
 }
 
 fn refresh() {
+    foldercolor::forget();
     let busy = with(|s, _| s.pending.as_ref().is_some_and(|p| !p.refresh));
     if busy {
         return; // a folder is being opened: it will be read fresh anyway
@@ -498,6 +501,16 @@ fn refresh() {
     if !path.is_empty() {
         request(path, keep, false, Undo::None, true);
     }
+}
+
+/// A row's icon: a folder colored by Burrow shows its color, others their type's icon.
+fn entry_image(s: &mut State, folder: &str, e: &folder::Entry, size: shell::IconSize) -> slint::Image {
+    if e.is_dir {
+        if let Some(c) = foldercolor::color_of(&e.path(folder), e.attrs) {
+            return foldercolor::image(c, size);
+        }
+    }
+    image(s, &e.ext, e.is_dir, size)
 }
 
 fn image(s: &mut State, ext: &str, is_dir: bool, size: shell::IconSize) -> slint::Image {
@@ -580,6 +593,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
         .fold(if has(Column::Status) && s.in_cloud { rows::STATUS } else { 0 }, |w, (_, bit)| w | bit);
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
+    let here = s.folder.clone();
     let mut kinds: HashMap<&str, SharedString> = HashMap::new();
     let mut meta = Vec::with_capacity(view.len());
     let rows: Vec<RowData> = view
@@ -593,7 +607,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 kind: kinds.entry(e.type_name.as_str()).or_insert_with(|| e.type_name.as_str().into()).clone(),
                 ext: if ext { e.ext.as_str().into() } else { SharedString::new() },
-                icon: image(s, &e.ext, e.is_dir, size),
+                icon: entry_image(s, &here, e, size),
                 is_dir: e.is_dir,
                 // hidden, or cut (to be moved): drawn dimmed
                 dim: e.attrs & 0x2 != 0 || (!s.cut.is_empty() && s.cut.contains(&e.path(&s.folder).to_lowercase())),
@@ -732,7 +746,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui),
-        look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\n", tray::shown() as u8, ui.window().is_visible() as u8),
+        look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s)),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
         drives::probe_lines(s),
@@ -741,6 +755,17 @@ fn probe(s: &State, ui: &MainWindow) {
     // written in place (a rename fails while a test has the file open); the last line tells
     // a reader it got all of it
     let _ = std::fs::write(&file, text);
+}
+
+/// For the probe: the folders shown with a color, as name:Color.
+fn colored_line(s: &State) -> String {
+    s.view
+        .iter()
+        .filter_map(|&i| s.entries.get(i))
+        .filter(|e| e.is_dir)
+        .filter_map(|e| foldercolor::color_of(&e.path(&s.folder), e.attrs).map(|c| format!("{}:{}", e.name, folderpaint::COLORS[c].0)))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 /// For the probe: the menu's entries ("!" before one that's greyed, "|" a separator, "*" after
@@ -1204,6 +1229,7 @@ fn main() {
     let background = !extra && one_window && settings.bool("run_in_background", false);
     let hidden = started_hidden && background;
     let ui = MainWindow::new().expect("can't create the window");
+    ui.global::<Theme>().set_icons(shell::icon_font().into());
     let rows = Rc::new(rows::Rows::default());
     ui.set_rows(ModelRc::from(rows.clone()));
 
@@ -1322,6 +1348,7 @@ fn main() {
     with(|s, ui| {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
+        sidebar::show_folded(s, ui);
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true));
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
@@ -1520,6 +1547,12 @@ fn main() {
     ui.on_big_cover(look::covered);
     ui.on_preview_play(look::play);
     ui.on_preview_area(look::pane_area);
+    ui.on_preview_toggle(look::pane_toggle);
+    ui.on_fold_section(|k| with(|s, ui| {
+        sidebar::fold(s, ui, &k);
+        probe(s, ui);
+    }));
+    ui.on_preview_seek(look::pane_seek);
     ui.on_palette_edited(palette::edited);
     ui.on_palette_run(palette::run);
     ui.on_palette_close(palette::close);

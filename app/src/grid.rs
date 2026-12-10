@@ -235,8 +235,12 @@ pub fn tiles(s: &mut State, ui: &MainWindow) {
     let mut out = Vec::with_capacity(shown.len());
     for ((row, t), pic) in shown.into_iter().zip(pictures) {
         let Some(&i) = s.view.get(row) else { continue };
-        let (ext, is_dir) = (s.entries[i].ext.clone(), s.entries[i].is_dir);
-        let icon = if pic.is_none() { image(s, &ext, is_dir, IconSize::Jumbo) } else { slint::Image::default() };
+        let icon = if pic.is_none() {
+            let (e, here) = (s.entries[i].clone(), s.folder.clone());
+            crate::entry_image(s, &here, &e, IconSize::Jumbo)
+        } else {
+            slint::Image::default()
+        };
         let e = &s.entries[i];
         out.push(TileData {
             index: row as i32,
@@ -248,7 +252,7 @@ pub fn tiles(s: &mut State, ui: &MainWindow) {
             icon,
             has_thumb: pic.is_some(),
             thumb: pic.unwrap_or_default(),
-            is_dir,
+            is_dir: e.is_dir,
             selected: s.sel.is_selected(row),
         });
     }

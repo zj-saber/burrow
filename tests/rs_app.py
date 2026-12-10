@@ -722,6 +722,38 @@ try:
         p = wait_probe(lambda p: p["menu"] != "")
         check("right-click on another row selects just that row", p.get("selected") == "beta" and p.get("current") == "beta", p.get("selected"))
         check("...and a folder's menu has Open in new tab and new window, not Open with", p.get("menu", "").startswith("open,open_tab,open_window,|,cut,"), p.get("menu"))
+        check("...and Folder color", ",|,folder_color,|,explorer,properties" in p.get("menu", ""), p.get("menu"))
+
+        # Folder color (keyboard: down to it, Right, the first color, Enter): Explorer's too
+        def color_menu(pick_keys):
+            p = probe()
+            if p.get("menu", "") == "":
+                right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index("beta")))
+                p = wait_probe(lambda p: p["menu"] != "")
+            shown = [m for m in p.get("menu", "").split(",") if m != "|" and not m.startswith("!")]
+            for _ in range(shown.index("folder_color") + 1):
+                key(hwnd, 0x28)
+            key(hwnd, 0x27)
+            p = wait_probe(lambda p: " > " in p["menu"])
+            sub_line = p.get("menu", "").split(" > ")[1]
+            for vk in pick_keys:
+                key(hwnd, vk)
+            return sub_line
+        beta_dir = os.path.join(sandbox, "beta")
+        sub_line = color_menu([0x0D])                                  # Red
+        check("...its submenu: the ten colors, then Default", sub_line.startswith("color_0,color_1,") and sub_line.endswith("color_9,|,color_default"), sub_line)
+        p = wait_probe(lambda p: p.get("colored") == "beta:Red", 6)
+        check("a folder colored Red shows red in the list", p.get("colored") == "beta:Red" and "Red" in p.get("status", ""), f"{p.get('colored')} / {p.get('status')}")
+        ini = os.path.join(beta_dir, "desktop.ini")
+        ini_text = open(ini, "rb").read().decode("utf-16") if os.path.exists(ini) else ""
+        check("...through its desktop.ini, as Explorer reads it", "IconResource=" in ini_text and "red.ico,0" in ini_text.lower()
+              and os.path.exists(os.path.join(os.environ["LOCALAPPDATA"], "Burrow", "FolderIcons", "red.ico")), ini_text.strip())
+        sub_line = color_menu([0x26, 0x0D])                            # Up (wraps to Default), Enter
+        check("...the menu ticks the folder's color", sub_line.startswith("color_0*,"), sub_line)
+        p = wait_probe(lambda p: p.get("colored") == "" and "default" in p.get("status", ""), 6)
+        check("Default takes the color away again", p.get("colored") == "" and not os.path.exists(ini), f"{p.get('colored')} ini {os.path.exists(ini)}")
+        right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index("beta")))
+        p = wait_probe(lambda p: p["menu"] != "")
         key(hwnd, 0x1B)
         p = wait_probe(lambda p: p["menu"] == "")
         empty_y = row_y(hwnd, len(rows_now))                            # just below the last row
@@ -998,6 +1030,22 @@ try:
         check("a bookmark dragged above another goes there", p.get("bookmarks") == f"alpha|{here}" and p.get("folder") == alpha_dir,
               f"{p.get('bookmarks')} in {p.get('folder')}")
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_sidebar.png"))
+
+        # a click on a sidebar heading folds its section away (remembered, as in the Python app)
+        click(hwnd, int(60 * k), int(16 * k))                          # BOOKMARKS
+        p = wait_probe(lambda p: p.get("folded") == "bookmarks")
+        check("a click on a sidebar heading folds that section", p.get("folded") == "bookmarks", p.get("folded"))
+        time.sleep(0.6)
+        for _ in range(30):
+            sv = json.load(open(settings_file, encoding="utf-8"))
+            if sv.get("sidebar_collapsed") == ["bookmarks"]:
+                break
+            time.sleep(0.1)
+        check("...remembered in the settings the Python app reads", sv.get("sidebar_collapsed") == ["bookmarks"], str(sv.get("sidebar_collapsed")))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_sidebar_folded.png"))
+        click(hwnd, int(60 * k), int(16 * k))
+        p = wait_probe(lambda p: p.get("folded") == "")
+        check("...and another click brings it back", p.get("folded") == "", p.get("folded"))
         ctrl_key(hwnd, 0x42)                                           # only the sandbox's again
         wait_probe(lambda p: p["bookmarks"] == here)
 
@@ -1812,7 +1860,7 @@ try:
                 sv = json.load(open(pa_settings, encoding="utf-8"))
                 check("...leaving this window's session alone", sv.get("session_tabs") == [alpha, beta, sandbox], str(sv.get("session_tabs")))
 
-            # video or music in the preview pane: Play opens Windows' player over the picture
+            # video or music in the preview pane: Play starts Burrow's player (Media Foundation) there
             import wave
             song = os.path.join(beta, "tone.wav")
             with wave.open(song, "wb") as w:
@@ -1822,16 +1870,15 @@ try:
             p = wait_probe(lambda p: p["folder"] == beta and "tone.wav" in p["names"].split("|"))
             select(h7, "tone.wav")
             p = wait_probe(lambda p: p["preview"] == "tone.wav", 4)
-            if p.get("preview_playable") == "1":
-                check("music shows a Play button in the preview pane", True)
-                palette_run(h7, "play video music", "preview_play")
-                p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 10)
-                check("...Play opens Windows' player there (or steps back if it can't here)", p.get("preview_playing") in ("2", "0"), p.get("preview_playing"))
-                key(h7, 0x24)                                          # Home: another item stops it
-                p = wait_probe(lambda p: p["preview_playing"] == "0")
-                check("...another item stops it", p.get("preview_playing") == "0", p.get("preview_playing"))
-            else:
-                print("SKIP no Windows player for .wav here (preview_playable 0)")
+            check("music shows a Play button in the preview pane", p.get("preview_playable") == "1", p.get("preview_playable"))
+            palette_run(h7, "play video music", "preview_play")
+            p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 10)
+            check("...Play starts Burrow's player there", p.get("preview_playing") == "2", p.get("preview_playing"))
+            p = wait_probe(lambda p: p.get("preview_time", "").endswith("/ 0:01"), 6)
+            check("...which shows where it is and how long it is", p.get("preview_time", "").endswith("/ 0:01"), p.get("preview_time"))
+            key(h7, 0x24)                                              # Home: another item stops it
+            p = wait_probe(lambda p: p["preview_playing"] == "0")
+            check("...another item stops it", p.get("preview_playing") == "0", p.get("preview_playing"))
             key(h7, 0x50, alt=True)
             ctrl_key(h7, 0x09); wait_probe(lambda p: p["active"] == "0")
             u32.PostMessageW(h7, 0x0010, 0, 0)

@@ -37,7 +37,7 @@ pub fn theme_index(value: &str) -> i32 {
 }
 
 fn setting(id: String, text: String, checked: bool) -> MenuItem {
-    MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked, separator: false, submenu: false }
+    MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked, separator: false, submenu: false, swatch: Default::default() }
 }
 
 #[derive(Default)]
@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     fn entry(id: &str, text: &str) -> MenuItem {
-        MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked: false, separator: false, submenu: false }
+        MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked: false, separator: false, submenu: false, swatch: Default::default() }
     }
 
     #[test]

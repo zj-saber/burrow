@@ -218,6 +218,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
     let sort_col = s.layout.sort.col.index();
     let columns_view = s.grid.mode == crate::grid::Mode::Columns;
     match kind {
+        "folder_color" => crate::menu::color_items(s),
         "new" => vec![item("new_folder", "New folder", "Ctrl+Shift+N"), item("new_file", "New text file", "")],
         "sort" => {
             let mut v: Vec<MenuItem> = [(0, "Name"), (3, "Date modified"), (2, "Type"), (1, "Size")]

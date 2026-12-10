@@ -363,7 +363,7 @@ pub fn show_other(s: &mut State, ui: &MainWindow) {
                 name: e.name.as_str().into(),
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 modified: shell::local_time(e.mtime).into(),
-                icon: crate::image(s, &e.ext, e.is_dir, shell::IconSize::Small),
+                icon: crate::entry_image(s, &folder_path, e, shell::IconSize::Small),
                 is_dir: e.is_dir,
                 dim: e.attrs & 0x2 != 0,
             }

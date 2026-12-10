@@ -779,3 +779,16 @@ mod date_tests {
         assert_eq!(strftime("%I %p %a %%%q", 2026, 1, 1, 0, 0, 0, 4), "12 AM Thu %%q");
     }
 }
+
+/// The symbol font the window's buttons are drawn with: Windows 11's "Segoe Fluent Icons", or
+/// on Windows 10 (where it isn't, and its symbols would show as boxes) "Segoe MDL2 Assets",
+/// which has the same symbols at the same places.
+pub fn icon_font() -> &'static str {
+    let fonts = std::env::var("WINDIR").map(|w| format!(r"{w}\Fonts")).unwrap_or_else(|_| r"C:\Windows\Fonts".into());
+    let user = std::env::var("LOCALAPPDATA").map(|l| format!(r"{l}\Microsoft\Windows\Fonts\SegoeIcons.ttf")).unwrap_or_default();
+    if std::path::Path::new(&format!(r"{fonts}\SegoeIcons.ttf")).exists() || (!user.is_empty() && std::path::Path::new(&user).exists()) {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
