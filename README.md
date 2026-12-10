@@ -1,6 +1,12 @@
 # Burrow
 
-A tabbed file manager for Windows, written in Python with Qt (PySide6).
+A tabbed file manager for Windows.
+
+**Burrow 1.0 and later is the Rust app** (`app\`, built with Slint; `app\build.ps1 stable`). It
+starts in about 60 ms, reads the same settings (`%APPDATA%\Burrow`), and the Python app's updater
+moves you over to it. `core\PARITY.md` lists what it does and what's still only in the Python app
+(the ideas list, after 1.0). The Python app (0.13.x, Qt/PySide6) below is the previous version;
+its notes are kept for its code.
 
 ## Features
 

@@ -1,5 +1,8 @@
 # Rust port: parity with the Python app (as of part 8.21, 2026-12-10)
 
+Every **Before 9** line is done; step 9 is done too: the Rust app is Burrow 1.0.0, the stable
+release (2026-12-10).
+
 What the Python Burrow (0.13.x) does, and where the Rust app stands. Step 9 (Rust becomes
 the stable release) needs every **Before 9** line done; **After 9** lines are the ideas list
 (PROGRESS.md, part 10), built one by one after; **Dropped** lines stay out on purpose.
