@@ -463,6 +463,9 @@ today's Python app use and test them meanwhile.
        MDL2 Assets where Segoe Fluent Icons is missing.
        1.0.2: a Settings window (☰ ▸ Tools ▸ Settings…, Ctrl+,) with the palette's
        settings laid out; folder colors read on a thread, never while the list is drawn.
+       1.0.3: Home (the sidebar's first entry, Alt+Home, Up from a drive, or typing This
+       PC): your folders, then every drive with a bar of how full it is and "X free of Y".
+       It is the Python app's This PC place ("::drives"), so sessions carry over.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

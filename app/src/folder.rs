@@ -218,6 +218,9 @@ pub fn is_server(path: &str) -> bool {
 
 /// What a folder is called in its tab and the window title: its name, or "C:" for a drive.
 pub fn display_name(path: &str) -> String {
+    if path == "::drives" {
+        return "Home".into(); // the Home page (home.rs)
+    }
     let t = path.trim_end_matches('\\');
     match t.rfind('\\') {
         Some(i) if i + 1 < t.len() => t[i + 1..].to_string(),

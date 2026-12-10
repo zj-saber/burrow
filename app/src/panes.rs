@@ -469,6 +469,10 @@ fn other_read(generation: u64, path: String, result: Loaded) {
                 t.entries = entries;
                 t.space = space;
             }
+            Loaded::Home(_) => {
+                t.entries.clear();
+                o.error = "Home · click to show your drives".into();
+            }
             Loaded::File | Loaded::Missing => {
                 t.entries.clear();
                 o.error = format!("{path} isn't there");
@@ -492,7 +496,7 @@ pub fn drop_target(s: &State, ui: &MainWindow, x: f32, y: f32) -> Option<(i32, S
         return None;
     }
     let t = &o.tabs[o.active];
-    if t.folder.is_empty() || t.opening.is_some() {
+    if t.folder.is_empty() || crate::home::is_virtual(&t.folder) || t.opening.is_some() {
         return None;
     }
     let target = match o.view.get(row.max(0) as usize) {

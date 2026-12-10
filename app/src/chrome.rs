@@ -34,6 +34,9 @@ pub struct Chrome {
 /// A path as crumbs: (label, path). C:\Users\me -> C: › Users › me; \\pc\share\x ->
 /// \\pc\share › x.
 pub fn segments(path: &str) -> Vec<(String, String)> {
+    if path.starts_with("::") {
+        return vec![(folder::display_name(path), path.to_string())];
+    }
     if let Some(rest) = path.strip_prefix(r"\\") {
         let parts: Vec<&str> = rest.split('\\').filter(|p| !p.is_empty()).collect();
         if parts.len() < 2 {
@@ -327,7 +330,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
         "go" => vec![
             on(item("back", "Back", "Alt+Left"), s.history.can_back()),
             on(item("forward", "Forward", "Alt+Right"), s.history.can_forward()),
-            on(item("up", "Up", "Alt+Up"), folder::parent(&s.folder).is_some()),
+            on(item("up", "Up", "Alt+Up"), crate::home::up_of(&s.folder).is_some()),
             item("home", "Home", "Alt+Home"),
             sep(),
             check(item("bookmark", "Bookmark this folder", "Ctrl+B"), crate::sidebar::is_bookmarked(s)),

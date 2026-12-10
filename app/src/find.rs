@@ -66,7 +66,7 @@ pub fn stop(s: &mut State) {
 /// Searches the open folder and everything under it for the filter text.
 pub fn run() {
     let go = with(|s, ui| {
-        if s.filter.trim().is_empty() || !enabled(s) {
+        if s.filter.trim().is_empty() || !enabled(s) || crate::home::is_virtual(&s.folder) {
             return None;
         }
         s.find.token += 1;

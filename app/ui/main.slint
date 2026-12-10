@@ -74,6 +74,16 @@ export struct PlaceData {
     can-eject: bool,   // a USB stick, card, outside disk or DVD: an Eject button
 }
 
+// A folder or drive on the Home page.
+export struct HomeCard {
+    label: string,
+    path: string,
+    icon: image,
+    detail: string,    // a drive's "120 GB free of 931 GB"
+    has-space: bool,
+    used: float,
+}
+
 export struct TabData {
     title: string,
     path: string,
@@ -621,6 +631,145 @@ component SideItem inherits Rectangle {
     }
 }
 
+// A folder or a drive on the Home page; a drive shows how full it is.
+component HomeItem inherits Rectangle {
+    in property <HomeCard> card;
+    in property <bool> drive;
+    callback clicked();
+    callback middle-clicked();
+    callback mouse-nav(bool);
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.border : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: card.icon;
+                width: drive ? 48px : 32px;
+                height: drive ? 48px : 32px;
+                image-fit: contain;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 5px;
+            Text {
+                text: card.label;
+                color: Theme.text;
+                font-size: 13px * Theme.text-scale;
+                overflow: elide;
+            }
+            if drive && card.has-space: Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.border;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * max(0.02, min(1, card.used));
+                    height: parent.height;
+                    border-radius: 4px;
+                    background: card.used > 0.9 ? #d9534f : Theme.accent;
+                }
+            }
+            if drive && card.detail != "": Text {
+                text: card.detail;
+                color: Theme.dim;
+                font-size: 11.5px * Theme.text-scale;
+                overflow: elide;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.middle-clicked(); }
+        }
+    }
+}
+
+// Home: your folders, then your drives with how much room each has (the list's place, when
+// the open "folder" is Home).
+component HomePage inherits Rectangle {
+    in property <[HomeCard]> folders;
+    in property <[HomeCard]> drives;
+    callback open(string);
+    callback open-tab(string);
+    callback mouse-nav(bool);
+    background: Theme.base;
+    property <length> pad: 24px;
+    property <length> gap: 8px;
+    property <length> avail: max(100px, self.width - 2 * pad);
+    property <length> head: 30px * Theme.text-scale;
+    // folders: tiles of a fixed width, as many to a line as fit
+    property <length> fw: 190px;
+    property <length> fh: 52px;
+    property <int> fcols: max(1, floor((avail + gap) / (fw + gap)));
+    property <int> frows: ceil(folders.length / fcols);
+    // drives: cards that share the line's width
+    property <int> dcols: max(1, min(max(1, drives.length), floor((avail + gap) / (300px + gap))));
+    property <length> dw: min(460px, (avail - (dcols - 1) * gap) / dcols);
+    property <length> dh: 80px;
+    property <length> drives-top: pad + (folders.length > 0 ? head + frows * (fh + gap) + 16px : 0);
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
+        }
+    }
+    Flickable {
+        content-height: root.drives-top + root.head + ceil(drives.length / dcols) * (root.dh + root.gap) + root.pad;
+        if folders.length > 0: Text {
+            x: root.pad + 4px;
+            y: root.pad;
+            height: root.head - 6px;
+            text: "Folders";
+            color: Theme.text;
+            font-size: 15px * Theme.text-scale;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        for f[i] in folders: HomeItem {
+            x: root.pad + mod(i, root.fcols) * (root.fw + root.gap);
+            y: root.pad + root.head + floor(i / root.fcols) * (root.fh + root.gap);
+            width: root.fw;
+            height: root.fh;
+            card: f;
+            clicked => { root.open(f.path); }
+            middle-clicked => { root.open-tab(f.path); }
+            mouse-nav(forward) => { root.mouse-nav(forward); }
+        }
+        Text {
+            x: root.pad + 4px;
+            y: root.drives-top;
+            height: root.head - 6px;
+            text: "Drives";
+            color: Theme.text;
+            font-size: 15px * Theme.text-scale;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        for d[i] in drives: HomeItem {
+            x: root.pad + mod(i, root.dcols) * (root.dw + root.gap);
+            y: root.drives-top + root.head + floor(i / root.dcols) * (root.dh + root.gap);
+            width: root.dw;
+            height: root.dh;
+            drive: true;
+            card: d;
+            clicked => { root.open(d.path); }
+            middle-clicked => { root.open-tab(d.path); }
+            mouse-nav(forward) => { root.mouse-nav(forward); }
+        }
+    }
+}
+
 // One tab: its folder's name, and a close button (shown on the open tab and under the mouse).
 component TabItem inherits Rectangle {
     in property <TabData> tab;
@@ -1151,6 +1300,9 @@ export component MainWindow inherits Window {
     in property <[PlaceData]> bookmarks;
     in property <[PlaceData]> cloud;
     in property <[PlaceData]> network;
+    in property <PlaceData> home-place;     // the sidebar's Home
+    in property <[HomeCard]> home-folders;
+    in property <[HomeCard]> home-drives;
     in property <[RowData]> rows;
     in property <string> folder;
     in-out property <string> address;
@@ -1655,6 +1807,14 @@ export component MainWindow inherits Window {
                     padding-top: 12px;
                     spacing: 1px;
                     alignment: start;
+                    SideItem {
+                        place: root.home-place;
+                        current: root.folder == root.home-place.path;
+                        clicked => { root.go(root.home-place.path); }
+                        middle-clicked => { root.open-in-tab(root.home-place.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
+                    Rectangle { height: 8px; }
                     SectionTitle { text: "BOOKMARKS"; folded: root.fold-bookmarks; clicked => { root.fold-section("bookmarks"); } }
                     for b[i] in root.fold-bookmarks ? root.no-places : bookmarks: SideItem {
                         place: b;
@@ -1752,7 +1912,7 @@ export component MainWindow inherits Window {
                             glyph: "\u{E710}";
                             text: "New";
                             menu: true;
-                            enabled: root.folder != "";
+                            enabled: root.folder != "" && root.folder != "::drives";
                             clicked => { root.bar-menu("new", self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
                         }
                         BarSep { }
@@ -2339,6 +2499,18 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                }
+                // Home: over the live pane's list
+                if root.folder == "::drives" && !root.loading: HomePage {
+                    x: root.split == 1 && root.live-pane == 1 ? split-area.half-w + 1px : 0;
+                    y: (root.split == 2 && root.live-pane == 1 ? split-area.half-h + 1px : 0) + (root.split != 0 ? 38px : 0);
+                    width: root.split == 1 ? split-area.half-w : split-area.width;
+                    height: (root.split == 2 ? split-area.half-h : split-area.height) - (root.split != 0 ? 38px : 0);
+                    folders: root.home-folders;
+                    drives: root.home-drives;
+                    open(p) => { root.go(p); }
+                    open-tab(p) => { root.open-in-tab(p); }
+                    mouse-nav(f) => { root.nav(f); }
                 }
                 if root.split != 0: Rectangle {
                     x: root.split == 1 ? split-area.half-w : 0;

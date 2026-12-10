@@ -78,6 +78,7 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Window material (Mica/Acrylic) | ❌ | needs a renderer that draws with alpha (the software renderer can't) |
 | Video and music player | ✅ | 1.0.1: Media Foundation (MFPlay) in the preview pane and Space: pause, seek, time |
 | Smooth wheel scrolling (glide) | ❌ | polish; Slint scrolls fine |
+| This PC (drives with how full each is) | ✅ | 1.0.3: the Home page (cards with bars and free space, your folders above) |
 
 ## Dropped
 
