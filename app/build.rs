@@ -1,6 +1,7 @@
 fn main() {
     slint_build::compile("ui/main.slint").expect("the interface (ui/*.slint) has errors");
-    // which build this is (About Burrow): "nightly <commit date> (<commit>)"
+    // which build this is (About Burrow): "nightly <commit date> (<commit>)", or for a stable
+    // release (build.ps1 stable) "<version> (<commit>)"
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -11,21 +12,27 @@ fn main() {
             .unwrap_or_default()
     };
     let (date, hash) = (git(&["log", "-1", "--format=%cs"]), git(&["rev-parse", "--short", "HEAD"]));
-    let build = if hash.is_empty() { "nightly".to_string() } else { format!("nightly {date} ({hash})") };
+    let stable = std::env::var("BURROW_CHANNEL").is_ok_and(|c| c == "stable");
+    let version = if stable { std::env::var("CARGO_PKG_VERSION").unwrap() } else { format!("nightly {date}").trim().to_string() };
+    let build = if hash.is_empty() { version.clone() } else { format!("{version} ({hash})") };
     println!("cargo:rustc-env=BURROW_BUILD={build}");
+    // Settings ▸ Apps shows this; a stable build follows stable releases only
+    println!("cargo:rustc-env=BURROW_VERSION={version}");
+    println!("cargo:rustc-env=BURROW_STABLE={}", if stable { "1" } else { "" });
+    println!("cargo:rerun-if-env-changed=BURROW_CHANNEL");
     // for the update check: this build's commit and when it was made
     println!("cargo:rustc-env=BURROW_COMMIT={}", git(&["rev-parse", "HEAD"]));
     println!("cargo:rustc-env=BURROW_COMMIT_TIME={}", git(&["log", "-1", "--format=%ct"]));
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/refs/heads");
-    icon();
+    icon(if stable { "burrow.ico" } else { "burrow-nightly.ico" });
 }
 
-/// The nightly icon (assets\burrow-nightly.ico: the folder in dark blue) as the exe's first icon group. Written as a .res file
+/// The icon (assets\burrow.ico, or for nightlies burrow-nightly.ico: the folder in dark blue) as the exe's first icon group. Written as a .res file
 /// here (no resource compiler needed); the linker (rust-lld) takes .res files as they are.
-fn icon() {
-    let ico = std::fs::read("../assets/burrow-nightly.ico").expect("assets/burrow-nightly.ico");
-    println!("cargo:rerun-if-changed=../assets/burrow-nightly.ico");
+fn icon(name: &str) {
+    let ico = std::fs::read(format!("../assets/{name}")).expect("the icon in assets");
+    println!("cargo:rerun-if-changed=../assets/{name}");
     let word = |at: usize| u16::from_le_bytes([ico[at], ico[at + 1]]);
     let dword = |at: usize| u32::from_le_bytes([ico[at], ico[at + 1], ico[at + 2], ico[at + 3]]);
     let mut res: Vec<u8> = vec![];

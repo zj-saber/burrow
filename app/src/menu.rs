@@ -247,7 +247,11 @@ pub fn chosen(id: SharedString) {
                 ui,
                 "About Burrow",
                 format!("Burrow {}", env!("BURROW_BUILD")),
-                "A fast, tabbed file manager for Windows. This is a nightly build of the Rust version: settings are shared with the Python Burrow (%APPDATA%\\Burrow).".into(),
+                if env!("BURROW_STABLE").is_empty() {
+                    "A fast, tabbed file manager for Windows. This is a nightly build: settings are shared with the other Burrows (%APPDATA%\\Burrow).".into()
+                } else {
+                    "A fast, tabbed file manager for Windows. Settings are in %APPDATA%\\Burrow.".into()
+                },
             );
         }),
         "properties" => {

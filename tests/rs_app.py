@@ -1414,6 +1414,98 @@ try:
                     k32.CloseHandle(hp)
         close_all(desk)
 
+        # the hand-off, a dry run: a Python Burrow installed as install.ps1 does (a folder of our
+        # own, and Settings ▸ Apps' entry in a registry file of our own), updated by the Python
+        # app's own updater code to a Rust zip; then the Rust Burrow starts there
+        import winreg, types
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from burrow import updater
+        ho = os.path.join(out, "rs_handoff"); shutil.rmtree(ho, ignore_errors=True)
+        inst = os.path.join(ho, "Programs", "Burrow"); internal = os.path.join(inst, "_internal")
+        os.makedirs(os.path.join(internal, "PySide6")); os.makedirs(os.path.join(ho, "appdata", "Burrow")); os.makedirs(os.path.join(ho, "zip", "Burrow"))
+        for f in ("Burrow.exe", "uninstall.ps1", os.path.join("_internal", "base_library.zip"), os.path.join("_internal", "python314.dll"),
+                  os.path.join("_internal", "PySide6", "QtCore.pyd")):
+            open(os.path.join(inst, f), "wb").write(b"python burrow " * 1000)
+        json.dump({"session_tabs": [sandbox], "check_updates": False, "preview_pane": False, "theme": "dark", "single_instance": False},
+                  open(os.path.join(ho, "appdata", "Burrow", "settings.json"), "w"))
+        apps = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Burrow"
+        hive = os.path.join(ho, "hive.dat")
+        adv = ctypes.WinDLL("advapi32")
+        def hive_open():
+            h = W.HKEY(); r = adv.RegLoadAppKeyW(hive, ctypes.byref(h), 0xF003F, 0, 0)   # KEY_ALL_ACCESS
+            return h if r == 0 else None
+        h = hive_open()
+        with winreg.CreateKey(h.value, apps) as k:
+            for name, v in (("DisplayName", "Burrow"), ("DisplayVersion", "0.13.29"), ("InstallLocation", inst),
+                            ("UninstallString", f'powershell.exe -File "{inst}\\uninstall.ps1"')):
+                winreg.SetValueEx(k, name, 0, winreg.REG_SZ, v)
+            winreg.SetValueEx(k, "EstimatedSize", 0, winreg.REG_DWORD, 100000)
+        adv.RegCloseKey(h)
+        shutil.copy(EXE, os.path.join(ho, "zip", "Burrow", "Burrow.exe"))
+        hzip = os.path.join(ho, "Burrow-1.0.0-windows-x64.zip")
+        with zipfile.ZipFile(hzip, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(os.path.join(ho, "zip", "Burrow", "Burrow.exe"), "Burrow/Burrow.exe")
+        # the Python updater: unpacks (prepare) and writes its swap script (launch_installer),
+        # which is run here without its wait for the old Burrow and its start of the new one
+        dl = os.path.join(ho, "dl"); os.makedirs(dl); shutil.copy(hzip, dl)
+        src = updater.prepare(os.path.join(dl, os.path.basename(hzip)))
+        real_dir, real_sub = updater.install_dir, updater.subprocess
+        updater.install_dir = lambda: inst
+        updater.subprocess = types.SimpleNamespace(Popen=lambda *a, **k: None)
+        try:
+            updater.launch_installer(src)
+        finally:
+            updater.install_dir, updater.subprocess = real_dir, real_sub
+        lines = open(os.path.join(dl, "update.cmd"), encoding="utf-8").read().splitlines()
+        swap = [l for l in lines if not l.startswith((":wait", "tasklist", "start "))]
+        open(os.path.join(dl, "swap.cmd"), "w", encoding="utf-8").write("\r\n".join(swap) + "\r\n")
+        import subprocess
+        subprocess.run(["cmd.exe", "/c", os.path.join(dl, "swap.cmd")], creationflags=0x08000000, cwd=dl, timeout=60)
+        check("hand-off: the Python updater puts the Rust Burrow.exe in place", open(os.path.join(inst, "Burrow.exe"), "rb").read() == open(EXE, "rb").read())
+        env5 = dict(env); env5["APPDATA"] = os.path.join(ho, "appdata"); env5["BURROW_TEST_HIVE"] = hive
+        block5 = "".join(f"{k}={v}\0" for k, v in env5.items()) + "\0"
+        if os.path.exists(PROBE):
+            os.remove(PROBE)
+        hexe = os.path.join(inst, "Burrow.exe")
+        pi5 = PROCESS_INFORMATION()
+        k32.CreateProcessW(hexe, f'"{hexe}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block5), inst, ctypes.byref(si), ctypes.byref(pi5))
+        started.append(pi5)
+        p = wait_probe(lambda p: p["folder"] == sandbox and p.get("handoff") == "3", 15)
+        check("...which opens your tabs (settings carried over)", p.get("folder") == sandbox, p.get("folder"))
+        check("...removes the Python app's files", not os.path.exists(internal) and p.get("handoff") == "3", p.get("handoff"))
+        check("...and keeps the uninstaller", os.path.exists(os.path.join(inst, "uninstall.ps1")))
+        for _ in range(4):                                             # WM_CLOSE (again if it came too early)
+            h5 = window(desk, pi5.dwProcessId)
+            if h5:
+                u32.PostMessageW(h5, 0x0010, 0, 0)
+            if k32.WaitForSingleObject(pi5.hProcess, 3000) == 0:
+                break
+        check("...and closes as usual", k32.WaitForSingleObject(pi5.hProcess, 0) == 0, f"window {h5}")
+        h = hive_open()
+        with winreg.OpenKey(h.value, apps) as k:
+            ver = winreg.QueryValueEx(k, "DisplayVersion")[0]; size = winreg.QueryValueEx(k, "EstimatedSize")[0]
+        adv.RegCloseKey(h)
+        check("...and Settings > Apps shows the new version and size", ver.startswith("nightly ") and size < 50000, f"{ver} {size} KB")
+
+        # the crash log: a crash on purpose is written to %APPDATA%\Burrow\crash.log
+        ca = os.path.join(ho, "crash_appdata"); os.makedirs(os.path.join(ca, "Burrow"))
+        json.dump({"session_tabs": [sandbox], "check_updates": False, "single_instance": False}, open(os.path.join(ca, "Burrow", "settings.json"), "w"))
+        env6 = dict(env); env6["APPDATA"] = ca; env6["BURROW_CRASH_TEST"] = "1"
+        block6 = "".join(f"{k}={v}\0" for k, v in env6.items()) + "\0"
+        pi6 = PROCESS_INFORMATION()
+        k32.CreateProcessW(EXE, f'"{EXE}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block6), os.path.dirname(EXE), ctypes.byref(si), ctypes.byref(pi6))
+        started.append(pi6)
+        log = os.path.join(ca, "Burrow", "crash.log")
+        t0 = time.time()
+        while not os.path.exists(log) and time.time() - t0 < 10:
+            time.sleep(0.1)
+        text = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+        check("a crash is written to crash.log", "a crash on purpose" in text and "Burrow nightly" in text and "crash.rs:" in text, text[:200])
+        h6 = window(desk, pi6.dwProcessId)
+        if h6:
+            u32.PostMessageW(h6, 0x0010, 0, 0)
+        k32.WaitForSingleObject(pi6.hProcess, 5000)
+
         # one window: a second start hands its folder to the open Burrow (a tab there) and ends
         one = os.path.join(out, "rs_one_appdata"); shutil.rmtree(one, ignore_errors=True); os.makedirs(os.path.join(one, "Burrow"))
         json.dump({"session_tabs": [sandbox], "check_updates": False, "preview_pane": False}, open(os.path.join(one, "Burrow", "settings.json"), "w"))

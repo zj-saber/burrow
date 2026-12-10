@@ -1,6 +1,8 @@
-//! Nightly updates. A look at GitHub's releases (a few seconds after the start when
-//! `check_updates` is on, and from Tools ▸ Check for updates): a nightly newer than this build
-//! puts an Update button by the menu. Clicking it downloads that nightly's zip (only from this
+//! Updates. A look at GitHub's releases (a few seconds after the start when `check_updates` is
+//! on, and from Tools ▸ Check for updates): a newer build puts an Update button by the menu.
+//! A nightly follows nightlies and stable releases (whichever came out last); a stable build
+//! (build.ps1 stable) follows stable releases only. Stable means 1.0 and up: the Python
+//! Burrow's 0.x releases are never offered to this one. Clicking it downloads that nightly's zip (only from this
 //! repository's release downloads, checked against the SHA-256 GitHub lists for it), unpacks it
 //! with Windows' own tar, swaps Burrow.exe in place (the running one becomes Burrow.exe.old,
 //! removed at the next start) and starts the new one, which opens your tabs again.
@@ -21,10 +23,14 @@ const CHECK_AFTER: Duration = Duration::from_secs(4);
 /// This build's commit and its time (seconds since 1970), from build.rs ("" outside git).
 const COMMIT: &str = env!("BURROW_COMMIT");
 const COMMIT_TIME: &str = env!("BURROW_COMMIT_TIME");
+/// A stable build's version ("" for nightlies).
+fn stable_version() -> &'static str {
+    if env!("BURROW_STABLE").is_empty() { "" } else { env!("CARGO_PKG_VERSION") }
+}
 
 static RESTART: AtomicBool = AtomicBool::new(false);
 
-/// A newer nightly: its tag and its zip.
+/// A newer build: its tag and its zip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub tag: String,
@@ -59,20 +65,36 @@ fn seconds(t: &str) -> i64 {
     days * 86400 + h * 3600 + mi * 60 + s
 }
 
-/// The newest nightly in GitHub's list of releases, if it's another build than this one
-/// (`commit`) and came out after it (`built`).
-pub fn newest(json: &str, commit: &str, built: i64, allow_files: bool) -> Option<Found> {
+/// "v1.2.3" as numbers (as the Python app's updater reads them).
+fn version_of(tag: &str) -> Vec<u32> {
+    tag.trim().trim_start_matches(['v', 'V']).split('.').map(|p| p.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect()
+}
+
+/// The newest build in GitHub's list of releases that this one should move to. For a nightly
+/// (`stable` ""): the latest nightly or stable release, if it's another build than this one
+/// (`commit`) and came out after it (`built`). For a stable build: a higher stable version.
+pub fn newest(json: &str, commit: &str, built: i64, stable: &str, allow_files: bool) -> Option<Found> {
     let releases: Value = serde_json::from_str(json).ok()?;
-    let r = releases
-        .as_array()?
-        .iter()
-        .filter(|r| r["tag_name"].as_str().is_some_and(|t| t.starts_with("nightly-")) && !r["draft"].as_bool().unwrap_or(false))
-        .max_by_key(|r| seconds(r["published_at"].as_str().unwrap_or("")))?;
-    let target = r["target_commitish"].as_str().unwrap_or("");
-    if commit.is_empty() || target.eq_ignore_ascii_case(commit) || seconds(r["published_at"].as_str()?) <= built {
-        return None;
-    }
-    let zip = r["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| n.starts_with("Burrow-nightly-") && n.ends_with(".zip")))?;
+    let tag = |r: &Value| r["tag_name"].as_str().unwrap_or("").to_string();
+    let is_stable = |r: &Value| !r["prerelease"].as_bool().unwrap_or(true) && tag(r).starts_with('v') && version_of(&tag(r)) >= vec![1];
+    let usable = releases.as_array()?.iter().filter(|r| !r["draft"].as_bool().unwrap_or(false));
+    let r = if stable.is_empty() {
+        let r = usable
+            .filter(|r| tag(r).starts_with("nightly-") || is_stable(r))
+            .max_by_key(|r| seconds(r["published_at"].as_str().unwrap_or("")))?;
+        let target = r["target_commitish"].as_str().unwrap_or("");
+        if commit.is_empty() || target.eq_ignore_ascii_case(commit) || seconds(r["published_at"].as_str()?) <= built {
+            return None;
+        }
+        r
+    } else {
+        let r = usable.filter(|r| is_stable(r)).max_by_key(|r| version_of(&tag(r)))?;
+        if version_of(&tag(r)) <= version_of(stable) {
+            return None;
+        }
+        r
+    };
+    let zip = r["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| n.starts_with("Burrow-") && n.ends_with("windows-x64.zip")))?;
     let url = zip["browser_download_url"].as_str()?;
     if !url.starts_with(DOWNLOADS) && !(allow_files && url.starts_with("file:")) {
         return None;
@@ -122,6 +144,7 @@ pub fn start(s: &State) {
     let look = s.settings.bool("check_updates", true);
     std::thread::spawn(move || {
         clean();
+        crate::handoff::tidy();
         if look {
             std::thread::sleep(CHECK_AFTER);
             look_now(false);
@@ -135,7 +158,7 @@ pub fn chosen() {
     if found {
         install();
     } else {
-        with(|s, ui| crate::message(s, ui, "Looking for a newer nightly…".into()));
+        with(|s, ui| crate::message(s, ui, "Looking for updates…".into()));
         std::thread::spawn(|| look_now(true));
     }
 }
@@ -154,7 +177,7 @@ fn look_now(told: bool) {
             got
         }
     };
-    let found = feed.as_ref().ok().and_then(|f| newest(f, COMMIT, COMMIT_TIME.parse().unwrap_or(0), test_feed().is_some()));
+    let found = feed.as_ref().ok().and_then(|f| newest(f, COMMIT, COMMIT_TIME.parse().unwrap_or(0), stable_version(), test_feed().is_some()));
     let _ = slint::invoke_from_event_loop(move || {
         with(|s, ui| {
             ui.set_update_tag(found.as_ref().map(|f| f.tag.as_str()).unwrap_or("").into());
@@ -162,7 +185,7 @@ fn look_now(told: bool) {
             if told {
                 let text = match (&found, &feed) {
                     (Some(f), _) => format!("{} is out: click Update to install it", f.tag),
-                    (None, Ok(_)) => "This is the newest nightly".into(),
+                    (None, Ok(_)) => "Burrow is up to date".into(),
                     (None, Err(e)) => format!("Couldn't look for updates: {e}"),
                 };
                 crate::message(s, ui, text);
@@ -216,7 +239,7 @@ fn fetch(f: &Found) -> Result<PathBuf, String> {
     let dir = work_dir();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let zip = dir.join("nightly.zip");
+    let zip = dir.join("update.zip");
     download(&f.url, &zip)?;
     let data = std::fs::read(&zip).map_err(|e| e.to_string())?;
     if sha256(&data) != f.sha256 {
@@ -265,7 +288,7 @@ pub fn menu_label(s: &State) -> String {
 
 /// For the probe.
 pub fn probe_lines(ui: &MainWindow) -> String {
-    format!("update={}\nupdate_busy={}\n", ui.get_update_tag(), ui.get_update_busy() as u8)
+    format!("update={}\nupdate_busy={}\n", ui.get_update_tag(), ui.get_update_busy() as u8) + &crate::handoff::probe_lines()
 }
 
 #[cfg(test)]
@@ -293,14 +316,35 @@ mod tests {
     fn a_newer_nightly() {
         let url = "https://github.com/zj-saber/burrow/releases/download/nightly-2026-12-09/Burrow-nightly-2026-12-09-windows-x64.zip";
         let built = seconds("2026-12-08T12:00:00Z");
-        let f = newest(&feed("abc123", "2026-12-09T08:00:00Z", url), "def456", built, false).unwrap();
+        let f = newest(&feed("abc123", "2026-12-09T08:00:00Z", url), "def456", built, "", false).unwrap();
         assert_eq!((f.tag.as_str(), f.url.as_str(), f.sha256.as_str()), ("nightly-2026-12-09", url, "abcd"));
         // the same build, an older one, no commit known, a zip from anywhere else: nothing
-        assert_eq!(newest(&feed("def456", "2026-12-09T08:00:00Z", url), "def456", built, false), None);
-        assert_eq!(newest(&feed("abc123", "2026-12-08T11:00:00Z", url), "def456", built, false), None);
-        assert_eq!(newest(&feed("abc123", "2026-12-09T08:00:00Z", url), "", built, false), None);
-        assert_eq!(newest(&feed("abc123", "2026-12-09T08:00:00Z", "https://example.com/x.zip"), "def456", built, false), None);
-        assert_eq!(newest("not json", "def456", built, false), None);
+        assert_eq!(newest(&feed("def456", "2026-12-09T08:00:00Z", url), "def456", built, "", false), None);
+        assert_eq!(newest(&feed("abc123", "2026-12-08T11:00:00Z", url), "def456", built, "", false), None);
+        assert_eq!(newest(&feed("abc123", "2026-12-09T08:00:00Z", url), "", built, "", false), None);
+        assert_eq!(newest(&feed("abc123", "2026-12-09T08:00:00Z", "https://example.com/x.zip"), "def456", built, "", false), None);
+        assert_eq!(newest("not json", "def456", built, "", false), None);
+    }
+
+    #[test]
+    fn stable_releases() {
+        let dl = "https://github.com/zj-saber/burrow/releases/download/";
+        let feed = format!(
+            r#"[{{"tag_name":"v1.1.0","prerelease":false,"target_commitish":"main","published_at":"2027-02-01T00:00:00Z",
+                 "assets":[{{"name":"Burrow-1.1.0-windows-x64.zip","browser_download_url":"{dl}v1.1.0/Burrow-1.1.0-windows-x64.zip","digest":"sha256:EF"}}]}},
+               {{"tag_name":"nightly-2027-03-01","prerelease":true,"target_commitish":"n1","published_at":"2027-03-01T00:00:00Z",
+                 "assets":[{{"name":"Burrow-nightly-2027-03-01-windows-x64.zip","browser_download_url":"{dl}n/Burrow-nightly-2027-03-01-windows-x64.zip","digest":"sha256:AB"}}]}}]"#
+        );
+        let built = seconds("2027-01-15T00:00:00Z");
+        // a stable build: the higher stable version, never the nightly after it
+        assert_eq!(newest(&feed, "x", built, "1.0.0", false).unwrap().tag, "v1.1.0");
+        assert_eq!(newest(&feed, "x", built, "1.1.0", false), None);
+        // a nightly: whichever came out last
+        assert_eq!(newest(&feed, "x", built, "", false).unwrap().tag, "nightly-2027-03-01");
+        let only_stable = feed.replace("nightly-2027-03-01\",\"prerelease\":true", "nightly-2027-03-01\",\"draft\":true,\"prerelease\":true");
+        assert_eq!(newest(&only_stable, "x", built, "", false).unwrap().tag, "v1.1.0");
+        assert_eq!(version_of("v1.10.2"), vec![1, 10, 2]);
+        assert!(version_of("v0.13.29") < vec![1]);
     }
 
     #[test]

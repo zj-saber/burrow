@@ -386,6 +386,19 @@ today's Python app use and test them meanwhile.
                sections. A delete that fails names the programs that hold the files
                (Restart Manager, as installers ask). Tests: the drive message is sent with a
                real volume record (Windows won't post it); the copy race read is retried.
+               8.18: the hand-off. The Python updater already installs the Rust build: it
+               takes the Latest release's windows-x64.zip and copies it over its folder, and
+               both apps read %APPDATA%\Burrow. So the Rust build tidies up after it at the
+               start (handoff.rs, on the update thread): the Python app's _internal folder
+               removed, only when it plainly is one (base_library.zip, python3*.dll), and
+               Settings ▸ Apps' version and size brought up to date; uninstall.ps1 and the
+               shortcuts keep working. Stable builds (build.ps1 stable): version 1.0.0 from
+               Cargo.toml, the stable icon, updates from stable releases only (1.0 and up, so
+               never a Python 0.x); nightlies follow whichever came out last. The crash log
+               (crash.rs): a panic on any thread adds when, which build, the message and the
+               place to %APPDATA%\Burrow\crash.log (256 KB at most). Tests: a dry run of the
+               hand-off with the Python updater's own prepare and swap script, a fake Python
+               install and a registry file of the tests' own; a crash on purpose.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

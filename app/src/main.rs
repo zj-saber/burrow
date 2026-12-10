@@ -10,6 +10,7 @@ mod archive;
 mod chrome;
 mod clipboard;
 mod columns;
+mod crash;
 mod dirsizes;
 mod dnd;
 mod drives;
@@ -19,6 +20,7 @@ mod files;
 mod find;
 mod folder;
 mod grid;
+mod handoff;
 mod instance;
 mod integration;
 mod look;
@@ -1051,6 +1053,7 @@ fn is_filter_text(text: &str, filter_empty: bool) -> bool {
 }
 
 fn main() {
+    crash::watch();
     shell::init_com();
     let settings = Settings::load();
     // Win+E (Windows integration) asks for a new tab at the usual place
@@ -1382,6 +1385,7 @@ fn main() {
         instance::listen(arrived);
     }
     files::later(drives::watch);
+    crash::test_crash();
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.window().on_close_requested(|| {

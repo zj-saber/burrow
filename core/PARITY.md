@@ -1,4 +1,4 @@
-# Rust port: parity with the Python app (as of part 8.17, 2026-12-09)
+# Rust port: parity with the Python app (as of part 8.18, 2026-12-10)
 
 What the Python Burrow (0.13.x) does, and where the Rust app stands. Step 9 (Rust becomes
 the stable release) needs every **Before 9** line done; **After 9** lines are the ideas list
@@ -35,10 +35,11 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Preview of text files (pane, Columns, Space) | ✅ | plain; syntax colors after 9 |
 | Space: big look (Quick Look) | ✅ | pictures and text |
 | Settings that matter day to day | ✅ | in the palette: theme, dates, new tabs, confirmations, TeraCopy, sidebar sections. TeraCopy's path stays in settings.json (set by the Python app). |
-| Updates from GitHub | ✅ | nightlies; the stable channel at 9 |
+| Updates from GitHub | ✅ | nightlies, and stable releases (build.ps1 stable) |
 | Windows integration: open folders, Win+E | ✅ | same registry entries as Python's |
 | Light/dark from Windows | ✅ | |
-| **Moving Python users over** | ❌ | the Python updater must be able to install the Rust build (asset name, a settings folder both read). Must-have for 9. |
+| Moving Python users over | ✅ | the Python updater installs a stable Rust release as it is; the Rust build removes the Python files and updates Settings ▸ Apps. Dry run in the tests. |
+| A crash log | ✅ | %APPDATA%\Burrow\crash.log |
 
 ## After 9: the ideas list, in order
 

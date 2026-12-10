@@ -26,16 +26,16 @@ pub const TEST_HIVE: &str = "BURROW_TEST_HIVE";
 pub const NEW_TAB_ARG: &str = "--new-tab";
 
 /// Where the entries go: your registry, or the tests' file.
-struct Base(HKEY, bool);
+pub(crate) struct Base(HKEY, bool);
 
 impl Base {
-    fn open() -> Option<Base> {
+    pub(crate) fn open() -> Option<Base> {
         let Some(file) = std::env::var_os(TEST_HIVE) else { return Some(Base(HKEY_CURRENT_USER, false)) };
         let mut h: HKEY = null_mut();
         let ok = unsafe { RegLoadAppKeyW(wide(&file.to_string_lossy()).as_ptr(), &mut h, KEY_ALL_ACCESS, 0, 0) };
         (ok == ERROR_SUCCESS).then_some(Base(h, true))
     }
-    fn get(&self, key: &str, name: &str) -> Option<String> {
+    pub(crate) fn get(&self, key: &str, name: &str) -> Option<String> {
         let mut buf = vec![0u16; 2048];
         let mut len = (buf.len() * 2) as u32;
         let ok = unsafe {
@@ -43,7 +43,7 @@ impl Base {
         };
         (ok == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
     }
-    fn set(&self, key: &str, name: &str, value: &str) -> Result<(), String> {
+    pub(crate) fn set(&self, key: &str, name: &str, value: &str) -> Result<(), String> {
         let mut h: HKEY = null_mut();
         let ok = unsafe { RegCreateKeyExW(self.0, wide(key).as_ptr(), 0, null(), 0, KEY_SET_VALUE, null(), &mut h, null_mut()) };
         if ok != ERROR_SUCCESS {
@@ -53,6 +53,13 @@ impl Base {
         let ok = unsafe { RegSetValueExW(h, wide(name).as_ptr(), 0, REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32) };
         unsafe { RegCloseKey(h) };
         if ok == ERROR_SUCCESS { Ok(()) } else { Err(format!("Windows wouldn't let Burrow change {key} ({ok})")) }
+    }
+    pub(crate) fn set_dword(&self, key: &str, name: &str, value: u32) {
+        let mut h: HKEY = null_mut();
+        if unsafe { RegOpenKeyExW(self.0, wide(key).as_ptr(), 0, KEY_SET_VALUE, &mut h) } == ERROR_SUCCESS {
+            unsafe { RegSetValueExW(h, wide(name).as_ptr(), 0, REG_DWORD, value.to_le_bytes().as_ptr(), 4) };
+            unsafe { RegCloseKey(h) };
+        }
     }
     fn delete_value(&self, key: &str, name: &str) {
         unsafe { RegDeleteKeyValueW(self.0, wide(key).as_ptr(), wide(name).as_ptr()) };
