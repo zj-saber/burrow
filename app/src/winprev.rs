@@ -145,6 +145,8 @@ struct Current {
     /// Media Foundation's player (IMFPMediaPlayer), and the file's token for its news
     player: usize,
     token: u64,
+    /// the thread timer that asks the player where it is (its id, as Windows gave it)
+    timer: usize,
 }
 
 /// A PROPVARIANT holding a 64-bit number (VT_I8), as the player's places are given.
@@ -157,6 +159,7 @@ struct Pv {
 }
 
 const VT_I8: u16 = 20;
+const VT_UI8: u16 = 21; // the length comes as this
 // IMFPMediaPlayer's table (mfplay.h)
 const MFP_PLAY: usize = 3;
 const MFP_PAUSE: usize = 4;
@@ -167,7 +170,6 @@ const MFP_GET_STATE: usize = 13;
 const MFP_UPDATE_VIDEO: usize = 32;
 const MFP_SHUTDOWN: usize = 38;
 const MFP_STATE_PLAYING: i32 = 2;
-const STATUS_TIMER: usize = 0xB0;
 
 type CreatePlayer = unsafe extern "system" fn(*const u16, i32, u32, *mut c_void, HWND, *mut *mut c_void) -> i32;
 
@@ -194,7 +196,7 @@ impl Current {
                     return false;
                 }
                 self.player = p as usize;
-                SetTimer(null_mut(), STATUS_TIMER, 250, None);
+                self.timer = SetTimer(null_mut(), 0, 250, None);
                 return true;
             }
             let mut ph = null_mut();
@@ -287,8 +289,9 @@ impl Current {
             let mut pos: Pv = std::mem::zeroed();
             let mut len: Pv = std::mem::zeroed();
             let mut state = 0;
-            let at = if get_pos(p, &any, &mut pos) == 0 && pos.vt == VT_I8 { pos.val / 10_000 } else { 0 };
-            let total = if get_len(p, &any, &mut len) == 0 && len.vt == VT_I8 { len.val / 10_000 } else { 0 };
+            let number = |v: &Pv| matches!(v.vt, VT_I8 | VT_UI8).then_some(v.val / 10_000);
+            let at = if get_pos(p, &any, &mut pos) == 0 { number(&pos).unwrap_or(0) } else { 0 };
+            let total = if get_len(p, &any, &mut len) == 0 { number(&len).unwrap_or(0) } else { 0 };
             get_state(p, &mut state);
             Some((at, total, state == MFP_STATE_PLAYING))
         }
@@ -325,7 +328,9 @@ impl Current {
     unsafe fn unload(&mut self) {
         unsafe {
             if self.player != 0 {
-                KillTimer(null_mut(), STATUS_TIMER);
+                if self.timer != 0 {
+                    KillTimer(null_mut(), self.timer);
+                }
                 let p = self.player as *mut c_void;
                 let shutdown: unsafe extern "system" fn(*mut c_void) -> i32 = method(p, MFP_SHUTDOWN);
                 shutdown(p);

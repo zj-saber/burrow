@@ -1906,6 +1906,7 @@ try:
             check("...Play starts Burrow's player there", p.get("preview_playing") == "2", p.get("preview_playing"))
             p = wait_probe(lambda p: p.get("preview_time", "").endswith("/ 0:01"), 6)
             check("...which shows where it is and how long it is", p.get("preview_time", "").endswith("/ 0:01"), p.get("preview_time"))
+            snapshot(h7, os.path.join(out, "rs_app_player.png"))
             key(h7, 0x24)                                              # Home: another item stops it
             p = wait_probe(lambda p: p["preview_playing"] == "0")
             check("...another item stops it", p.get("preview_playing") == "0", p.get("preview_playing"))

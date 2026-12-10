@@ -2422,11 +2422,11 @@ export component MainWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: center;
-                            StatusButton { glyph: "\u{E8A9}"; tip: "Columns (Ctrl+Shift+L)"; checked: root.view-mode == 3; clicked => { root.view-mode-chosen(3); } }
+                            StatusButton { glyph: "\u{E1D3}"; tip: "Columns (Ctrl+Shift+L)"; checked: root.view-mode == 3; clicked => { root.view-mode-chosen(3); } }
                         }
                         VerticalLayout {
                             alignment: center;
-                            StatusButton { glyph: "\u{F0E2}"; tip: "Thumbnails (Ctrl+Shift+7)"; checked: root.view-mode == 1; clicked => { root.view-mode-chosen(1); } }
+                            StatusButton { glyph: "\u{E8A9}"; tip: "Thumbnails (Ctrl+Shift+7)"; checked: root.view-mode == 1; clicked => { root.view-mode-chosen(1); } }
                         }
                         VerticalLayout {
                             alignment: center;
@@ -2435,7 +2435,7 @@ export component MainWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 4px;
-                        Text { text: "□"; font-size: 9px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
+                        Text { text: "\u{E91B}"; font-family: Theme.icons; font-size: 9px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
                         Slider {
                             width: 100px;
                             minimum: 16;
@@ -2443,7 +2443,7 @@ export component MainWindow inherits Window {
                             value <=> root.icon-size;
                             changed(v) => { root.icon-size-chosen(round(v)); }
                         }
-                        Text { text: "□"; font-size: 15px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
+                        Text { text: "\u{E91B}"; font-family: Theme.icons; font-size: 14px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
                     }
                 }
             }
