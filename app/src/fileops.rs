@@ -583,6 +583,26 @@ pub fn rename(folder: &str, old: &str, new: &str) -> Result<(), String> {
     std::fs::rename(&from, &to).map_err(|e| err_text(&e))
 }
 
+/// Renames (old path, new path) pairs in two steps, so names can swap. Returns what went
+/// wrong; one whose second step fails gets its old name back.
+pub fn rename_all(pairs: &[(String, String)]) -> Vec<String> {
+    let (mut errors, mut staged) = (vec![], vec![]);
+    for (i, (old, new)) in pairs.iter().enumerate() {
+        let tmp = format!("{}\\.burrow-rename-{}-{i}", parent_of(old).trim_end_matches('\\'), std::process::id());
+        match std::fs::rename(old, &tmp) {
+            Ok(()) => staged.push((old, tmp, new)),
+            Err(e) => errors.push(format!("{}: {}", file_name(old), err_text(&e))),
+        }
+    }
+    for (old, tmp, new) in staged {
+        if let Err(e) = std::fs::rename(&tmp, new) {
+            errors.push(format!("{} → {}: {}", file_name(old), file_name(new), err_text(&e)));
+            let _ = std::fs::rename(&tmp, old);
+        }
+    }
+    errors
+}
+
 /// A new folder or empty file with a free name; its name.
 pub fn create(folder: &str, name: &str, dir: bool) -> Result<String, String> {
     let p = free_name(folder, name, dir, false, false, exists);

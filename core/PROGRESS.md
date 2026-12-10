@@ -409,6 +409,26 @@ today's Python app use and test them meanwhile.
                the XML only (a small zip reader; miniz_oxide, already in the build, inflates).
                Pictures zoom: the wheel at the pointer, drag to move, double-click 2.5x and
                back; zoomed in, the picture is made again at up to 4096 px. Long text scrolls.
+               8.20: the tools (tools.rs, ui/tools.slint; ☰ ▸ Tools and the palette), each a
+               window of its own, made when opened and dropped when closed. Bulk rename
+               (tools/rename.rs, as bulkrename.py): the selected items (or all shown), find
+               and replace (plain or a regular expression, replacements written as in Python:
+               \1, \g<name>), a pattern ({name} {n} {date} {parent}), a counter (from, step,
+               digits) and the case; the new names live, with what's wrong with any; two
+               steps, so names can swap; Ctrl+Z undoes it; the choices are kept as
+               `rename_recent`. Find duplicates (tools/dupes.rs, as duplicates.py): one or
+               more folders (;), names to skip, the Python app's sizes; by size, then the
+               first 64 KB, then the whole file (SHA-256, BCrypt); hard links count once; tick
+               by rule (all but the oldest, newest, shortest path), one copy always stays;
+               ticked go to the Recycle Bin (Ctrl+Z). Compare & sync (tools/compare.rs, as
+               compare.py): update, mirror or two-way; by time and size (2 s slack, and an
+               exact hour on FAT) or contents; links and junctions left alone, names to skip
+               (`sync_excludes`), a file facing a folder only shown, a folder on one side with
+               its size and files, the last eight pairs (`sync_pairs`, Recent); a row's action
+               changes by clicking it; Sync first says what it will do, the second press does
+               it; deletes go to the Recycle Bin (Ctrl+Z). Left out: the Python windows'
+               right-click menus (open, tick a folder's copies), Compare's filter box and its
+               permanent-delete switch.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).
