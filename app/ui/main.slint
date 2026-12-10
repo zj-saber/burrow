@@ -105,19 +105,46 @@ global Tip {
 }
 
 export global Theme {
-    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <color> window: dark ? #1b1c1f : #f3f4f6;
-    out property <color> base: dark ? #151618 : #ffffff;
-    out property <color> text: dark ? #e3e4e6 : #1e2227;
-    out property <color> dim: dark ? #8a8d93 : #6b7079;
-    out property <color> border: dark ? #2a2c31 : #e1e3e7;
-    out property <color> accent: dark ? #4d8dff : #2f6fed;
-    out property <color> select: dark ? #24406f : #d6e4ff;
-    out property <color> select-inactive: dark ? #2a3242 : #e6ebf3;
-    out property <color> hover: dark ? #202226 : #f2f5f9;
-    out property <color> seltext: dark ? #ffffff : #0f1a2e;
+    // the color theme's light and dark sets (set from the "palette" setting, themes.rs);
+    // OLED is dark whatever Windows or the Theme setting says
+    in-out property <bool> only-dark;
+    out property <bool> dark: only-dark || Palette.color-scheme == ColorScheme.dark;
+    in-out property <color> l-window: #f3f4f6;
+    in-out property <color> d-window: #1b1c1f;
+    in-out property <color> l-base: #ffffff;
+    in-out property <color> d-base: #151618;
+    in-out property <color> l-text: #1e2227;
+    in-out property <color> d-text: #e3e4e6;
+    in-out property <color> l-dim: #6b7079;
+    in-out property <color> d-dim: #8a8d93;
+    in-out property <color> l-border: #e1e3e7;
+    in-out property <color> d-border: #2a2c31;
+    in-out property <color> l-accent: #2f6fed;
+    in-out property <color> d-accent: #4d8dff;
+    in-out property <color> l-select: #d6e4ff;
+    in-out property <color> d-select: #24406f;
+    in-out property <color> l-select-inactive: #e6ebf3;
+    in-out property <color> d-select-inactive: #2a3242;
+    in-out property <color> l-hover: #f2f5f9;
+    in-out property <color> d-hover: #202226;
+    in-out property <color> l-seltext: #0f1a2e;
+    in-out property <color> d-seltext: #ffffff;
+    out property <color> window: dark ? d-window : l-window;
+    out property <color> base: dark ? d-base : l-base;
+    out property <color> text: dark ? d-text : l-text;
+    out property <color> dim: dark ? d-dim : l-dim;
+    out property <color> border: dark ? d-border : l-border;
+    out property <color> accent: dark ? d-accent : l-accent;
+    out property <color> select: dark ? d-select : l-select;
+    out property <color> select-inactive: dark ? d-select-inactive : l-select-inactive;
+    out property <color> hover: dark ? d-hover : l-hover;
+    out property <color> seltext: dark ? d-seltext : l-seltext;
     // Windows 11's symbol font; Windows 10 has the older one with the same symbols (set at start)
     in-out property <string> icons: "Segoe Fluent Icons";
+    // the theme's font (Primary's Inter), text size (1 = standard) and roomy spacing
+    in-out property <string> font: "Segoe UI Variable Text";
+    in-out property <float> text-scale: 1;
+    in-out property <bool> roomy;
 }
 
 component NavButton inherits Rectangle {
@@ -133,7 +160,7 @@ component NavButton inherits Rectangle {
     Text {
         text: glyph;
         font-family: Theme.icons;
-        font-size: 14px;
+        font-size: 14px * Theme.text-scale;
         color: enabled ? Theme.text : Theme.dim.with-alpha(0.5);
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -215,7 +242,7 @@ component Tile inherits Rectangle {
                 y: 12px;
                 height: 16px;
                 text: t.name;
-                font-size: 10px;
+                font-size: 10px * Theme.text-scale;
                 color: #ffffffeb;
                 vertical-alignment: center;
                 overflow: elide;
@@ -289,8 +316,8 @@ component ColumnList inherits ListView {
                 spacing: 8px;
                 Image { source: r.icon; width: icon-px; height: icon-px; y: (parent.height - icon-px) / 2; image-fit: contain; }
                 Text { text: r.name; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                if r.size != "": Text { text: r.size; font-size: 10px; color: Theme.dim; vertical-alignment: center; }
-                if r.is-dir: Text { text: "\u{E76C}"; font-family: Theme.icons; font-size: 9px; color: Theme.dim; vertical-alignment: center; }
+                if r.size != "": Text { text: r.size; font-size: 10px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
+                if r.is-dir: Text { text: "\u{E76C}"; font-family: Theme.icons; font-size: 9px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
             }
         }
         touch := TouchArea {
@@ -313,7 +340,7 @@ component StatusButton inherits Rectangle {
     Text {
         text: glyph;
         font-family: Theme.icons;
-        font-size: 12px;
+        font-size: 12px * Theme.text-scale;
         color: checked ? Theme.accent : Theme.dim;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -352,7 +379,7 @@ component BarButton inherits Rectangle {
         Text {
             text: root.glyph;
             font-family: Theme.icons;
-            font-size: 15px;
+            font-size: 15px * Theme.text-scale;
             color: root.enabled ? Theme.text : Theme.dim.with-alpha(0.45);
             vertical-alignment: center;
         }
@@ -364,7 +391,7 @@ component BarButton inherits Rectangle {
         if root.menu: Text {
             text: "\u{E70D}";
             font-family: Theme.icons;
-            font-size: 8px;
+            font-size: 8px * Theme.text-scale;
             color: Theme.dim;
             vertical-alignment: center;
         }
@@ -455,7 +482,7 @@ component MenuPanel inherits Rectangle {
                         width: 18px;
                         text: m.checked ? "\u{E73E}" : "";
                         font-family: Theme.icons;
-                        font-size: 10px;
+                        font-size: 10px * Theme.text-scale;
                         color: Theme.text;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -558,7 +585,7 @@ component SideItem inherits Rectangle {
         Text {
             text: "⏏";
             color: current ? Theme.seltext : Theme.text;
-            font-size: 13px;
+            font-size: 13px * Theme.text-scale;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -635,7 +662,7 @@ component TabItem inherits Rectangle {
                 Text {
                     text: "\u{E711}";
                     font-family: Theme.icons;
-                    font-size: 9px;
+                    font-size: 9px * Theme.text-scale;
                     color: Theme.dim;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -863,7 +890,7 @@ component PreviewCard inherits VerticalLayout {
             text: root.text;
             color: Theme.text;
             font-family: "Consolas";
-            font-size: 11px;
+            font-size: 11px * Theme.text-scale;
             wrap: no-wrap;
             overflow: clip;
             vertical-alignment: top;
@@ -887,7 +914,7 @@ component PreviewCard inherits VerticalLayout {
             Text {
                 text: root.paused ? "\u{E768}" : "\u{E769}";   // Play, Pause
                 font-family: Theme.icons;
-                font-size: 12px;
+                font-size: 12px * Theme.text-scale;
                 color: Theme.text;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -919,7 +946,7 @@ component PreviewCard inherits VerticalLayout {
                 moved => { if self.pressed { root.seek(max(0, min(1, self.mouse-x / max(1px, self.width)))); } }
             }
         }
-        Text { text: root.time; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+        Text { text: root.time; color: Theme.dim; font-size: 11px * Theme.text-scale; vertical-alignment: center; }
     }
     if !root.playing && (root.text == "" || root.has-picture): Rectangle {
         height: 180px;
@@ -938,7 +965,7 @@ component PreviewCard inherits VerticalLayout {
             height: 96px;
         }
     }
-    Text { text: root.name; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+    Text { text: root.name; color: Theme.text; font-size: 14px * Theme.text-scale; font-weight: 600; wrap: word-wrap; }
     Text { text: root.kind + (root.size != "" ? " · " + root.size : ""); color: Theme.dim; wrap: word-wrap; }
     if root.date != "": Text { text: "Modified  " + root.date; color: Theme.dim; }
     HorizontalLayout {
@@ -980,7 +1007,7 @@ component SectionTitle inherits Rectangle {
         width: 14px;
         text: root.folded ? "\u{E76C}" : "\u{E70D}";   // ChevronRight, ChevronDown
         font-family: Theme.icons;
-        font-size: 8px;
+        font-size: 8px * Theme.text-scale;
         color: Theme.dim;
         opacity: root.folded || fold-touch.has-hover ? 1 : 0;
         horizontal-alignment: center;
@@ -991,7 +1018,7 @@ component SectionTitle inherits Rectangle {
         x: 10px;
         text: root.text;
         color: Theme.dim;
-        font-size: 11px;
+        font-size: 11px * Theme.text-scale;
         font-weight: 600;
         letter-spacing: 0.5px;
         vertical-alignment: center;
@@ -1015,7 +1042,7 @@ component Cell inherits HorizontalLayout {
     if icons: Text {
         text: root.text;
         font-family: Theme.icons;
-        font-size: 12px;
+        font-size: 12px * Theme.text-scale;
         color: root.text == "\u{E753}" ? Theme.dim : #3ba55c;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -1054,7 +1081,7 @@ component HeaderCell inherits Rectangle {
         if sort-col == index: Text {
             text: sort-asc ? "\u{E70E}" : "\u{E70D}";
             font-family: Theme.icons;
-            font-size: 9px;
+            font-size: 9px * Theme.text-scale;
             color: Theme.dim;
             vertical-alignment: center;
         }
@@ -1240,7 +1267,7 @@ export component MainWindow inherits Window {
     property <length> main-x: columns.length * (col-w + 1px) - cols-hx;
     in-out property <float> icon-size: 16;
     property <length> icon-px: icon-size * 1px;
-    property <length> row-h: max(28px, icon-px + 10px);
+    property <length> row-h: Theme.roomy ? max(34px, 12px * Theme.text-scale + 18px, icon-px + 14px) : max(28px, 12px * Theme.text-scale + 12px, icon-px + 10px);
     // Thumbnails and River: the tiles on screen, how tall all of them are, the square's side
     in property <[TileData]> tiles;
     in property <length> grid-h;
@@ -1359,8 +1386,8 @@ export component MainWindow inherits Window {
     min-width: 560px;
     min-height: 320px;
     background: Theme.base;
-    default-font-family: "Segoe UI Variable Text";
-    default-font-size: 12px;
+    default-font-family: Theme.font;
+    default-font-size: 12px * Theme.text-scale;
     forward-focus: keys;
 
     // Scrolls the list just enough to show row i.
@@ -1631,7 +1658,7 @@ export component MainWindow inherits Window {
                     if bookmarks.length == 0 && !root.fold-bookmarks: HorizontalLayout {
                         height: 26px;
                         padding-left: 10px;
-                        Text { text: "Ctrl+B bookmarks this folder"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                        Text { text: "Ctrl+B bookmarks this folder"; color: Theme.dim; font-size: 12px * Theme.text-scale; vertical-alignment: center; }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "PLACES"; folded: root.fold-places; clicked => { root.fold-section("places"); } }
@@ -1832,7 +1859,7 @@ export component MainWindow inherits Window {
                         upd-text := Text {
                             text: root.update-busy ? "Updating…" : "Update";
                             color: root.update-busy ? Theme.dim : #ffffff;
-                            font-size: 12px;
+                            font-size: 12px * Theme.text-scale;
                             font-weight: 600;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -2081,7 +2108,7 @@ export component MainWindow inherits Window {
                                         // columns view: a small size at the row's end
                                         if in-columns && r.size != "": Text {
                                             text: r.size;
-                                            font-size: 10px;
+                                            font-size: 10px * Theme.text-scale;
                                             color: Theme.dim;
                                             vertical-alignment: center;
                                         }
@@ -2273,7 +2300,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: "\u{E71C}";
                                 font-family: Theme.icons;
-                                font-size: 12px;
+                                font-size: 12px * Theme.text-scale;
                                 color: Theme.accent;
                                 vertical-alignment: center;
                             }
@@ -2363,7 +2390,7 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: "\u{E711}";
                                     font-family: Theme.icons;
-                                    font-size: 8px;
+                                    font-size: 8px * Theme.text-scale;
                                     color: Theme.dim;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -2408,7 +2435,7 @@ export component MainWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 4px;
-                        Text { text: "□"; font-size: 9px; color: Theme.dim; vertical-alignment: center; }
+                        Text { text: "□"; font-size: 9px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
                         Slider {
                             width: 100px;
                             minimum: 16;
@@ -2416,7 +2443,7 @@ export component MainWindow inherits Window {
                             value <=> root.icon-size;
                             changed(v) => { root.icon-size-chosen(round(v)); }
                         }
-                        Text { text: "□"; font-size: 15px; color: Theme.dim; vertical-alignment: center; }
+                        Text { text: "□"; font-size: 15px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
                     }
                 }
             }
@@ -2571,7 +2598,7 @@ export component MainWindow inherits Window {
             Text {
                 text: root.big-name;
                 color: #ffffff;
-                font-size: 16px;
+                font-size: 16px * Theme.text-scale;
                 font-weight: 600;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -2631,7 +2658,7 @@ export component MainWindow inherits Window {
                         height: parent.height;
                         text: "Type a command or a setting…";
                         color: Theme.dim;
-                        font-size: 14px;
+                        font-size: 14px * Theme.text-scale;
                         vertical-alignment: center;
                     }
                     pal-input := TextInput {
@@ -2640,7 +2667,7 @@ export component MainWindow inherits Window {
                         height: parent.height;
                         vertical-alignment: center;
                         single-line: true;
-                        font-size: 14px;
+                        font-size: 14px * Theme.text-scale;
                         color: Theme.text;
                         selection-background-color: Theme.select;
                         selection-foreground-color: Theme.seltext;
@@ -2683,7 +2710,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: it.keys;
                                 color: Theme.dim;
-                                font-size: 12px;
+                                font-size: 12px * Theme.text-scale;
                                 vertical-alignment: center;
                             }
                         }
@@ -2825,7 +2852,7 @@ export component MainWindow inherits Window {
                 Text {
                     text: root.dialog-title;
                     color: Theme.text;
-                    font-size: 15px;
+                    font-size: 15px * Theme.text-scale;
                     font-weight: 600;
                 }
                 Text {
@@ -2854,7 +2881,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: root.dialog-checked ? "\u{E73E}" : "";
                                 font-family: Theme.icons;
-                                font-size: 10px;
+                                font-size: 10px * Theme.text-scale;
                                 color: #ffffff;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -2914,7 +2941,7 @@ export component MainWindow inherits Window {
         tip-label := Text {
             text: Tip.text;
             color: Theme.text;
-            font-size: 11px;
+            font-size: 11px * Theme.text-scale;
             vertical-alignment: center;
             horizontal-alignment: center;
         }

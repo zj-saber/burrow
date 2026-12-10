@@ -38,6 +38,7 @@ mod selection;
 mod settings;
 mod shell;
 mod sidebar;
+mod themes;
 mod thumbs;
 mod tray;
 mod tools;
@@ -1352,6 +1353,7 @@ fn main() {
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true));
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
+        palette::apply_theme(s, ui);
     });
     std::thread::spawn(move || {
         shell::init_com();

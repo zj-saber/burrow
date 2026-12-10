@@ -1173,6 +1173,36 @@ try:
         key(hwnd, 0x1B)
         wait_probe(lambda p: p["palette"] == "0")
 
+        # color themes, text size and spacing (the Python app's settings)
+        def pick(words, status):
+            ctrl_shift_key(hwnd, ord("P"))
+            wait_probe(lambda p: p["palette"] == "1")
+            type_text(hwnd, words)
+            wait_probe(lambda p: p["palette_items"].count("|") == 0 and p["palette_items"] != "")
+            key(hwnd, 0x0D)
+            return wait_probe(lambda p: p["status"] == status, 4)
+        p = pick("colors sepia", "Colors: Sepia")
+        check("the palette picks a color theme (Sepia, dark)", p.get("theme_base") == "#30271c" and p.get("theme_accent") == "#c49a5e", f"{p.get('theme_base')} {p.get('theme_accent')}")
+        p = pick("colors oled", "Colors: OLED black (always dark)")
+        check("...OLED is black", p.get("theme_base") == "#000000", p.get("theme_base"))
+        p = pick("text size larger", "Text size Larger")
+        check("...text size", p.get("text_scale") == "1.25", p.get("text_scale"))
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_theme_oled.png"))
+        p = pick("roomy spacing", "Roomy spacing")
+        check("...roomy spacing", p.get("roomy") == "1", p.get("roomy"))
+        for _ in range(30):
+            sv = json.load(open(settings_file, encoding="utf-8"))
+            if sv.get("spacing") == "roomy":
+                break
+            time.sleep(0.1)
+        check("...kept where the Python app reads them", sv.get("palette") == "oled" and sv.get("text_size") == 125 and sv.get("spacing") == "roomy",
+              f"{sv.get('palette')} {sv.get('text_size')} {sv.get('spacing')}")
+        pick("roomy spacing", "Standard spacing")
+        pick("text size standard", "Text size Standard")
+        p = pick("colors burrow", "Colors: Burrow (cool blue)")
+        check("...and back to Burrow's own", p.get("theme_base") == "#151618" and p.get("text_scale") == "1" and p.get("roomy") == "0",
+              f"{p.get('theme_base')} {p.get('text_scale')} {p.get('roomy')}")
+
         # a delete that fails says which program has the file open
         locked = os.path.join(sandbox, "locked.txt")
         open(locked, "w").write("busy")
