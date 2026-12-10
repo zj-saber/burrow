@@ -30,12 +30,14 @@ mod imgsize;
 mod menu;
 mod officedoc;
 mod palette;
+mod panes;
 mod peektext;
 mod selection;
 mod settings;
 mod shell;
 mod sidebar;
 mod thumbs;
+mod tray;
 mod tools;
 mod undo;
 mod update;
@@ -179,6 +181,14 @@ struct State {
     cut: HashSet<String>,
     /// each folder left in this session: what was selected there and how far it was scrolled
     places_seen: HashMap<String, (Keep, f32)>,
+    /// another window (Ctrl+N): the session and the window's place are the first window's
+    extra: bool,
+    /// split panes: how, which side the live pane is on (0 left or top), and the other pane
+    split: panes::Split,
+    pane: usize,
+    other: Option<panes::Other>,
+    /// ready in the background (tray icon; closing hides the window): the first window only
+    background: bool,
 }
 
 thread_local! {
@@ -687,7 +697,10 @@ fn set_filter(s: &mut State, ui: &MainWindow, text: String, keep: Keep) {
 
 /// For tests (BURROW_PROBE=<file>): what the window shows, written after every change.
 fn probe(s: &State, ui: &MainWindow) {
-    let Ok(file) = std::env::var("BURROW_PROBE") else { return };
+    let Ok(mut file) = std::env::var("BURROW_PROBE") else { return };
+    if s.extra {
+        file.push_str(".extra"); // another window (Ctrl+N) has a probe of its own
+    }
     let raw = s.rows.raw();
     let names: Vec<String> = raw.iter().map(|r| r.name.to_string()).collect();
     let selected: Vec<String> = raw.iter().filter(|r| r.selected).map(|r| r.name.to_string()).collect();
@@ -719,7 +732,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui),
-        look::probe_lines(s, ui) + &tools::probe_lines(s),
+        look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\n", tray::shown() as u8, ui.window().is_visible() as u8),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
         drives::probe_lines(s),
@@ -762,8 +775,24 @@ fn toggle_hidden() {
         if s.settings.set("show_hidden", s.show_hidden) {
             save_soon(s);
         }
+        panes::refresh(s);
     });
     refresh();
+}
+
+/// Ctrl+N, "Open in new window": another window on `paths` (none: where new tabs open), a
+/// little below and right of this one.
+fn new_window(paths: Vec<String>) {
+    with(|s, ui| {
+        let w = ui.window();
+        let (p, z) = (w.position(), w.size());
+        let off = (32.0 * w.scale_factor()) as i32;
+        let at = (!w.is_maximized() && !w.is_fullscreen()).then(|| [p.x + off, p.y + off, z.width as i32, z.height as i32]);
+        if let Err(e) = instance::open_window(&paths, at) {
+            message(s, ui, format!("Couldn't open a new window: {e}"));
+            probe(s, ui);
+        }
+    });
 }
 
 /// Enter or a double-click on a row: the selection if the row is part of it, else just the
@@ -816,6 +845,7 @@ fn home_or_setting(settings: &Settings) -> String {
 /// Puts the showing tab away (its folder, list, selection and scroll), leaving State empty.
 /// Whatever it was loading is dropped: a folder it was opening is opened when it shows again.
 fn stash(s: &mut State, ui: &MainWindow) {
+    look::stop_pane(s, ui);
     let keep = keep_now(s, ui);
     let opening = s.pending.take().filter(|p| !p.refresh).map(|p| p.path);
     s.generation += 1;
@@ -893,10 +923,17 @@ fn after_shown(next: Shown) {
 
 /// The tabs' folders are the session restored at the next start.
 fn session_changed(s: &mut State) {
-    let tabs: Vec<String> = s.tab_rows.iter().map(|t| t.path.to_string()).collect();
+    if s.extra {
+        return;
+    }
+    // with split panes: the left or top pane's tabs, and the panes in `pane_layout`
+    let (tabs, current, panes) = panes::session(s);
+    let split = if panes.is_null() { "" } else { panes["o"].as_str().unwrap_or("") }.to_string();
     let a = s.settings.set("session_tabs", tabs);
-    let b = s.settings.set("session_current", s.active as i64);
-    if a || b {
+    let b = s.settings.set("session_current", current as i64);
+    let c = s.settings.set("pane_layout", panes);
+    let d = s.settings.set("split", split);
+    if a || b || c || d {
         save_soon(s);
     }
 }
@@ -904,6 +941,9 @@ fn session_changed(s: &mut State) {
 /// The window's place and size (`rs_window`: x, y, width, height in physical px, maximized),
 /// kept when it closes. While maximized, the size it had before is kept.
 fn remember_window(s: &mut State, ui: &MainWindow) {
+    if s.extra {
+        return;
+    }
     let w = ui.window();
     let max = w.is_maximized();
     let mut v: Vec<i64> = s.settings.value("rs_window").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
@@ -940,6 +980,77 @@ fn save_soon(s: &mut State) {
     });
 }
 
+/// The window closes (its ✕, Alt+F4, its last tab): Burrow ends, or, ready in the
+/// background, the window hides (its session saved) and Burrow waits in the tray.
+fn close_window() {
+    tools::close_all();
+    let (background, ui) = with(|s, ui| {
+        remember_window(s, ui);
+        if s.background {
+            session_changed(s);
+            let _ = s.settings.save();
+        }
+        (s.background, ui.clone_strong())
+    });
+    if background {
+        // (outside `with`: hiding can move the focus, which calls back in)
+        let _ = ui.hide();
+        files::later(trim_memory);
+    } else {
+        let _ = slint::quit_event_loop();
+    }
+}
+
+/// Hidden in the tray: the memory Windows lent it goes back (it comes back as it's used).
+fn trim_memory() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    with(|s, _| {
+        s.images.clear();
+        s.places_seen.clear();
+    });
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+/// The tray icon: open the window, a new tab in it, or quit.
+fn tray_command(c: tray::Command) {
+    match c {
+        tray::Command::Open => show_window(&with(|_, ui| ui.clone_strong())),
+        tray::Command::NewTab => {
+            let (p, ui) = with(|s, ui| (new_tab_path(s), ui.clone_strong()));
+            show_window(&ui);
+            new_tab(p, true);
+        }
+        tray::Command::Quit => {
+            tools::close_all();
+            with(remember_window);
+            let _ = slint::quit_event_loop();
+        }
+    }
+}
+
+/// The window shown (it may be hidden in the tray) and brought to the front.
+fn show_window(ui: &MainWindow) {
+    let _ = ui.show();
+    menu::bring_forward(ui);
+}
+
+/// The background switch, from the palette: the tray icon and starting with Windows follow.
+fn background_changed(s: &mut State, on: bool) {
+    if s.extra {
+        return;
+    }
+    s.background = on && s.settings.bool("single_instance", true);
+    if s.background {
+        tray::start(tray_command);
+    } else {
+        tray::stop();
+    }
+    let on = s.background;
+    std::thread::spawn(move || {
+        let _ = integration::set_start_with_windows(on);
+    });
+}
+
 /// Opens a tab after the showing one: shown at once, or left behind it (read when it shows).
 /// Another start's folders (one window): each a tab here, the last one shown; this window
 /// comes forward either way.
@@ -949,7 +1060,7 @@ fn arrived(paths: Vec<String>) {
     for (i, p) in paths.into_iter().enumerate() {
         new_tab(p, i + 1 == n);
     }
-    with(|_, ui| menu::bring_forward(ui));
+    show_window(&with(|_, ui| ui.clone_strong()));
 }
 
 fn new_tab(path: String, activate: bool) {
@@ -1009,7 +1120,16 @@ fn close_tab(i: usize) {
             return After::Nothing;
         }
         if s.tabs.len() == 1 {
-            return After::Quit;
+            if s.other.is_none() {
+                return After::Quit;
+            }
+            // the last tab of a split pane: the pane closes
+            if let Some(t) = s.tab_rows.row_data(i) {
+                s.closed.push(t.path.to_string());
+            }
+            let next = panes::close_live(s, ui);
+            session_changed(s);
+            return After::Show(next);
         }
         if let Some(t) = s.tab_rows.row_data(i) {
             s.closed.push(t.path.to_string());
@@ -1035,10 +1155,7 @@ fn close_tab(i: usize) {
     });
     match after {
         After::Nothing => {}
-        After::Quit => {
-            with(remember_window);
-            let _ = slint::quit_event_loop();
-        }
+        After::Quit => close_window(),
         After::Show(n) => after_shown(n),
     }
 }
@@ -1064,25 +1181,38 @@ fn main() {
     crash::watch();
     shell::init_com();
     let settings = Settings::load();
+    // another window of this Burrow (Ctrl+N): its folders, and where it goes
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let extra = raw.iter().any(|a| a == instance::NEW_WINDOW_ARG);
+    let at = raw.iter().find_map(|a| instance::parse_at(a));
+    // started with Windows (ready in the background): no window until it's asked for
+    let started_hidden = raw.iter().any(|a| a == integration::BACKGROUND_ARG);
     // Win+E (Windows integration) asks for a new tab at the usual place
-    let args: Vec<String> = std::env::args()
-        .skip(1)
+    let args: Vec<String> = raw
+        .into_iter()
+        .filter(|a| a != instance::NEW_WINDOW_ARG && a != integration::BACKGROUND_ARG && !a.starts_with(instance::AT_ARG))
         .map(|a| if a == integration::NEW_TAB_ARG { home_or_setting(&settings) } else { folder::normalize(&a) })
         .filter(|a| !a.is_empty())
         .collect();
     // a Burrow is open already: the folders go to it, as tabs (before any window is made)
-    let one_window = settings.bool("single_instance", true);
+    let one_window = settings.bool("single_instance", true) && !extra;
     if one_window && instance::hand_off(&args) {
         return;
     }
+    let background = !extra && one_window && settings.bool("run_in_background", false);
+    let hidden = started_hidden && background;
     let ui = MainWindow::new().expect("can't create the window");
     let rows = Rc::new(rows::Rows::default());
     ui.set_rows(ModelRc::from(rows.clone()));
 
     // the tabs to open: the folders given on the command line, else last time's tabs (only
     // the showing one is read now; the others when they're first shown)
-    let (paths, current) = if !args.is_empty() {
+    let restorable = |p: &str| !p.is_empty() && !p.starts_with("::");
+    let saved_panes = if args.is_empty() && !extra { panes::saved(settings.value("pane_layout"), restorable) } else { None };
+    let (paths, current) = if !args.is_empty() || extra {
         (args, 0)
+    } else if let Some(sp) = &saved_panes {
+        sp.first.clone()
     } else {
         let saved = settings.strings("session_tabs");
         let cur = settings.int("session_current", 0).max(0) as usize;
@@ -1109,7 +1239,16 @@ fn main() {
     ui.set_icon_size(icon_px as f32);
     shell::set_date_format(&settings.string("date_format"));
     ui.set_sidebar_shown(settings.bool("sidebar_shown", true));
-    restore_window(&settings, &ui);
+    match at {
+        Some([x, y, w, h]) => {
+            if w >= 300 && h >= 200 {
+                ui.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+            }
+            ui.window().set_position(slint::PhysicalPosition::new(x, y));
+        }
+        None if !extra => restore_window(&settings, &ui),
+        None => {}
+    }
     let mut tabs: Vec<Tab> = paths.iter().map(|p| Tab { opening: Some(p.clone()), mode: start_mode, ..Tab::default() }).collect();
     tabs[current] = Tab::default();
     let start = paths[current].clone();
@@ -1157,10 +1296,18 @@ fn main() {
             undos: undo::Undos::default(),
             cut: HashSet::new(),
             places_seen: HashMap::new(),
+            extra,
+            split: panes::Split::None,
+            pane: 0,
+            other: None,
+            background,
         })
     });
 
     with(|s, ui| {
+        if let Some(sp) = saved_panes {
+            panes::restore(s, ui, sp);
+        }
         ui.set_tiles(ModelRc::from(s.grid.tiles.clone()));
         ui.set_list_cols(ModelRc::from(s.cols.clone()));
         columns::attach(s, ui);
@@ -1177,9 +1324,14 @@ fn main() {
         ui.set_pane_shown(s.settings.bool("preview_pane", true));
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
     });
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         shell::init_com();
         integration::repair();
+        // ready in the background: Burrow starts with Windows (put back if it went missing;
+        // taken away only by turning the switch off, never by a Burrow that just has it off)
+        if background && !integration::starts_with_windows() {
+            let _ = integration::set_start_with_windows(true);
+        }
         let (places, drives, cloud) = (shell::places(true), shell::drives(true), shell::cloud_folders(true));
         let server = shell::network_icon();
         let _ = slint::invoke_from_event_loop(move || {
@@ -1329,6 +1481,33 @@ fn main() {
         switch_tab(i);
     });
     ui.on_open_in_tab(|p| new_tab(p.to_string(), false));
+    // split panes: the other pane's tabs and list
+    ui.on_other_tab(|i| {
+        panes::activate(Some(i.max(0) as usize), None);
+    });
+    ui.on_other_close_tab(|i| panes::close_other_tab(i.max(0) as usize));
+    ui.on_other_click(|row| {
+        let name = with(|s, _| panes::row_name(s, row));
+        panes::activate(None, name);
+    });
+    ui.on_other_open(|row| {
+        let name = with(|s, _| panes::row_name(s, row));
+        if panes::activate(None, name) {
+            let c = with(|_, ui| ui.get_current());
+            if c >= 0 {
+                activate(c);
+            }
+        }
+    });
+    ui.on_other_menu(|row, x, y| {
+        let name = with(|s, _| panes::row_name(s, row));
+        let some = name.is_some();
+        if panes::activate(None, name) {
+            let c = with(|_, ui| ui.get_current());
+            menu::context_menu(if some { c } else { -1 }, x, y, false);
+        }
+    });
+    ui.on_tab_menu(menu::tab_menu);
     ui.on_bookmark_move(sidebar::move_bookmark);
     ui.on_eject_drive(drives::eject_clicked);
     ui.on_cancel_cut(files::cancel_cut);
@@ -1337,6 +1516,8 @@ fn main() {
     ui.on_big_area(look::area);
     ui.on_big_zoomed(look::zoomed);
     ui.on_big_cover(look::covered);
+    ui.on_preview_play(look::play);
+    ui.on_preview_area(look::pane_area);
     ui.on_palette_edited(palette::edited);
     ui.on_palette_run(palette::run);
     ui.on_palette_close(palette::close);
@@ -1400,11 +1581,19 @@ fn main() {
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.window().on_close_requested(|| {
-        tools::close_all();
-        with(remember_window);
+        close_window();
         slint::CloseRequestResponse::HideWindow
     });
-    ui.run().expect("the window closed with an error");
+    if background {
+        tray::start(tray_command);
+    }
+    if !hidden {
+        ui.show().expect("can't show the window");
+    } else {
+        files::later(trim_memory);
+    }
+    slint::run_event_loop_until_quit().expect("the window closed with an error");
+    tray::stop();
     with(|s, _| {
         s.watcher = None;
         session_changed(s);

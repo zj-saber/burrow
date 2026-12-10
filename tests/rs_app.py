@@ -1684,6 +1684,183 @@ try:
         p = wait_probe(lambda p: p["tabs"] == f"{sandbox}|{beta}", 2)
         check("...a start with no folder just brings it forward", ended and p.get("tabs") == f"{sandbox}|{beta}", p.get("tabs"))
         k32.TerminateProcess(pa.hProcess, 0); k32.WaitForSingleObject(pa.hProcess, 5000)
+
+        # split panes, another window, ready in the background, media in the preview pane: a
+        # Burrow with settings of its own
+        pa_dir = os.path.join(out, "rs_panes_appdata"); shutil.rmtree(pa_dir, ignore_errors=True); os.makedirs(os.path.join(pa_dir, "Burrow"))
+        pa_settings = os.path.join(pa_dir, "Burrow", "settings.json")
+        json.dump({"session_tabs": [sandbox, alpha], "session_current": 0, "check_updates": False, "preview_pane": False, "new_tab_path": beta},
+                  open(pa_settings, "w"))
+        env7 = dict(env); env7["APPDATA"] = pa_dir                      # (the tests' own registry file, as above)
+        block7 = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in env7.items()) + "\0")
+        def start7(args=""):
+            q = PROCESS_INFORMATION()
+            k32.CreateProcessW(EXE, f'"{EXE}" {args}', None, None, False, 0x400, block7, os.path.dirname(EXE), ctypes.byref(si), ctypes.byref(q))
+            started.append(q)
+            return q
+        def win_of(q, secs=8.0):
+            t0 = time.time()
+            while time.time() - t0 < secs:
+                h = window(desk, q.dwProcessId)
+                if h:
+                    return h
+                time.sleep(0.05)
+            return None
+        def palette_run(h, words, want):
+            for _ in range(3):                                         # (a key lost under load: again)
+                ctrl_shift_key(h, ord("P"))
+                wait_probe(lambda p: p["palette"] == "1")
+                type_text(h, words)
+                p = wait_probe(lambda p: p["palette_items"].split("|")[0] == want)
+                if p.get("palette_items", "").split("|")[0] == want:
+                    key(h, 0x0D)
+                    wait_probe(lambda p: p["palette"] == "0")
+                    return True
+                key(h, 0x1B); wait_probe(lambda p: p["palette"] == "0")
+            return False
+        def saved7():
+            time.sleep(1.2)                                            # (written 0.8 s after a change)
+            return json.load(open(pa_settings, encoding="utf-8"))
+        if os.path.exists(PROBE):
+            os.remove(PROBE)
+        p7 = start7()
+        h7 = win_of(p7)
+        p = wait_probe(lambda p: p["folder"] == sandbox, 8)
+        check("panes: a Burrow of their own opens", h7 is not None and p.get("tabs") == f"{sandbox}|{alpha}", p.get("tabs"))
+        if h7:
+            ctrl_key(h7, 0xDC)                                         # Ctrl+\
+            p = wait_probe(lambda p: p.get("split") == "h" and p["folder"] == sandbox and "beta" in p.get("other_names", "").split("|"), 5)
+            check("Ctrl+\\ splits: the folder again, in a live pane on the right", p.get("split") == "h" and p.get("pane") == "1" and p.get("tabs") == sandbox
+                  and p.get("other_tabs") == f"{sandbox}|{alpha}", f"{p.get('split')} pane {p.get('pane')} tabs {p.get('tabs')} other {p.get('other_tabs')}")
+            check("...the other pane lists its folder", p.get("other_folder") == sandbox and p.get("other_names", "").split("|")[:2] == ["alpha", "beta"], p.get("other_names"))
+            go(h7, beta)
+            p = wait_probe(lambda p: p["folder"] == beta)
+            key(h7, 0x75)                                              # F6
+            p = wait_probe(lambda p: p.get("pane") == "0" and p["folder"] == sandbox)
+            check("F6: the other pane comes alive, with its tabs", p.get("pane") == "0" and p.get("tabs") == f"{sandbox}|{alpha}" and p.get("other_tabs") == beta
+                  and p.get("other_folder") == beta, f"pane {p.get('pane')} tabs {p.get('tabs')} other {p.get('other_tabs')} {p.get('other_folder')}")
+            open(os.path.join(beta, "in beta.txt"), "w").write("b")
+            p = wait_probe(lambda p: "in beta.txt" in p.get("other_names", "").split("|"))
+            check("...and the other pane follows changes in its folder", "in beta.txt" in p.get("other_names", "").split("|"), p.get("other_names"))
+            os.remove(os.path.join(beta, "in beta.txt"))
+            sv = saved7()
+            check("...the panes are kept as the Python app keeps them", sv.get("pane_layout") == {"o": "h", "c": [{"tabs": [sandbox, alpha], "cur": 0}, {"tabs": [beta], "cur": 0}]}
+                  and sv.get("session_tabs") == [sandbox, alpha] and sv.get("split") == "h", f"{sv.get('pane_layout')} {sv.get('session_tabs')}")
+            ctrl_shift_key(h7, 0xDC)                                   # Ctrl+Shift+\
+            p = wait_probe(lambda p: p.get("split") == "v")
+            check("Ctrl+Shift+\\ stacks them", p.get("split") == "v" and p.get("pane") == "0", p.get("split"))
+            time.sleep(0.3); snapshot(h7, os.path.join(out, "rs_app_split.png"))
+            check("Move tab to next pane (palette): it goes there, and that pane comes alive", palette_run(h7, "move tab next pane", "move_tab")
+                  and wait_probe(lambda p: p.get("pane") == "1" and p["tabs"] == f"{beta}|{sandbox}").get("other_tabs") == alpha, f"{probe().get('tabs')} / {probe().get('other_tabs')}")
+            u32.PostMessageW(h7, 0x0010, 0, 0)                         # WM_CLOSE, split
+            check("...closing with the panes open", k32.WaitForSingleObject(p7.hProcess, 5000) == 0)
+            sv = json.load(open(pa_settings, encoding="utf-8"))
+            check("...keeps them", sv.get("pane_layout") == {"o": "v", "c": [{"tabs": [alpha], "cur": 0}, {"tabs": [beta, sandbox], "cur": 1}]}, str(sv.get("pane_layout")))
+        if os.path.exists(PROBE):
+            os.remove(PROBE)
+        p7 = start7()
+        h7 = win_of(p7)
+        p = wait_probe(lambda p: p["folder"] == alpha and p.get("other_folder") == sandbox and p.get("other_names", "") != "", 8)
+        check("the next start restores the panes (the first one live)", p.get("split") == "v" and p.get("tabs") == alpha and p.get("other_tabs") == f"{beta}|{sandbox}"
+              and p.get("other_active") == "1", f"{p.get('split')} {p.get('tabs')} / {p.get('other_tabs')} {p.get('other_active')} {p.get('other_folder')}")
+        if h7:
+            check("Single pane (palette): the tabs come together, in their order on screen", palette_run(h7, "single pane", "unsplit")
+                  and wait_probe(lambda p: p.get("split") == "" and p["tabs"] == f"{alpha}|{beta}|{sandbox}").get("active") == "0", f"{probe().get('tabs')} {probe().get('active')}")
+            sv = saved7()
+            check("...and one pane is kept", sv.get("pane_layout") is None and sv.get("session_tabs") == [alpha, beta, sandbox], f"{sv.get('pane_layout')} {sv.get('session_tabs')}")
+
+            # another window (Ctrl+N): a Burrow of its own, on the new-tab folder, that leaves the
+            # session to this one
+            extra_probe = PROBE + ".extra"
+            if os.path.exists(extra_probe):
+                os.remove(extra_probe)
+            ctrl_key(h7, ord("N"))
+            t0 = time.time(); px = {}
+            while time.time() - t0 < 8:
+                try:
+                    d = dict(l.split("=", 1) for l in open(extra_probe, encoding="utf-8").read().splitlines() if "=" in l)
+                    if d.get("end") == "1" and d.get("folder") == beta:
+                        px = d; break
+                except OSError:
+                    pass
+                time.sleep(0.1)
+            check("Ctrl+N opens another window, on the folder new tabs open", px.get("folder") == beta and px.get("tabs") == beta, str(px.get("tabs")))
+            hx = None
+            hs = []
+            u32.EnumDesktopWindows(desk, ENUMPROC(lambda h, _: hs.append(h) or True), 0)
+            for h in hs:
+                pid = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                if pid.value != p7.dwProcessId and u32.IsWindowVisible(h) and title(h) == "beta — Burrow":
+                    hx, xpid = h, pid.value
+            check("...a window of its own", hx is not None)
+            if hx:
+                k32.OpenProcess.restype = W.HANDLE
+                hp = k32.OpenProcess(0x0001 | 0x00100000, False, xpid)
+                u32.PostMessageW(hx, 0x0010, 0, 0)
+                check("...which closes on its own", hp and k32.WaitForSingleObject(hp, 5000) == 0)
+                if hp:
+                    k32.TerminateProcess(hp, 0); k32.CloseHandle(hp)
+                sv = json.load(open(pa_settings, encoding="utf-8"))
+                check("...leaving this window's session alone", sv.get("session_tabs") == [alpha, beta, sandbox], str(sv.get("session_tabs")))
+
+            # video or music in the preview pane: Play opens Windows' player over the picture
+            import wave
+            song = os.path.join(beta, "tone.wav")
+            with wave.open(song, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\1" * 8000)
+            ctrl_key(h7, 0x09); wait_probe(lambda p: p["active"] == "1")
+            key(h7, 0x50, alt=True)                                    # Alt+P: the preview pane
+            p = wait_probe(lambda p: p["folder"] == beta and "tone.wav" in p["names"].split("|"))
+            select(h7, "tone.wav")
+            p = wait_probe(lambda p: p["preview"] == "tone.wav", 4)
+            if p.get("preview_playable") == "1":
+                check("music shows a Play button in the preview pane", True)
+                palette_run(h7, "play preview pane", "preview_play")
+                p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 10)
+                check("...Play opens Windows' player there (or steps back if it can't here)", p.get("preview_playing") in ("2", "0"), p.get("preview_playing"))
+                key(h7, 0x24)                                          # Home: another item stops it
+                p = wait_probe(lambda p: p["preview_playing"] == "0")
+                check("...another item stops it", p.get("preview_playing") == "0", p.get("preview_playing"))
+            else:
+                print("SKIP no Windows player for .wav here (preview_playable 0)")
+            key(h7, 0x50, alt=True)
+            ctrl_key(h7, 0x09); wait_probe(lambda p: p["active"] == "0")
+            u32.PostMessageW(h7, 0x0010, 0, 0)
+            check("...and closing ends it (not ready in the background)", k32.WaitForSingleObject(p7.hProcess, 5000) == 0)
+            os.remove(song)
+
+        # ready in the background: a tray icon, closing hides, Burrow starts with Windows (here
+        # in the tests' registry file) and later starts bring the window back
+        sv = json.load(open(pa_settings, encoding="utf-8")); sv["run_in_background"] = True
+        json.dump(sv, open(pa_settings, "w"))
+        if os.path.exists(PROBE):
+            os.remove(PROBE)
+        p8 = start7("--background")
+        p = wait_probe(lambda p: p["folder"] != "" and p.get("tray") == "1", 8)
+        check("started with --background: no window, a tray icon", p.get("tray") == "1" and p.get("window_shown") == "0" and window(desk, p8.dwProcessId) is None,
+              f"tray {p.get('tray')} shown {p.get('window_shown')}")
+        p = wait_probe(lambda p: "--background" in p.get("run_at_start", ""), 5)
+        check("...and Burrow starts with Windows", p.get("run_at_start", "").endswith('Burrow.exe" --background'), p.get("run_at_start"))
+        q = start7(f'"{beta}"')
+        k32.WaitForSingleObject(q.hProcess, 5000)
+        p = wait_probe(lambda p: p.get("window_shown") == "1" and p["folder"] == beta, 5)
+        h8 = win_of(p8, 3)
+        check("...a later start's folder shows it, as a tab", h8 is not None and p.get("folder") == beta, f"{p.get('tabs')} shown {p.get('window_shown')}")
+        if h8:
+            u32.PostMessageW(h8, 0x0010, 0, 0)
+            p = wait_probe(lambda p: p.get("window_shown") == "0", 4)
+            time.sleep(0.5)
+            check("...closing the window hides it; Burrow keeps running", p.get("window_shown") == "0" and k32.WaitForSingleObject(p8.hProcess, 0) != 0, p.get("window_shown"))
+            sv = json.load(open(pa_settings, encoding="utf-8"))
+            check("...its tabs saved as it hides", beta in sv.get("session_tabs", []), str(sv.get("session_tabs")))
+            q = start7()
+            k32.WaitForSingleObject(q.hProcess, 5000)
+            p = wait_probe(lambda p: p.get("window_shown") == "1", 5)
+            h8 = win_of(p8, 3)
+            check("...a start with no folder brings it back", h8 is not None and p.get("window_shown") == "1", p.get("window_shown"))
+            if h8:
+                ctrl_key(h8, ord("Q"))                                 # Exit: ends it, tray or not
+                check("...and Exit (Ctrl+Q) ends it", k32.WaitForSingleObject(p8.hProcess, 5000) == 0)
 finally:
     for q in started:
         k32.TerminateProcess(q.hProcess, 0); k32.WaitForSingleObject(q.hProcess, 5000)

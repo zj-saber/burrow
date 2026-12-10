@@ -1,4 +1,4 @@
-# Rust port: parity with the Python app (as of part 8.20, 2026-12-10)
+# Rust port: parity with the Python app (as of part 8.21, 2026-12-10)
 
 What the Python Burrow (0.13.x) does, and where the Rust app stands. Step 9 (Rust becomes
 the stable release) needs every **Before 9** line done; **After 9** lines are the ideas list
@@ -48,14 +48,14 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | PDF preview, zoomable | ✅ | Space: Windows' previewer (Edge's); the pane shows the page's picture |
 | Office previews | ✅ | Space: Windows' previewer when Office is installed, else Burrow reads .docx/.xlsx/.pptx |
 | Outlook mail (.msg) preview | ✅ | Space: Windows' previewer |
-| Video and music playing | 🟡 | Space: Windows Media Player's previewer; the pane shows a still |
+| Video and music playing | ✅ | Space: Windows Media Player's previewer; the pane: Play opens it there (nothing autoplays, as in Python) |
 | Zoomable photo viewer | ✅ | Space: wheel, drag, double-click; made again at up to 4096 px |
 | Bulk rename | ✅ | its own window, made when opened; Ctrl+Z undoes it |
 | Find duplicates | ✅ | its own window; several folders, names to skip; Ctrl+Z brings deletes back |
 | Compare & sync folders | ✅ | its own window; recent pairs, names to skip; Sync asks first. No filter box or right-click menu |
-| Several windows | ❌ | |
-| Split panes | ❌ | |
-| Run in the background (tray) | ❌ | suggested dropped: the Rust app starts in ~60 ms |
+| Several windows | ✅ | Ctrl+N, Open in new window: each its own process; the first window keeps the session |
+| Split panes | ✅ | side by side or stacked, tabs in each, F6, drag onto the other pane; Python's `pane_layout`. Two panes at most (Python: more) |
+| Run in the background (tray) | ✅ | Python's switch (palette): tray icon, closing hides, starts with Windows hidden |
 
 ## After 9: the ideas list, in order
 
@@ -68,7 +68,7 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Folderize (folders for loose files) | ❌ | its own window, loaded when opened |
 | Folder colors (Explorer's), color tags | ❌ | |
 | Sidebar: tags section, custom order, hide sections | 🟡 | cloud/network can be hidden in settings.json |
-| Start with Windows | ❌ | |
+| Start with Windows | ✅ | part of Ready in the background, as in Python |
 | Quick Access mirror, network keep-alive | ❌ | |
 | Window material (Mica/Acrylic), themes, text size, roomy rows | ❌ | polish |
 | Smooth wheel scrolling (glide) | ❌ | polish; Slint scrolls fine |

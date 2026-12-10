@@ -84,3 +84,30 @@ pub fn listen(arrived: fn(Vec<String>)) {
         }
     });
 }
+
+/// Another window (Ctrl+N, "Open in new window"): a Burrow started with this neither hands
+/// its folders over nor listens for later starts, and leaves the session (tabs, panes,
+/// window place) to the first window, as the Python app's extra windows do.
+pub const NEW_WINDOW_ARG: &str = "--new-window";
+/// ...where it goes: `--at=x,y,width,height` (physical px), a little below and right of the
+/// window it was opened from.
+pub const AT_ARG: &str = "--at=";
+
+/// Starts another window showing `paths` (each a tab).
+pub fn open_window(paths: &[String], at: Option<[i32; 4]>) -> std::io::Result<()> {
+    let mut c = std::process::Command::new(std::env::current_exe()?);
+    c.arg(NEW_WINDOW_ARG);
+    if let Some([x, y, w, h]) = at {
+        c.arg(format!("{AT_ARG}{x},{y},{w},{h}"));
+    }
+    c.args(paths);
+    // the new window may come to the front (it's ours, started by the window in front)
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY) };
+    c.spawn().map(|_| ())
+}
+
+/// `--at=` read back: x, y, width, height.
+pub fn parse_at(arg: &str) -> Option<[i32; 4]> {
+    let v: Vec<i32> = arg.strip_prefix(AT_ARG)?.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+    <[i32; 4]>::try_from(v).ok()
+}
