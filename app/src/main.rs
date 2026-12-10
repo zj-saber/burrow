@@ -1004,9 +1004,10 @@ fn close_window() {
 /// Hidden in the tray: the memory Windows lent it goes back (it comes back as it's used).
 fn trim_memory() {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-    with(|s, _| {
+    with(|s, ui| {
         s.images.clear();
         s.places_seen.clear();
+        probe(s, ui); // (hidden now)
     });
     unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
