@@ -86,7 +86,7 @@ pub(crate) fn color_targets(s: &State) -> Vec<String> {
 pub(crate) fn color_items(s: &State) -> Vec<MenuItem> {
     let folders = color_targets(s);
     let current = match folders.as_slice() {
-        [one] => crate::foldercolor::color_of(one, crate::foldercolor::attrs(one)),
+        [one] => crate::foldercolor::color_now(one),
         _ => None,
     };
     let mut v: Vec<MenuItem> = crate::folderpaint::COLORS

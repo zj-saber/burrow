@@ -4,7 +4,9 @@
 //! the folder Read-only (Windows reads desktop.ini only then), and Explorer told. "Default"
 //! puts back the folder's own icon (Downloads, Music…), remembered when it was first colored.
 //! The list shows the color too: a folder with the Read-only or System mark has its
-//! desktop.ini looked at once (remembered until a color is changed).
+//! desktop.ini looked at once, on a thread of its own (never while the list is drawn; a slow
+//! disk or a cloud folder can't hold the window up), and the rows are drawn again if any
+//! has a color. What was read is remembered until F5 or a color is changed.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -37,6 +39,8 @@ fn icon_path(i: usize) -> std::io::Result<PathBuf> {
 
 thread_local! {
     static KNOWN: RefCell<HashMap<String, Option<usize>>> = RefCell::new(HashMap::new());
+    /// folders whose desktop.ini is still to be read (by `read_later`)
+    static ASK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PICTURES: RefCell<HashMap<(usize, u32), Image>> = RefCell::new(HashMap::new());
 }
 
@@ -47,16 +51,48 @@ fn read_ini(folder: &str) -> Option<String> {
 /// The color Burrow (or the Python app) gave a folder; `attrs` are its attribute bits from
 /// the listing (only Read-only or System folders can have one, so others cost nothing).
 pub fn color_of(folder: &str, attrs: u32) -> Option<usize> {
-    if attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM) == 0 || folder.starts_with(r"\\") {
+    // offline or only in the cloud (OneDrive…): reading would fetch it; leave it be
+    const CLOUD: u32 = 0x1000 | 0x40000 | 0x400000;
+    if attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM) == 0 || attrs & CLOUD != 0 || folder.starts_with(r"\\") {
         return None;
     }
     let key = folder.to_lowercase();
     if let Some(c) = KNOWN.with_borrow(|k| k.get(&key).copied()) {
         return c;
     }
-    let c = read_ini(folder).and_then(|t| paint::color_in(&t, &icon_dir().to_string_lossy()));
-    KNOWN.with_borrow_mut(|k| k.insert(key, c));
-    c
+    KNOWN.with_borrow_mut(|k| k.insert(key, None)); // asked once; the answer comes later
+    let first = ASK.with_borrow_mut(|a| {
+        a.push(folder.to_string());
+        a.len() == 1
+    });
+    if first {
+        slint::Timer::single_shot(std::time::Duration::ZERO, read_later);
+    }
+    None
+}
+
+/// The folders asked about are read on a thread; if any has a color, the rows are drawn again.
+fn read_later() {
+    let folders = ASK.with_borrow_mut(std::mem::take);
+    if folders.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let ours = icon_dir().to_string_lossy().into_owned();
+        let found: Vec<(String, usize)> = folders.into_iter().filter_map(|f| read_ini(&f).and_then(|t| paint::color_in(&t, &ours)).map(|c| (f.to_lowercase(), c))).collect();
+        if found.is_empty() {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            KNOWN.with_borrow_mut(|k| k.extend(found.into_iter().map(|(f, c)| (f, Some(c)))));
+            crate::with(|s, ui| crate::redraw_rows(s, ui));
+        });
+    });
+}
+
+/// The color right now, read at once (the menu's tick for one folder).
+pub fn color_now(folder: &str) -> Option<usize> {
+    read_ini(folder).and_then(|t| paint::color_in(&t, &icon_dir().to_string_lossy()))
 }
 
 /// The colored folder for the list, at `size`.
@@ -158,7 +194,8 @@ pub fn set_color(folder: &str, color: Option<usize>) -> Result<(), String> {
         std::fs::remove_file(&ini).map_err(fail)?;
     }
     notify(folder);
-    KNOWN.with_borrow_mut(|k| k.remove(&folder.to_lowercase()));
+    let c = color.filter(|_| paint::has_content(&text));
+    KNOWN.with_borrow_mut(|k| k.insert(folder.to_lowercase(), c));
     Ok(())
 }
 
