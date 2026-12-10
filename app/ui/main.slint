@@ -911,13 +911,30 @@ component PreviewCard inherits VerticalLayout {
             width: 28px;
             border-radius: 5px;
             background: pause-touch.has-hover ? Theme.hover : transparent;
-            Text {
-                text: root.paused ? "\u{E102}" : "\u{E103}";   // Play, Pause (solid)
-                font-family: Theme.icons;
-                font-size: 12px * Theme.text-scale;
-                color: Theme.text;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            // drawn, not a font symbol: solid on Windows 10 and 11 alike
+            if root.paused: Path {
+                x: (parent.width - 10px) / 2;
+                y: (parent.height - 12px) / 2;
+                width: 10px;
+                height: 12px;
+                viewbox-width: 10;
+                viewbox-height: 12;
+                fill: Theme.text;
+                commands: "M 0 0 L 10 6 L 0 12 Z";
+            }
+            if !root.paused: Rectangle {
+                x: (parent.width - 10px) / 2;
+                y: (parent.height - 12px) / 2;
+                width: 3.5px;
+                height: 12px;
+                background: Theme.text;
+            }
+            if !root.paused: Rectangle {
+                x: (parent.width - 10px) / 2 + 6.5px;
+                y: (parent.height - 12px) / 2;
+                width: 3.5px;
+                height: 12px;
+                background: Theme.text;
             }
             pause-touch := TouchArea { clicked => { root.toggle(); } }
         }
