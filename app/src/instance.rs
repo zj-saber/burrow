@@ -22,7 +22,8 @@ fn pipe_name() -> String {
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
-    format!(r"\\.\pipe\burrow-rs-{h:016x}")
+    // Burrow Lite is an instance of its own (a start of it never opens in a full Burrow)
+    format!(r"\\.\pipe\burrow-rs-{}{h:016x}", if crate::LITE { "lite-" } else { "" })
 }
 
 /// If a Burrow is open, our folders go to it: true means this one should end now.

@@ -55,7 +55,7 @@ fn read_ini(folder: &str) -> Option<String> {
 pub fn color_of(folder: &str, attrs: u32) -> Option<usize> {
     // offline or only in the cloud (OneDrive…): reading would fetch it; leave it be
     const CLOUD: u32 = 0x1000 | 0x40000 | 0x400000;
-    if attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM) == 0 || attrs & CLOUD != 0 || folder.starts_with(r"\\") {
+    if crate::LITE || attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM) == 0 || attrs & CLOUD != 0 || folder.starts_with(r"\\") {
         return None;
     }
     let key = folder.to_lowercase();

@@ -63,7 +63,15 @@ slint::include_modules!();
 /// How long a folder may take before the list says "Loading…" (quick folders never flicker).
 const LOADING_AFTER: Duration = Duration::from_millis(200);
 /// Changes in the open folder are gathered for this long, then it's read once.
-const REFRESH_EVERY: Duration = Duration::from_millis(250);
+const REFRESH_EVERY: Duration = Duration::from_millis(if LITE { 1000 } else { 250 });
+
+/// Burrow Lite (build.ps1 lite): drawn by the GPU (OpenGL, the CPU renderer if that fails), no
+/// shadows or row hover, no folder sizes from Everything, folder colors, Cloud or Network in
+/// the sidebar or update check at start, the folder watched at most once a second, and the
+/// preview pane off, standard spacing and 100% text at start. It shares the settings file
+/// (what it leaves out isn't written there) but not the instance (its own pipe), and never
+/// touches the start-with-Windows entry.
+pub const LITE: bool = cfg!(feature = "lite");
 /// How long a message stays in the status bar before the counts come back.
 const MESSAGE_FOR: Duration = Duration::from_secs(6);
 /// Opening more files than this at once needs a smaller selection (as Explorer asks).
@@ -351,7 +359,7 @@ fn loaded(generation: u64, result: Loaded) {
                 s.entries = entries;
                 sidebar::visited(s, ui);
                 layout::adopt(s, &p.path);
-                if s.settings.bool("everything_sizes", true) {
+                if s.settings.bool("everything_sizes", true) && !LITE {
                     dirsizes::request(p.path.clone());
                 }
                 sidebar::drive_space(ui, &p.path, space);
@@ -1074,9 +1082,11 @@ fn background_changed(s: &mut State, on: bool) {
         tray::stop();
     }
     let on = s.background;
-    std::thread::spawn(move || {
-        let _ = integration::set_start_with_windows(on);
-    });
+    if !LITE {
+        std::thread::spawn(move || {
+            let _ = integration::set_start_with_windows(on);
+        });
+    }
 }
 
 /// Opens a tab after the showing one: shown at once, or left behind it (read when it shows).
@@ -1205,8 +1215,16 @@ fn is_filter_text(text: &str, filter_empty: bool) -> bool {
     !c.is_control() && !special && !(c == ' ' && filter_empty)
 }
 
+/// Burrow Lite draws with the GPU (OpenGL); where that can't start, with the CPU as always.
+fn pick_renderer() {
+    if LITE && slint::BackendSelector::new().renderer_name("femtovg".into()).select().is_err() {
+        let _ = slint::BackendSelector::new().renderer_name("software".into()).select();
+    }
+}
+
 fn main() {
     crash::watch();
+    pick_renderer();
     shell::init_com();
     let settings = Settings::load();
     // another window of this Burrow (Ctrl+N): its folders, and where it goes
@@ -1351,7 +1369,7 @@ fn main() {
         sidebar::show_bookmarks(s, ui);
         sidebar::show_folded(s, ui);
         update::start(s);
-        ui.set_pane_shown(s.settings.bool("preview_pane", true));
+        ui.set_pane_shown(s.settings.bool("preview_pane", true) && !LITE);
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
         palette::apply_theme(s, ui);
     });
@@ -1360,10 +1378,11 @@ fn main() {
         integration::repair();
         // ready in the background: Burrow starts with Windows (put back if it went missing;
         // taken away only by turning the switch off, never by a Burrow that just has it off)
-        if background && !integration::starts_with_windows() {
+        if background && !LITE && !integration::starts_with_windows() {
             let _ = integration::set_start_with_windows(true);
         }
-        let (places, drives, cloud) = (shell::places(true), shell::drives(true), shell::cloud_folders(true));
+        let (places, drives) = (shell::places(true), shell::drives(true));
+        let cloud = if LITE { vec![] } else { shell::cloud_folders(true) };
         let server = shell::network_icon();
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {

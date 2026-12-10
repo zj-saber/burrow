@@ -278,6 +278,10 @@ mod tests {
     }
 }
 
+thread_local! {
+    static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The color theme ("palette"), text size and spacing settings, put on the window; and the
 /// title bar dark or light to go with them.
 pub fn apply_theme(s: &State, ui: &MainWindow) {
@@ -295,8 +299,13 @@ pub fn apply_theme(s: &State, ui: &MainWindow) {
         select_inactive set_l_select_inactive set_d_select_inactive, hover set_l_hover set_d_hover, seltext set_l_seltext set_d_seltext);
     g.set_font(t.font.unwrap_or("Segoe UI Variable Text").into());
     let pct = s.settings.value("text_size").and_then(|v| v.as_i64()).unwrap_or(100).clamp(80, 200);
-    g.set_text_scale(pct as f32 / 100.0);
-    g.set_roomy(s.settings.string("spacing") == "roomy");
+    // Burrow Lite: standard text and spacing at start; picked here, they still apply
+    let lite_start = crate::LITE && !STARTED.get();
+    STARTED.set(true);
+    g.set_text_scale(if lite_start { 1.0 } else { pct as f32 / 100.0 });
+    g.set_roomy(!lite_start && s.settings.string("spacing") == "roomy");
+    g.set_shadows(!crate::LITE);
+    g.set_row_hover(!crate::LITE);
     // (the Theme setting's light or dark reaches the window a moment later)
     slint::Timer::single_shot(std::time::Duration::from_millis(60), || with(|_, ui| dark_title(ui, ui.global::<crate::Theme>().get_dark())));
 }

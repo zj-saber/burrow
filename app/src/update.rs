@@ -141,7 +141,7 @@ fn clean() {
 /// At the start: tidies up after an update, then (if `check_updates` is on) looks for a newer
 /// nightly after a few seconds.
 pub fn start(s: &State) {
-    let look = s.settings.bool("check_updates", true);
+    let look = s.settings.bool("check_updates", true) && !crate::LITE;
     std::thread::spawn(move || {
         clean();
         crate::handoff::tidy();

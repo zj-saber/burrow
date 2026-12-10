@@ -163,7 +163,7 @@ pub fn set_cloud(s: &mut State, ui: &MainWindow, cloud: Vec<Place>) {
 }
 
 pub fn show_cloud(s: &State, ui: &MainWindow) {
-    let on = s.settings.bool("sidebar_cloud", true);
+    let on = s.settings.bool("sidebar_cloud", true) && !crate::LITE;
     ui.set_cloud(model(if on { s.sidebar.cloud.clone() } else { vec![] }));
 }
 
@@ -174,7 +174,7 @@ pub fn drive_label(ui: &MainWindow, root: &str) -> Option<String> {
 }
 
 pub fn show_network(s: &State, ui: &MainWindow) {
-    if !s.settings.bool("sidebar_network", true) {
+    if !s.settings.bool("sidebar_network", true) || crate::LITE {
         ui.set_network(model(vec![]));
         return;
     }

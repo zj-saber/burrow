@@ -70,7 +70,7 @@ fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
         v.push(item("compress", "Add to archive…", ""));
     }
     // folders on this PC can be colored (Explorer shows it too)
-    if sel.iter().any(|(p, d)| *d && !p.starts_with(r"\\") && p.len() > 3) {
+    if !crate::LITE && sel.iter().any(|(p, d)| *d && !p.starts_with(r"\\") && p.len() > 3) {
         v.extend([sep(), sub("folder_color", "Folder color")]);
     }
     v.extend([sep(), item("explorer", "Show in Explorer", ""), item("properties", "Properties", "Alt+Enter")]);
