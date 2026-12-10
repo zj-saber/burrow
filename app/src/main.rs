@@ -1033,6 +1033,7 @@ fn tray_command(c: tray::Command) {
 fn show_window(ui: &MainWindow) {
     let _ = ui.show();
     menu::bring_forward(ui);
+    files::later(|| with(|s, ui| probe(s, ui))); // (shown now)
 }
 
 /// The background switch, from the palette: the tray icon and starting with Windows follow.
