@@ -92,8 +92,8 @@ fn entries(s: &State, ui: &MainWindow) -> Vec<MenuItem> {
         v.push(setting(format!("pick:date_format:{i}"), format!("Settings: Dates like {example}"), date == *f || (date.is_empty() && i == 0)));
     }
     let new_tab = s.settings.string("new_tab_path");
-    let home = new_tab.is_empty() || new_tab.starts_with("::");
-    v.push(setting("newtab:home".into(), "Settings: New tabs open Home".into(), home));
+    let home = new_tab.is_empty() || (new_tab.starts_with("::") && !crate::home::is_home(&new_tab));
+    v.push(setting("newtab:home".into(), "Settings: New tabs open your user folder".into(), home));
     if !s.folder.is_empty() {
         let here = crate::folder::display_name(&s.folder);
         v.push(setting("newtab:here".into(), format!("Settings: New tabs open {here} (this folder)"), !home && new_tab.eq_ignore_ascii_case(&s.folder)));
@@ -146,12 +146,12 @@ pub fn pick(id: &str) {
             }
             ["newtab", "home"] => {
                 s.settings.set("new_tab_path", "");
-                "New tabs open Home".to_string()
+                "New tabs open your user folder".to_string()
             }
             ["newtab", "here"] => {
                 let f = s.folder.clone();
                 s.settings.set("new_tab_path", f.as_str());
-                format!("New tabs open {}", crate::folder::display_name(&f))
+                format!("New tabs open {}", crate::folder::display_name(&f)) // ("Home": the Home page)
             }
             _ => return,
         };
@@ -359,13 +359,14 @@ pub fn settings_rows(s: &State) -> Vec<crate::SettingRow> {
     let at = DATE_FORMATS.iter().position(|f| *f == date).unwrap_or(0);
     v.push(row(1, "date_format", "Dates", DATE_FORMATS.iter().map(|f| crate::shell::local_time_as(now, f)).collect(), at, false));
     let new_tab = s.settings.string("new_tab_path");
-    let home = new_tab.is_empty() || new_tab.starts_with("::");
-    let mut tabs = vec!["Home".to_string()];
+    let home = new_tab.is_empty() || (new_tab.starts_with("::") && !crate::home::is_home(&new_tab));
+    let mut tabs = vec!["Your user folder".to_string()];
+    let named = |p: &str| if crate::home::is_home(p) { "Home (your drives)".to_string() } else { format!("The folder {}", crate::folder::display_name(p)) };
     if !home {
-        tabs.push(format!("The folder {}", crate::folder::display_name(&new_tab)));
+        tabs.push(named(&new_tab));
     }
     if !s.folder.is_empty() && (home || !new_tab.eq_ignore_ascii_case(&s.folder)) {
-        tabs.push(format!("This folder ({})", crate::folder::display_name(&s.folder)));
+        tabs.push(if crate::home::is_home(&s.folder) { "Home (your drives)".to_string() } else { format!("This folder ({})", crate::folder::display_name(&s.folder)) });
     }
     v.push(row(1, "new_tab", "New tabs open", tabs, (!home) as usize, false));
     v.push(row(0, "", "Behavior", vec![], 0, false));

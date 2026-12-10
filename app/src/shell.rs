@@ -188,9 +188,6 @@ impl IconSize {
 
 /// A kind's icon from the system image list (32, 48 or 256 px).
 fn list_icon(probe: &str, attrs: u32, size: IconSize) -> Option<RawIcon> {
-    const IID_IMAGE_LIST: GUID = GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
-    type GetIcon = unsafe extern "system" fn(*mut core::ffi::c_void, i32, u32, *mut HICON) -> i32;
-    type Release = unsafe extern "system" fn(*mut core::ffi::c_void) -> u32;
     let which = match size {
         IconSize::Small => 1,
         IconSize::Large => 0,
@@ -198,6 +195,14 @@ fn list_icon(probe: &str, attrs: u32, size: IconSize) -> Option<RawIcon> {
         IconSize::Jumbo => 4,
     };
     let index = file_info(probe, attrs, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES)?.iIcon;
+    icon_at(index, which)
+}
+
+/// Icon `index` of the system image list `which` (0 large, 1 small, 2 extra large, 4 jumbo).
+fn icon_at(index: i32, which: i32) -> Option<RawIcon> {
+    const IID_IMAGE_LIST: GUID = GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
+    type GetIcon = unsafe extern "system" fn(*mut core::ffi::c_void, i32, u32, *mut HICON) -> i32;
+    type Release = unsafe extern "system" fn(*mut core::ffi::c_void) -> u32;
     let mut list: *mut core::ffi::c_void = null_mut();
     unsafe {
         if SHGetImageList(which, &IID_IMAGE_LIST, &mut list) != 0 || list.is_null() {
@@ -308,6 +313,40 @@ fn path_icon(path: &str) -> Option<RawIcon> {
     file_info(path, 0, SHGFI_ICON | SHGFI_SMALLICON).and_then(|i| raw_icon(i.hIcon))
 }
 
+/// The Home page's icons (48 px): a drive's own (local drives: they're asked, so for a thread),
+/// or the stock one for its kind (network and DVD drives, which can take long to answer).
+pub fn drive_big_icon(root: &str) -> Option<RawIcon> {
+    let kind = drive_type(root);
+    if kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE {
+        if let Some(i) = file_info(root, 0, SHGFI_SYSICONINDEX).and_then(|i| icon_at(i.iIcon, 2)) {
+            return Some(i);
+        }
+    }
+    let id = match kind {
+        DRIVE_REMOVABLE => SIID_DRIVEREMOVE,
+        DRIVE_REMOTE => SIID_DRIVENET,
+        DRIVE_CDROM => SIID_DRIVECD,
+        DRIVE_RAMDISK => SIID_DRIVERAM,
+        _ => SIID_DRIVEFIXED,
+    };
+    let mut info: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+    if unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX, &mut info) } != 0 {
+        return None;
+    }
+    icon_at(info.iSysImageIndex, 2)
+}
+
+/// A folder's own icon, 48 px (it touches the disk: for a thread).
+pub fn folder_big_icon(path: &str) -> Option<RawIcon> {
+    file_info(path, 0, SHGFI_SYSICONINDEX).and_then(|i| icon_at(i.iIcon, 2))
+}
+
+/// The sidebar's Home: Windows' "This PC" computer.
+pub fn home_icon() -> Option<RawIcon> {
+    stock_icon(SIID_DESKTOPPC)
+}
+
 fn stock_icon(id: SHSTOCKICONID) -> Option<RawIcon> {
     let mut info: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
@@ -363,7 +402,9 @@ pub fn places(full: bool) -> Vec<Place> {
         .iter()
         .filter_map(|(label, id)| known_folder(id).map(|path| (label, path)))
         .filter(|(_, path)| !full || std::path::Path::new(path).is_dir())
-        .map(|(label, path)| Place { label: label.to_string(), icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false })
+        // your user folder by its name ("Home" is the Home page now, as in Explorer)
+        .map(|(label, path)| (if *label == "Home" { crate::folder::display_name(&path) } else { label.to_string() }, path))
+        .map(|(label, path)| Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false })
         .collect()
 }
 

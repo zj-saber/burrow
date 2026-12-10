@@ -132,7 +132,7 @@ fn background_items(s: &State) -> Vec<MenuItem> {
 /// (`keyboard`: the selection stays as it is, and the first entry has the focus).
 pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
     let shown = with(|s, ui| {
-        if ui.get_dialog_shown() || s.folder.is_empty() {
+        if ui.get_dialog_shown() || s.folder.is_empty() || crate::home::is_virtual(&s.folder) {
             return false;
         }
         if !keyboard {
@@ -318,7 +318,7 @@ pub fn chosen(id: SharedString) {
         "copy" => files::clip(false),
         "copy_path" => with(|s, ui| {
             let mut paths: Vec<String> = selected(s).into_iter().map(|(p, _)| p).collect();
-            if paths.is_empty() && !s.folder.is_empty() {
+            if paths.is_empty() && !s.folder.is_empty() && !crate::home::is_virtual(&s.folder) {
                 paths.push(s.folder.clone());
             }
             if !paths.is_empty() {
@@ -336,7 +336,7 @@ pub fn chosen(id: SharedString) {
             let (first, folder) = with(|s, _| (selected(s).into_iter().next(), s.folder.clone()));
             match first {
                 Some((p, _)) => shell::show_in_explorer(&p, true),
-                None if !folder.is_empty() => shell::show_in_explorer(&folder, false),
+                None if !folder.is_empty() && !crate::home::is_virtual(&folder) => shell::show_in_explorer(&folder, false),
                 None => {}
             }
         }
@@ -356,7 +356,7 @@ pub fn chosen(id: SharedString) {
         }),
         "properties" => {
             let target = with(|s, _| selected(s).into_iter().next().map(|(p, _)| p).unwrap_or_else(|| s.folder.clone()));
-            if !target.is_empty() {
+            if !target.is_empty() && !crate::home::is_virtual(&target) {
                 shell::properties(&target);
             }
         }
@@ -379,7 +379,7 @@ pub fn chosen(id: SharedString) {
         "view_columns" => crate::grid::set_mode(crate::grid::Mode::Columns),
         "terminal" => {
             let folder = with(|s, _| s.folder.clone());
-            if !folder.is_empty() {
+            if !folder.is_empty() && !crate::home::is_virtual(&folder) {
                 shell::open_terminal(&folder);
             }
         }
@@ -402,7 +402,7 @@ pub fn chosen(id: SharedString) {
             s.sel.invert();
             sync_selection(s, ui);
         }),
-        "home" => request(shell::home(), Keep::default(), true, Undo::None, false),
+        "home" => request(crate::home::HOME.into(), Keep::default(), true, Undo::None, false), // the Home page (as Explorer)
         "sort_0" | "sort_1" | "sort_2" | "sort_3" => crate::layout::sort(Some(Column::from_index(id[5..].parse().unwrap_or(0))), None),
         "sort_asc" => crate::layout::sort(None, Some(true)),
         "sort_desc" => crate::layout::sort(None, Some(false)),
@@ -594,7 +594,7 @@ fn drop_at(s: &State, ui: &MainWindow, paths: &[String], x: f32, y: f32, keys: u
         return None;
     }
     let row = ui.invoke_drop_row_at(x, y);
-    let (row, target, other) = if row >= -1 && !s.folder.is_empty() && !ui.get_loading() {
+    let (row, target, other) = if row >= -1 && !s.folder.is_empty() && !crate::home::is_virtual(&s.folder) && !ui.get_loading() {
         let target = match s.view.get(row.max(0) as usize) {
             Some(&i) if row >= 0 => s.entries[i].path(&s.folder),
             _ => s.folder.clone(),

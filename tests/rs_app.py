@@ -1032,14 +1032,14 @@ try:
         ctrl_key(hwnd, 0x42)
         p = wait_probe(lambda p: p["bookmarks"] == f"{here}|alpha")
         k = scale(hwnd)
-        drag(hwnd, int(60 * k), int(81 * k), int(60 * k), int(38 * k))    # the second above the first
+        drag(hwnd, int(60 * k), int(121 * k), int(60 * k), int(78 * k))   # the second above the first (under Home)
         p = wait_probe(lambda p: p["bookmarks"] == f"alpha|{here}")
         check("a bookmark dragged above another goes there", p.get("bookmarks") == f"alpha|{here}" and p.get("folder") == alpha_dir,
               f"{p.get('bookmarks')} in {p.get('folder')}")
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_sidebar.png"))
 
         # a click on a sidebar heading folds its section away (remembered, as in the Python app)
-        click(hwnd, int(60 * k), int(16 * k))                          # BOOKMARKS
+        click(hwnd, int(60 * k), int(56 * k))                          # BOOKMARKS
         p = wait_probe(lambda p: p.get("folded") == "bookmarks")
         check("a click on a sidebar heading folds that section", p.get("folded") == "bookmarks", p.get("folded"))
         time.sleep(0.6)
@@ -1050,11 +1050,37 @@ try:
             time.sleep(0.1)
         check("...remembered in the settings the Python app reads", sv.get("sidebar_collapsed") == ["bookmarks"], str(sv.get("sidebar_collapsed")))
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_sidebar_folded.png"))
-        click(hwnd, int(60 * k), int(16 * k))
+        click(hwnd, int(60 * k), int(56 * k))
         p = wait_probe(lambda p: p.get("folded") == "")
         check("...and another click brings it back", p.get("folded") == "", p.get("folded"))
         ctrl_key(hwnd, 0x42)                                           # only the sandbox's again
         wait_probe(lambda p: p["bookmarks"] == here)
+
+        # Home (the sidebar's first entry): your folders, and your drives with their space
+        click(hwnd, int(60 * k), int(22 * k))
+        p = wait_probe(lambda p: p.get("folder") == "::drives" and p.get("home_drives", "") != "", 6.0)
+        check("Home in the sidebar opens the Home page", p.get("folder") == "::drives" and p.get("home_shown") == "1", f"{p.get('folder')} {p.get('home_shown')}")
+        check("...titled Home", wait_title(hwnd, "Home — Burrow"), repr(title(hwnd)))
+        drives = p.get("home_drives", "").split("|")
+        sysd = os.environ.get("SystemDrive", "C:") + "\\"
+        mine = [d for d in drives if d.upper().startswith(sysd.upper() + ":")]
+        check("...lists the system drive with how full it is and its free space",
+              len(mine) == 1 and mine[0].split(":")[2] != "-" and " free of " in mine[0], p.get("home_drives"))
+        check("...and your folders (Documents, Downloads…)", "Documents" in p.get("home_folders", "").split("|"), p.get("home_folders"))
+        check("...in the address bar by name", p.get("address") == "Home", p.get("address"))
+        check("...with the drive count below", p.get("status", "").endswith("drive") or p.get("status", "").endswith("drives"), p.get("status"))
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_home.png"))
+        go(hwnd, sysd)
+        wait_probe(lambda p: p["folder"].upper() == sysd.upper())
+        key(hwnd, 0x08)                                                # Backspace: up from a drive
+        p = wait_probe(lambda p: p["folder"] == "::drives")
+        check("up from a drive goes Home", p.get("folder") == "::drives", p.get("folder"))
+        key(hwnd, 0x0D)                                                # Enter: nothing to open, nothing breaks
+        go(hwnd, "This PC")
+        p = wait_probe(lambda p: p["folder"] == "::drives")
+        check("typing This PC goes Home too", p.get("folder") == "::drives", p.get("folder"))
+        go(hwnd, sandbox)
+        wait_probe(lambda p: p["folder"] == sandbox)
 
         # a folder seen before shows as it was left
         key(hwnd, 0x08)

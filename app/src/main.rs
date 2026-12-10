@@ -23,6 +23,7 @@ mod foldercolor;
 mod folderpaint;
 mod grid;
 mod handoff;
+mod home;
 mod instance;
 mod integration;
 mod look;
@@ -134,6 +135,7 @@ enum Shown {
 
 enum Loaded {
     Folder(Vec<Entry>, Option<(u64, u64)>),
+    Home(home::Data),
     File,
     Missing,
     Error(String),
@@ -220,6 +222,9 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
 /// Reads a folder (on a background thread). Type names, icons and name widths are worked out
 /// here too, so the window thread only copies what it's given.
 fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
+    if path == home::HOME {
+        return Loaded::Home(home::read());
+    }
     // a computer on the network (\\name): its shared folders
     if folder::is_server(path) {
         return match shell::shares(path) {
@@ -272,11 +277,12 @@ fn prepare(entries: &mut [Entry]) {
 
 /// Asks for a folder; the answer arrives in `loaded`.
 fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
+    let path = if home::is_home(&path) { home::HOME.to_string() } else { path };
     let (generation, hidden, how) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;
         if !refresh {
-            ui.set_address(path.as_str().into());
+            ui.set_address(address_of(&path).into());
             let name = folder::display_name(&path);
             s.loading_timer.start(TimerMode::SingleShot, LOADING_AFTER, move || {
                 with(|s, ui| {
@@ -317,7 +323,15 @@ fn loaded(generation: u64, result: Loaded) {
         let Some(p) = s.pending.take() else { return Next::Nothing };
         s.loading_timer.stop();
         ui.set_loading(false);
+        let result = match result {
+            Loaded::Home(data) => {
+                home::show(ui, data);
+                Loaded::Folder(vec![], None)
+            }
+            r => r,
+        };
         match result {
+            Loaded::Home(_) => unreachable!(),
             Loaded::Folder(mut entries, space) => {
                 let new_folder = !s.folder.eq_ignore_ascii_case(&p.path);
                 if p.refresh && !new_folder && s.find.searched {
@@ -359,7 +373,7 @@ fn loaded(generation: u64, result: Loaded) {
                 s.entries = entries;
                 sidebar::visited(s, ui);
                 layout::adopt(s, &p.path);
-                if s.settings.bool("everything_sizes", true) && !LITE {
+                if s.settings.bool("everything_sizes", true) && !LITE && !home::is_virtual(&p.path) {
                     dirsizes::request(p.path.clone());
                 }
                 sidebar::drive_space(ui, &p.path, space);
@@ -394,7 +408,7 @@ fn loaded(generation: u64, result: Loaded) {
             }
             Loaded::File if !p.refresh => {
                 if !ui.get_address_focused() {
-                    ui.set_address(s.folder.as_str().into());
+                    ui.set_address(address_of(&s.folder).into());
                 }
                 probe(s, ui);
                 match folder::parent(&p.path) {
@@ -440,7 +454,7 @@ fn loaded(generation: u64, result: Loaded) {
 fn watch(s: &mut State) {
     if s.watcher.as_ref().map(|(w, _)| !w.eq_ignore_ascii_case(&s.folder)).unwrap_or(true) {
         s.watcher = None; // stop watching the old folder first
-        if !s.folder.is_empty() {
+        if !s.folder.is_empty() && !home::is_virtual(&s.folder) {
             let w = watch::Watcher::new(&s.folder, || {
                 let _ = slint::invoke_from_event_loop(changed);
             });
@@ -454,11 +468,16 @@ fn show_chrome(s: &mut State, ui: &MainWindow) {
     chrome::set_crumbs(s, ui);
     let path = s.folder.as_str();
     ui.set_folder(path.into());
-    ui.set_address(path.into());
+    ui.set_address(address_of(path).into());
     ui.set_window_title(if path.is_empty() { "Burrow".into() } else { format!("{} — Burrow", folder::display_name(path)).into() });
     ui.set_can_back(s.history.can_back());
     ui.set_can_forward(s.history.can_forward());
-    ui.set_can_up(folder::parent(path).is_some());
+    ui.set_can_up(home::up_of(path).is_some());
+}
+
+/// What the address bar says for a place: its path (Home by name).
+fn address_of(path: &str) -> String {
+    if home::is_virtual(path) { folder::display_name(path) } else { path.to_string() }
 }
 
 fn open_file(path: &str) {
@@ -481,7 +500,7 @@ fn fail(s: &mut State, ui: &MainWindow, undo: Undo, path: &str, msg: String) {
     ui.set_can_back(s.history.can_back());
     ui.set_can_forward(s.history.can_forward());
     if !ui.get_address_focused() {
-        ui.set_address(s.folder.as_str().into()); // (never under the user's typing)
+        ui.set_address(address_of(&s.folder).into()); // (never under the user's typing)
     }
     message(s, ui, msg);
     probe(s, ui);
@@ -659,6 +678,8 @@ fn update_status(s: &mut State, ui: &MainWindow) {
     let mut parts = vec![];
     if let Some(t) = find::status(s) {
         parts.push(t);
+    } else if s.folder == home::HOME {
+        parts.push(home::status(ui));
     } else if total > 0 {
         let items = if total == 1 { "item" } else { "items" };
         parts.push(if shown == total {
@@ -758,7 +779,7 @@ fn probe(s: &State, ui: &MainWindow) {
         look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s)),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
-        drives::probe_lines(s),
+        drives::probe_lines(s) + &home::probe_lines(ui),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -873,7 +894,13 @@ fn new_tab_path(s: &State) -> String {
 
 fn home_or_setting(settings: &Settings) -> String {
     let p = settings.string("new_tab_path");
-    if p.is_empty() || p.starts_with("::") { shell::home() } else { p }
+    if home::is_home(&p) {
+        home::HOME.into()
+    } else if p.is_empty() || p.starts_with("::") {
+        shell::home()
+    } else {
+        p
+    }
 }
 
 /// Puts the showing tab away (its folder, list, selection and scroll), leaving State empty.
@@ -1259,7 +1286,7 @@ fn main() {
 
     // the tabs to open: the folders given on the command line, else last time's tabs (only
     // the showing one is read now; the others when they're first shown)
-    let restorable = |p: &str| !p.is_empty() && !p.starts_with("::");
+    let restorable = |p: &str| !p.is_empty() && (!p.starts_with("::") || home::is_home(p));
     let saved_panes = if args.is_empty() && !extra { panes::saved(settings.value("pane_layout"), restorable) } else { None };
     let (paths, current) = if !args.is_empty() || extra {
         (args, 0)
@@ -1269,7 +1296,7 @@ fn main() {
         let saved = settings.strings("session_tabs");
         let cur = settings.int("session_current", 0).max(0) as usize;
         // places this app can't show yet ("::this-pc"…) are left out
-        let keep: Vec<(usize, String)> = saved.into_iter().enumerate().filter(|(_, p)| !p.is_empty() && !p.starts_with("::")).collect();
+        let keep: Vec<(usize, String)> = saved.into_iter().enumerate().filter(|(_, p)| restorable(p)).collect();
         let current = keep.iter().position(|(i, _)| *i >= cur).unwrap_or(keep.len().saturating_sub(1));
         (keep.into_iter().map(|(_, p)| p).collect(), current)
     };
@@ -1369,6 +1396,7 @@ fn main() {
     // the sidebar shows at once; drive names and icons follow (a sleeping disk can take seconds),
     // and the cloud folders (the registry and a look at each folder)
     ui.set_places(places_model(shell::places(false)));
+    ui.set_home_place(PlaceData { label: "Home".into(), path: home::HOME.into(), ..Default::default() });
     with(|s, ui| {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
@@ -1391,8 +1419,15 @@ fn main() {
         let (places, drives) = (shell::places(true), shell::drives(true));
         let cloud = if LITE { vec![] } else { shell::cloud_folders(true) };
         let server = shell::network_icon();
+        let home_icon = shell::home_icon();
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {
+                ui.set_home_place(PlaceData {
+                    label: "Home".into(),
+                    path: home::HOME.into(),
+                    icon: home_icon.map(|i| i.image()).unwrap_or_default(),
+                    ..Default::default()
+                });
                 ui.set_places(places_model(places));
                 sidebar::set_drives(s, ui, drives);
                 sidebar::set_cloud(s, ui, cloud);
@@ -1440,7 +1475,7 @@ fn main() {
     });
     ui.on_up(|| {
         let cur = with(|s, _| s.folder.clone());
-        if let Some(p) = folder::parent(&cur) {
+        if let Some(p) = home::up_of(&cur) {
             // like Explorer: the folder you came out of is selected
             request(p, Keep::one(&folder::display_name(&cur)), true, Undo::None, false);
         }
@@ -1492,7 +1527,7 @@ fn main() {
     // type to filter
     ui.on_typed(|text| {
         with(|s, ui| {
-            if !is_filter_text(&text, s.filter.is_empty()) {
+            if !is_filter_text(&text, s.filter.is_empty()) || home::is_virtual(&s.folder) {
                 return false;
             }
             let f = format!("{}{}", s.filter, text);

@@ -269,7 +269,7 @@ pub enum Engine {
 
 pub fn paste(engine: Engine) {
     let target = with(|s, _| s.folder.clone());
-    if target.is_empty() {
+    if target.is_empty() || crate::home::is_virtual(&target) {
         return;
     }
     let (paths, cut) = clipboard::files();
@@ -597,7 +597,7 @@ pub fn create(dir: bool) {
         }
         s.folder.clone()
     });
-    if folder.is_empty() {
+    if folder.is_empty() || crate::home::is_virtual(&folder) {
         return;
     }
     std::thread::spawn(move || {

@@ -70,7 +70,11 @@ pub fn reread() {
                 s.drives.reads += 1;
                 crate::sidebar::set_drives(s, ui, drives);
                 crate::probe(s, ui);
-            })
+            });
+            // a drive came or went: Home shows it
+            if with(|s, _| s.folder == crate::home::HOME) {
+                crate::refresh();
+            }
         });
     });
 }
