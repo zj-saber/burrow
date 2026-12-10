@@ -35,6 +35,8 @@ pub struct Dialog {
 #[derive(Default)]
 pub struct Files {
     pub tasks: Vec<Task>,
+    /// the last task begun (for the tests: a quick copy can end between two looks)
+    pub last_task: String,
     pub task_timer: Timer,
     pub dialogs: VecDeque<Dialog>,
     /// the name being renamed in place (rows can change meanwhile: a refresh)
@@ -123,6 +125,7 @@ pub fn answered(button: i32) {
 
 pub(crate) fn task_begin(s: &mut State, ui: &MainWindow, label: String, job: Option<Arc<Job>>) -> u64 {
     let id = TASK_IDS.fetch_add(1, Ordering::Relaxed);
+    s.files.last_task = label.clone();
     s.files.tasks.push(Task { id, label, job });
     if !s.files.task_timer.running() {
         s.files.task_timer.start(TimerMode::Repeated, PILL_EVERY, poll);
@@ -646,5 +649,5 @@ pub fn after_show(s: &mut State, ui: &MainWindow) {
 pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let dialog = s.files.dialogs.front().filter(|_| ui.get_dialog_shown()).map(|d| format!("{}|{}|{}", d.title, d.text, d.buttons.join(","))).unwrap_or_default();
     let task = if ui.get_task_shown() { ui.get_task_text().to_string() } else { String::new() };
-    format!("dialog={dialog}\ntask={task}\nediting={}\n", s.files.editing.clone().unwrap_or_default())
+    format!("dialog={dialog}\ntask={task}\nlast_task={}\nediting={}\n", s.files.last_task, s.files.editing.clone().unwrap_or_default())
 }
