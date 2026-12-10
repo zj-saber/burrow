@@ -37,7 +37,7 @@ pub fn theme_index(value: &str) -> i32 {
 }
 
 fn setting(id: String, text: String, checked: bool) -> MenuItem {
-    MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked, separator: false, submenu: false }
+    MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked, separator: false, submenu: false, swatch: Default::default() }
 }
 
 #[derive(Default)]
@@ -61,6 +61,17 @@ fn entries(s: &State, ui: &MainWindow) -> Vec<MenuItem> {
     for (i, (_, name)) in THEMES.iter().enumerate() {
         v.push(setting(format!("pick:theme:{i}"), format!("Settings: Theme {name}"), theme == i as i32));
     }
+    let palette = s.settings.string("palette");
+    for (key, name) in crate::themes::choices() {
+        let on = palette == key || (palette.is_empty() && key == "burrow") || (palette == "minimal" && key == "minimal-white");
+        v.push(setting(format!("pick:palette:{key}"), format!("Settings: Colors {name}"), on));
+    }
+    let size = s.settings.value("text_size").and_then(|v| v.as_i64()).unwrap_or(100);
+    for (pct, name) in crate::themes::TEXT_SIZES {
+        v.push(setting(format!("pick:text_size:{pct}"), format!("Settings: Text size {name} ({pct}%)"), size == pct));
+    }
+    let roomy = s.settings.string("spacing") == "roomy";
+    v.push(setting("pick:spacing:roomy".into(), "Settings: Roomy spacing (taller rows)".into(), roomy));
     let date = s.settings.string("date_format");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
     for (i, f) in DATE_FORMATS.iter().enumerate() {
@@ -88,7 +99,26 @@ pub fn pick(id: &str) {
                 let Some(&(value, name)) = i.parse::<usize>().ok().and_then(|i| THEMES.get(i)) else { return };
                 s.settings.set("theme", value);
                 ui.set_theme_choice(theme_index(value));
+                apply_theme(s, ui);
                 format!("Theme {name}")
+            }
+            ["pick", "palette", key] => {
+                let Some((_, name)) = crate::themes::choices().into_iter().find(|(k, _)| k == key) else { return };
+                s.settings.set("palette", *key);
+                apply_theme(s, ui);
+                format!("Colors: {name}")
+            }
+            ["pick", "text_size", pct] => {
+                let Some(&(pct, name)) = pct.parse::<i64>().ok().and_then(|p| crate::themes::TEXT_SIZES.iter().find(|t| t.0 == p)) else { return };
+                s.settings.set("text_size", serde_json::Value::from(pct));
+                apply_theme(s, ui);
+                format!("Text size {name}")
+            }
+            ["pick", "spacing", "roomy"] => {
+                let roomy = s.settings.string("spacing") != "roomy";
+                s.settings.set("spacing", if roomy { "roomy" } else { "standard" });
+                apply_theme(s, ui);
+                (if roomy { "Roomy spacing" } else { "Standard spacing" }).to_string()
             }
             ["pick", "date_format", i] => {
                 let Some(&f) = i.parse::<usize>().ok().and_then(|i| DATE_FORMATS.get(i)) else { return };
@@ -203,7 +233,20 @@ pub fn toggle_setting(key: &str) {
 /// For the probe: open or not, and the entries shown (ids).
 pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let ids: Vec<&str> = s.palette.shown.iter().map(|m| m.id.as_str()).collect();
-    format!("palette={}\npalette_items={}\n", ui.get_palette_open() as u8, if ui.get_palette_open() { ids.join("|") } else { String::new() })
+    use slint::ComponentHandle;
+    let g = ui.global::<crate::Theme>();
+    let hex = |c: slint::Color| format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+    format!(
+        "palette={}\npalette_items={}\ntheme_base={}\ntheme_accent={}\ntheme_font={}\ntext_scale={}\nroomy={}\nicon_font={}\n",
+        ui.get_palette_open() as u8,
+        if ui.get_palette_open() { ids.join("|") } else { String::new() },
+        hex(g.get_base()),
+        hex(g.get_accent()),
+        g.get_font(),
+        g.get_text_scale(),
+        g.get_roomy() as u8,
+        g.get_icons()
+    )
 }
 
 #[cfg(test)]
@@ -211,7 +254,7 @@ mod tests {
     use super::*;
 
     fn entry(id: &str, text: &str) -> MenuItem {
-        MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked: false, separator: false, submenu: false }
+        MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked: false, separator: false, submenu: false, swatch: Default::default() }
     }
 
     #[test]
@@ -228,5 +271,38 @@ mod tests {
         // a name starting with what's typed comes first
         let all = vec![entry("a", "View: Show the preview"), entry("b", "View: Preview pane")];
         assert_eq!(filter(&all, "preview").into_iter().map(|m| m.id.to_string()).collect::<Vec<_>>(), ["b", "a"]);
+    }
+}
+
+/// The color theme ("palette"), text size and spacing settings, put on the window; and the
+/// title bar dark or light to go with them.
+pub fn apply_theme(s: &State, ui: &MainWindow) {
+    use slint::{Color, ComponentHandle};
+    let t = crate::themes::theme(&s.settings.string("palette"));
+    let g = ui.global::<crate::Theme>();
+    let c = |rgb: u32| Color::from_argb_encoded(0xff00_0000 | rgb);
+    let light = t.light.unwrap_or(t.dark);
+    g.set_only_dark(t.light.is_none());
+    macro_rules! both {
+        ($($f:ident $l:ident $d:ident),*) => { $( g.$l(c(light.$f)); g.$d(c(t.dark.$f)); )* };
+    }
+    both!(window set_l_window set_d_window, base set_l_base set_d_base, text set_l_text set_d_text, dim set_l_dim set_d_dim,
+        border set_l_border set_d_border, accent set_l_accent set_d_accent, select set_l_select set_d_select,
+        select_inactive set_l_select_inactive set_d_select_inactive, hover set_l_hover set_d_hover, seltext set_l_seltext set_d_seltext);
+    g.set_font(t.font.unwrap_or("Segoe UI Variable Text").into());
+    let pct = s.settings.value("text_size").and_then(|v| v.as_i64()).unwrap_or(100).clamp(80, 200);
+    g.set_text_scale(pct as f32 / 100.0);
+    g.set_roomy(s.settings.string("spacing") == "roomy");
+    // (the Theme setting's light or dark reaches the window a moment later)
+    slint::Timer::single_shot(std::time::Duration::from_millis(60), || with(|_, ui| dark_title(ui, ui.global::<crate::Theme>().get_dark())));
+}
+
+/// The title bar follows the window's light or dark (Windows 10 1809 and later).
+pub fn dark_title(ui: &MainWindow, dark: bool) {
+    if let Some(h) = crate::menu::hwnd(ui) {
+        let v: i32 = dark as i32;
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(h, 20, (&v as *const i32).cast(), 4);
+        }
     }
 }

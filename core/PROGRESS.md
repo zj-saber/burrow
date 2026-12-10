@@ -456,6 +456,11 @@ today's Python app use and test them meanwhile.
        then is it released (with your OK). Released 2026-12-10 as Burrow 1.0.0 (GitHub's
        Latest release, `v1.0.0`, built with `app\build.ps1 stable`): the Python app's updater
        offers it and hands over (8.18); stable Rust builds then follow stable releases only.
+       1.0.1: video and music play with Burrow's own player (Media Foundation's MFPlay,
+       Windows 11 often has no previewer for them) with pause, a seek bar and the time; a
+       click on a sidebar heading folds its section; Folder color (Explorer's too); the
+       Python app's color themes, text size and roomy spacing; symbols fall back to Segoe
+       MDL2 Assets where Segoe Fluent Icons is missing.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

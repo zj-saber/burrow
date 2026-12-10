@@ -302,7 +302,10 @@ fn show_picture(s: &mut State, ui: &MainWindow, e: &Entry, path: &str) {
             ui.set_preview_has_picture(true);
         }
         None => {
-            let icon = image(s, &e.ext, e.is_dir, IconSize::Jumbo);
+            let icon = match if e.is_dir { crate::foldercolor::color_of(path, e.attrs) } else { None } {
+                Some(c) => crate::foldercolor::image(c, IconSize::Jumbo),
+                None => image(s, &e.ext, e.is_dir, IconSize::Jumbo),
+            };
             ui.set_preview_picture(icon);
             ui.set_preview_has_picture(false);
         }

@@ -2,7 +2,8 @@
 //! arrows keep moving through the list underneath, and the look follows. The picture shows at
 //! once from what's at hand (the list's thumbnail, else the icon), then sharp, made at
 //! BIG_PX on a thread of its own; zoomed in, it's made again at ZOOM_PX. PDFs, Office files,
-//! mail, video and music go to Windows' own previewer when there's one (winprev.rs); Office
+//! mail go to Windows' own previewer when there's one, video and music to Media Foundation's
+//! player (winprev.rs); Office
 //! files without one are read by Burrow (officedoc.rs).
 
 use slint::SharedString;
@@ -32,12 +33,9 @@ pub struct Look {
     pane_area: crate::winprev::Area,
 }
 
-/// The types the preview pane plays (with Windows' player, when there's one).
-const MEDIA: &[&str] = &["mp4", "m4v", "mkv", "avi", "wmv", "mov", "webm", "mpg", "mpeg", "3gp", "mp3", "wav", "wma", "m4a", "flac", "aac", "ogg", "opus"];
-
 /// Can the preview pane play this file (a Play button shows)?
 pub fn playable(ext: &str, is_dir: bool) -> bool {
-    !is_dir && MEDIA.contains(&ext.to_ascii_lowercase().as_str()) && crate::winprev::handler_for(ext).is_some()
+    !is_dir && crate::winprev::is_media(ext)
 }
 
 /// The preview pane's Play: Windows' player opens over its picture (nothing plays by itself,
@@ -47,7 +45,10 @@ pub fn play() {
     with(|s, ui| {
         let Some(&i) = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)) else { return };
         let e = &s.entries[i];
-        let Some(clsid) = (if playable(&e.ext, e.is_dir) { crate::winprev::handler_for(&e.ext) } else { None }) else { return };
+        if !playable(&e.ext, e.is_dir) {
+            return;
+        }
+        let clsid = crate::winprev::PLAYER;
         let path = e.path(&s.folder);
         no_previewer(s, ui);
         s.look.token += 1;
@@ -55,6 +56,9 @@ pub fn play() {
         s.look.previewer = 1;
         s.look.waiting = Some((path, clsid));
         s.look.pane_area = Default::default();
+        ui.set_preview_paused(false);
+        ui.set_preview_pos(0.0);
+        ui.set_preview_time("".into());
         ui.set_preview_playing(true); // its place is told next (pane_area), then it opens
         crate::probe(s, ui);
     })
@@ -76,6 +80,44 @@ pub fn pane_area(x: f32, y: f32, w: f32, h: f32) {
             crate::winprev::show(h, s.look.token, &path, clsid, a);
         } else {
             crate::winprev::moved(a);
+        }
+    })
+}
+
+/// The player's news: where it is and how long the file is (ms), and whether it plays.
+pub fn media_status(token: u64, at: i64, total: i64, playing: bool) {
+    with(|s, ui| {
+        if s.look.token != token || !s.look.in_pane {
+            return;
+        }
+        let time: SharedString = if total > 0 { format!("{} / {}", clock(at), clock(total)).into() } else { "".into() };
+        let news = time != ui.get_preview_time() || ui.get_preview_paused() == playing;
+        ui.set_preview_paused(!playing);
+        ui.set_preview_pos(if total > 0 { (at as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 });
+        ui.set_preview_time(time);
+        if news {
+            crate::probe(s, ui);
+        }
+    })
+}
+
+/// 83000 ms → "1:23" (hours when there are some, as the Python app shows them).
+pub fn clock(ms: i64) -> String {
+    let s = (ms / 1000).max(0);
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+/// The pane's player: pause or go on, or jump to a place (0..1).
+pub fn pane_toggle() {
+    crate::winprev::toggle();
+}
+
+pub fn pane_seek(f: f32) {
+    with(|s, ui| {
+        if s.look.in_pane {
+            ui.set_preview_pos(f.clamp(0.0, 1.0));
+            crate::winprev::seek(f);
         }
     })
 }
@@ -142,7 +184,7 @@ pub fn fill(s: &mut State, ui: &MainWindow) {
     ui.set_big_prose(false);
     s.look.zoomed = false;
     no_previewer(s, ui);
-    if let Some(clsid) = if e.is_dir { None } else { crate::winprev::handler_for(&e.ext) } {
+    if let Some(clsid) = if e.is_dir { None } else { crate::winprev::shower_for(&e.ext) } {
         s.look.previewer = 1;
         s.look.waiting = Some((path.clone(), clsid));
         if s.look.area.w > 0 {
@@ -290,7 +332,7 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let px = if ui.get_big_shown() && ui.get_big_has_picture() { ui.get_big_picture().size().width } else { 0 };
     let first = |t: SharedString| t.lines().next().unwrap_or_default().to_string();
     format!(
-        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\nbig_previewer={}\npreview_playable={}\npreview_playing={}\n",
+        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\nbig_previewer={}\npreview_playable={}\npreview_playing={}\npreview_time={}\npreview_paused={}\n",
         ui.get_big_shown() as u8,
         if ui.get_big_shown() { ui.get_big_name() } else { SharedString::new() },
         px,
@@ -298,6 +340,18 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
         first(ui.get_preview_text()),
         if s.look.in_pane { 0 } else { s.look.previewer },
         ui.get_preview_playable() as u8,
-        if s.look.in_pane { s.look.previewer } else { 0 }
+        if s.look.in_pane { s.look.previewer } else { 0 },
+        ui.get_preview_time(),
+        ui.get_preview_paused() as u8
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clock() {
+        assert_eq!(super::clock(0), "0:00");
+        assert_eq!(super::clock(83_400), "1:23");
+        assert_eq!(super::clock(3_723_000), "1:02:03");
+    }
 }

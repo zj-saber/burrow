@@ -54,6 +54,40 @@ pub fn show_bookmarks(s: &mut State, ui: &MainWindow) {
     ui.set_bookmarks(model(v));
 }
 
+/// The sections a click on their heading folds (the Python app's keys, kept in the same
+/// setting, so both apps fold the same ones).
+pub const SECTIONS: &[&str] = &["bookmarks", "places", "cloud", "pc", "network"];
+
+pub fn folded(s: &State) -> Vec<String> {
+    s.settings.value("sidebar_collapsed").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+pub fn show_folded(s: &State, ui: &MainWindow) {
+    let f = folded(s);
+    let on = |k: &str| f.iter().any(|x| x == k);
+    ui.set_fold_bookmarks(on("bookmarks"));
+    ui.set_fold_places(on("places"));
+    ui.set_fold_cloud(on("cloud"));
+    ui.set_fold_pc(on("pc"));
+    ui.set_fold_network(on("network"));
+}
+
+/// A section's heading clicked: it folds away, or comes back.
+pub fn fold(s: &mut State, ui: &MainWindow, key: &str) {
+    if !SECTIONS.contains(&key) {
+        return;
+    }
+    let mut f = folded(s);
+    if let Some(i) = f.iter().position(|x| x == key) {
+        f.remove(i);
+    } else {
+        f.push(key.to_string());
+    }
+    s.settings.set("sidebar_collapsed", Value::Array(f.into_iter().map(Value::String).collect()));
+    crate::save_soon(s);
+    show_folded(s, ui);
+}
+
 /// Ctrl+B: bookmarks the open folder, or takes its bookmark away.
 pub fn toggle(s: &mut State, ui: &MainWindow) {
     if s.folder.is_empty() {
@@ -182,8 +216,14 @@ pub fn probe_lines(ui: &MainWindow) -> String {
         names(ui.get_network()),
         names(ui.get_drives())
     ) + &format!(
-        "drive_used={}\ndrive_eject={}\n",
+        "drive_used={}\ndrive_eject={}\nfolded={}\n",
         ui.get_drives().iter().filter(|d| d.has_space).map(|d| format!("{}{:.3}", d.path, d.used)).collect::<Vec<_>>().join("|"),
-        ui.get_drives().iter().filter(|d| d.can_eject).map(|d| d.path.to_string()).collect::<Vec<_>>().join("|")
+        ui.get_drives().iter().filter(|d| d.can_eject).map(|d| d.path.to_string()).collect::<Vec<_>>().join("|"),
+        [("bookmarks", ui.get_fold_bookmarks()), ("places", ui.get_fold_places()), ("cloud", ui.get_fold_cloud()), ("pc", ui.get_fold_pc()), ("network", ui.get_fold_network())]
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(k, _)| k)
+            .collect::<Vec<_>>()
+            .join("|")
     )
 }

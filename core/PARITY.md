@@ -69,11 +69,14 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Archive contents in the preview | ❌ | |
 | View presets, Save view | ❌ | per-folder layout covers most of it |
 | Folderize (folders for loose files) | ❌ | its own window, loaded when opened |
-| Folder colors (Explorer's), color tags | ❌ | |
-| Sidebar: tags section, custom order, hide sections | 🟡 | cloud/network can be hidden in settings.json |
+| Folder colors (Explorer's) | ✅ | 1.0.1: right-click ▸ Folder color, the same ten colors and icon files; shown in the list |
+| Color tags | ❌ | |
+| Sidebar: tags section, custom order, hide sections | 🟡 | 1.0.1: a heading click folds its section (sidebar_collapsed); cloud/network can be hidden |
 | Start with Windows | ✅ | part of Ready in the background, as in Python |
 | Quick Access mirror, network keep-alive | ❌ | |
-| Window material (Mica/Acrylic), themes, text size, roomy rows | ❌ | polish |
+| Color themes, text size, roomy rows | ✅ | 1.0.1: in the palette, the Python app's settings keys |
+| Window material (Mica/Acrylic) | ❌ | needs a renderer that draws with alpha (the software renderer can't) |
+| Video and music player | ✅ | 1.0.1: Media Foundation (MFPlay) in the preview pane and Space: pause, seek, time |
 | Smooth wheel scrolling (glide) | ❌ | polish; Slint scrolls fine |
 
 ## Dropped
