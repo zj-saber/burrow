@@ -118,6 +118,7 @@ fn show_suggestions(s: &mut State, ui: &MainWindow, typed: &str, mut list: Vec<S
 
 /// Text typed in the address bar: the folders it could go on to.
 pub fn typed(text: SharedString) {
+    with(|s, ui| crate::probe(s, ui)); // (the tests read what's typed)
     let t = text.to_string();
     let Some(cut) = t.rfind('\\') else {
         with(|s, ui| {
@@ -270,7 +271,13 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             item("quit", "Exit", "Ctrl+Q"),
         ],
         "edit" => {
-            let mut v = vec![on(item("cut", "Cut", "Ctrl+X"), has_sel), on(item("copy", "Copy", "Ctrl+C"), has_sel)];
+            let undo = crate::undo::label(s);
+            let mut v = vec![
+                on(item("undo", undo.as_deref().unwrap_or("Undo"), "Ctrl+Z"), undo.is_some()),
+                sep(),
+                on(item("cut", "Cut", "Ctrl+X"), has_sel),
+                on(item("copy", "Copy", "Ctrl+C"), has_sel),
+            ];
             v.extend(paste());
             v.extend([
                 sep(),
@@ -323,6 +330,9 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             item("explorer", "Show in Explorer", ""),
             item("properties", "Properties", "Alt+Enter"),
             sep(),
+            check(item("integrate_folders", "Open folders in Burrow", ""), crate::integration::folders_command().is_some()),
+            check(item("integrate_win_e", "Win+E opens Burrow", ""), crate::integration::win_e_command().is_some()),
+            sep(),
             item("about", "About Burrow", ""),
             item("update", &crate::update::menu_label(s), ""),
         ],
@@ -356,9 +366,10 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     }
     let completions: Vec<String> = ui.get_completions().iter().map(|c| c.to_string()).collect();
     format!(
-        "crumbs={}\naddress_editing={}\ncompletions={}\ntoolbar={}\nmenubar={}\nsidebar={}\n",
+        "crumbs={}\naddress_editing={}\naddress={}\ncompletions={}\ntoolbar={}\nmenubar={}\nsidebar={}\n",
         crumbs.join("|"),
         ui.get_address_editing() as u8,
+        ui.get_address(),
         completions.join("|"),
         ui.get_command_bar() as u8,
         ui.get_menubar_shown() as u8,

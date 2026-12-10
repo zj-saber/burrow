@@ -137,8 +137,14 @@ fn worker() {
 
 /// A picture of the file (straight RGBA), at most THUMB_PX on its longer side.
 fn make(path: &str) -> Option<shell::RawIcon> {
-    let pic = fast_jpeg(path).or_else(|| shell::thumbnail(path, THUMB_PX as i32))?;
+    let pic = fast_jpeg(path, THUMB_PX).or_else(|| shell::thumbnail(path, THUMB_PX as i32))?;
     Some(shrink(pic, THUMB_PX))
+}
+
+/// A big picture of the file (Space), at most `max` on its longer side; not cached.
+pub fn big(path: &str, max: u32) -> Option<shell::RawIcon> {
+    let pic = fast_jpeg(path, max).or_else(|| shell::thumbnail(path, max as i32))?;
+    Some(shrink(pic, max))
 }
 
 const CLOUD_ONLY: u32 = 0x1000 | 0x40000 | 0x400000; // offline, recall on open / on data access
@@ -146,7 +152,7 @@ const CLOUD_ONLY: u32 = 0x1000 | 0x40000 | 0x400000; // offline, recall on open 
 /// A JPEG on this computer, decoded by the core; None to ask Windows (not a JPEG, on a share,
 /// only in the cloud (reading it would download it), or something the decoder leaves to
 /// Windows).
-fn fast_jpeg(path: &str) -> Option<shell::RawIcon> {
+fn fast_jpeg(path: &str, max: u32) -> Option<shell::RawIcon> {
     let lower = path.to_lowercase();
     if ![".jpg", ".jpeg", ".jpe", ".jfif"].iter().any(|e| lower.ends_with(e)) || shell::is_remote(path) {
         return None;
@@ -155,7 +161,7 @@ fn fast_jpeg(path: &str) -> Option<shell::RawIcon> {
     if std::fs::metadata(path).ok()?.file_attributes() & CLOUD_ONLY != 0 {
         return None;
     }
-    let t = burrow_core::jpeg::thumbnail(path, THUMB_PX as u16).ok()?;
+    let t = burrow_core::jpeg::thumbnail(path, max.min(u16::MAX as u32) as u16).ok()?;
     let mut rgba = t.bgra;
     for p in rgba.chunks_exact_mut(4) {
         p.swap(0, 2);

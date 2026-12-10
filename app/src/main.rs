@@ -19,6 +19,8 @@ mod find;
 mod folder;
 mod grid;
 mod instance;
+mod integration;
+mod look;
 mod layout;
 mod rows;
 mod imgsize;
@@ -29,6 +31,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod thumbs;
+mod undo;
 mod update;
 mod watch;
 
@@ -162,6 +165,8 @@ struct State {
     sidebar: sidebar::Sidebar,
     update: update::Update,
     palette: palette::Palette,
+    look: look::Look,
+    undos: undo::Undos,
     /// what was cut (Ctrl+X), lower-case: drawn faded until it's pasted or Esc
     cut: HashSet<String>,
     /// each folder left in this session: what was selected there and how far it was scrolled
@@ -302,6 +307,7 @@ fn loaded(generation: u64, result: Loaded) {
                     s.places_seen.insert(s.folder.to_lowercase(), (keep_now(s, ui), scroll));
                 }
                 if new_folder {
+                    look::close_in(s, ui);
                     s.filter.clear(); // a filter belongs to the folder it was typed in
                     find::stop(s);
                     ui.set_filter(SharedString::new());
@@ -488,6 +494,11 @@ fn image(s: &mut State, ext: &str, is_dir: bool, size: shell::IconSize) -> slint
 
 /// The current row and the selected rows, by name, to find them again after a change.
 /// The rows drawn again as they are (what's faded changed), selection and scroll kept.
+/// The folder read again (something in it changed), `name` selected.
+fn refresh_selecting(folder: String, name: &str) {
+    request(folder, Keep::one(name), false, Undo::None, true);
+}
+
 fn redraw_rows(s: &mut State, ui: &MainWindow) {
     let keep = keep_now(s, ui);
     let current = ui.get_current();
@@ -581,6 +592,7 @@ fn sync_selection(s: &mut State, ui: &MainWindow) {
     s.rows.set_selected(|i| sel.is_selected(i));
     grid::tiles(s, ui);
     columns::current_changed(s, ui);
+    look::fill(s, ui);
     update_status(s, ui);
     probe(s, ui);
 }
@@ -659,7 +671,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
     drop(raw);
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -684,6 +696,9 @@ fn probe(s: &State, ui: &MainWindow) {
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui),
+        look::probe_lines(ui),
+        undo::probe_lines(s, ui),
+        integration::probe_lines(),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -766,7 +781,11 @@ fn tab_data(path: &str) -> TabData {
 
 /// The folder a new tab opens (Settings' choice, else your user folder).
 fn new_tab_path(s: &State) -> String {
-    let p = s.settings.string("new_tab_path");
+    home_or_setting(&s.settings)
+}
+
+fn home_or_setting(settings: &Settings) -> String {
+    let p = settings.string("new_tab_path");
     if p.is_empty() || p.starts_with("::") { shell::home() } else { p }
 }
 
@@ -1020,7 +1039,12 @@ fn is_filter_text(text: &str, filter_empty: bool) -> bool {
 fn main() {
     shell::init_com();
     let settings = Settings::load();
-    let args: Vec<String> = std::env::args().skip(1).map(|a| folder::normalize(&a)).filter(|a| !a.is_empty()).collect();
+    // Win+E (Windows integration) asks for a new tab at the usual place
+    let args: Vec<String> = std::env::args()
+        .skip(1)
+        .map(|a| if a == integration::NEW_TAB_ARG { home_or_setting(&settings) } else { folder::normalize(&a) })
+        .filter(|a| !a.is_empty())
+        .collect();
     // a Burrow is open already: the folders go to it, as tabs (before any window is made)
     let one_window = settings.bool("single_instance", true);
     if one_window && instance::hand_off(&args) {
@@ -1103,6 +1127,8 @@ fn main() {
             sidebar: sidebar::Sidebar::default(),
             update: update::Update::default(),
             palette: palette::Palette::default(),
+            look: look::Look::default(),
+            undos: undo::Undos::default(),
             cut: HashSet::new(),
             places_seen: HashMap::new(),
         })
@@ -1126,6 +1152,7 @@ fn main() {
     });
     std::thread::spawn(|| {
         shell::init_com();
+        integration::repair();
         let (places, drives, cloud) = (shell::places(true), shell::drives(true), shell::cloud_folders(true));
         let server = shell::network_icon();
         let _ = slint::invoke_from_event_loop(move || {
@@ -1277,6 +1304,8 @@ fn main() {
     ui.on_open_in_tab(|p| new_tab(p.to_string(), false));
     ui.on_bookmark_move(sidebar::move_bookmark);
     ui.on_cancel_cut(files::cancel_cut);
+    ui.on_big_toggle(look::toggle);
+    ui.on_big_close(look::close);
     ui.on_palette_edited(palette::edited);
     ui.on_palette_run(palette::run);
     ui.on_palette_close(palette::close);

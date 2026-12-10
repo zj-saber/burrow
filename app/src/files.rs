@@ -128,6 +128,7 @@ pub(crate) fn task_begin(s: &mut State, ui: &MainWindow, label: String, job: Opt
         s.files.task_timer.start(TimerMode::Repeated, PILL_EVERY, poll);
     }
     update_pill(s, ui);
+    probe(s, ui); // (a quick copy can end before the pill's next look)
     id
 }
 
@@ -181,6 +182,12 @@ fn poll() {
                 tell(s, ui, "Copy", "Some items weren't transferred:".into(), list(&names, 20));
             } else if job.cancel.load(Ordering::Relaxed) {
                 message(s, ui, format!("{} — cancelled", job.label));
+            }
+            let done = std::mem::take(&mut *job.done_steps.lock().unwrap());
+            if job.record.load(Ordering::Relaxed) {
+                crate::undo::record_job(s, job.moving, done);
+            } else if errors.is_empty() {
+                message(s, ui, format!("Undone: {} moved back", items(done.len())));
             }
             probe(s, ui);
         });
@@ -379,6 +386,15 @@ fn planned(plan: Plan, target: String, moving: bool, from_cut: bool) {
 }
 
 fn start_job(steps: Vec<Step>, moving: bool, from_cut: bool) {
+    start_job_with(steps, moving, from_cut, true)
+}
+
+/// Undo's own move back (not itself undoable).
+pub fn start_job_unrecorded(steps: Vec<Step>, moving: bool) {
+    start_job_with(steps, moving, false, false)
+}
+
+fn start_job_with(steps: Vec<Step>, moving: bool, from_cut: bool, record: bool) {
     if steps.is_empty() {
         return;
     }
@@ -387,6 +403,7 @@ fn start_job(steps: Vec<Step>, moving: bool, from_cut: bool) {
     }
     let label = format!("{} {}", if moving { "Moving" } else { "Copying" }, items(steps.len()));
     let job = Arc::new(Job::new(moving, label.clone()));
+    job.record.store(record, Ordering::Relaxed);
     with(|s, ui| task_begin(s, ui, label, Some(job.clone())));
     std::thread::spawn(move || {
         fileops::run(&job, &steps);
@@ -454,15 +471,31 @@ pub fn delete(permanent: bool) {
 /// Deletes on a thread of its own (the window keeps working while Windows empties a big
 /// folder); then says what Windows couldn't delete, if anything.
 fn do_delete(paths: Vec<String>, permanent: bool) {
+    delete_with(paths, permanent, None)
+}
+
+/// Undo's own delete (of a copy, a new folder): to the Recycle Bin, not itself undoable; then
+/// `said`.
+pub fn recycle_quietly(paths: Vec<String>, said: String) {
+    delete_with(paths, false, Some(said))
+}
+
+fn delete_with(paths: Vec<String>, permanent: bool, said: Option<String>) {
+    let since = crate::undo::filetime_now();
     let label = if permanent { format!("Deleting {}", items(paths.len())) } else { format!("Moving {} to the Recycle Bin", items(paths.len())) };
     let id = with(|s, ui| task_begin(s, ui, label, None));
     std::thread::spawn(move || {
         shell::init_com(); // Windows' own progress and questions need it
         let (code, aborted) = fileops::delete(&paths, permanent);
-        let left: Vec<String> = paths.into_iter().filter(|p| fileops::exists(p)).collect();
+        let (left, gone): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| fileops::exists(p));
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {
                 task_end(s, ui, id);
+                match said {
+                    Some(text) => message(s, ui, text),
+                    None if !permanent && !gone.is_empty() => crate::undo::record(s, crate::undo::Action::Recycle { paths: gone, since }),
+                    None => {}
+                }
                 if !left.is_empty() && !aborted {
                     let names: Vec<&str> = left.iter().map(|p| fileops::file_name(p)).collect();
                     let detail = format!("{}\n\n(Windows' answer: {code:#x})", list(&names, 8));
@@ -530,7 +563,10 @@ pub fn rename_done(new: String) {
         let r = fileops::rename(&folder, &old, &new);
         let _ = slint::invoke_from_event_loop(move || match r {
             Ok(()) => {
-                let here = with(|s, _| s.folder.eq_ignore_ascii_case(&folder));
+                let here = with(|s, _| {
+                    crate::undo::record(s, crate::undo::Action::Rename { folder: folder.clone(), old: old.clone(), new: new.clone() });
+                    s.folder.eq_ignore_ascii_case(&folder)
+                });
                 if here {
                     request(folder, Keep::one(&new), false, Undo::None, true);
                 }
@@ -559,6 +595,7 @@ pub fn create(dir: bool) {
         let _ = slint::invoke_from_event_loop(move || match r {
             Ok(name) => {
                 let here = with(|s, _| {
+                    crate::undo::record(s, crate::undo::Action::Create(burrow_core::walk::join(&folder, &name)));
                     let here = s.folder.eq_ignore_ascii_case(&folder);
                     if here {
                         s.files.rename_after = Some(name.clone());

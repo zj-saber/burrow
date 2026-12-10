@@ -364,6 +364,17 @@ today's Python app use and test them meanwhile.
                Bookmarks drag into a new order. A folder seen before (Back, a bookmark,
                the address) shows as it was left: its selection and scroll position
                (this session only; Up still selects the folder you came out of).
+               8.16: Space shows the current file big over the window (the list keeps the
+               keys: arrows move on, Space or Esc closes; the sharp picture, up to 1600 px,
+               made on a thread after a 120 ms pause). Undo (undo.rs, Ctrl+Z, Edit ▸ Undo):
+               rename, Burrow's own moves and copies (never what replaced a file), deletes
+               to the Recycle Bin (put back from the bin's own $I records, as Explorer's
+               Restore does), new folders and files. Windows integration (integration.rs,
+               Tools ▸ Open folders in Burrow / Win+E opens Burrow): the Python app's
+               registry entries; refused from a temporary copy; a moved copy is followed
+               at start. Tests use a registry file (RegLoadAppKey) and a Recycle Bin of
+               their own. Type-ahead dropped: typing already filters. What's left before
+               part 9: core/PARITY.md.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

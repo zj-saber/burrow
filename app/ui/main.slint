@@ -847,6 +847,14 @@ export component MainWindow inherits Window {
     in property <bool> pane-shown;          // the preview pane (Alt+P)
     in property <string> update-tag;        // a newer nightly ("" none): the Update button
     in property <bool> update-busy;         // ...downloading it
+    // Space: a big look at the current file
+    in property <bool> big-shown;
+    in property <string> big-name;
+    in property <string> big-info;
+    in property <image> big-picture;
+    in property <bool> big-has-picture;
+    callback big-toggle();
+    callback big-close();
     // the command palette (Ctrl+Shift+P)
     in property <bool> palette-open;
     in-out property <string> palette-text;
@@ -1533,6 +1541,7 @@ export component MainWindow inherits Window {
                         if e.text == "c" || e.text == "C" { root.clip-files(false); return accept; }
                         if e.text == "x" || e.text == "X" { root.clip-files(true); return accept; }
                         if e.text == "v" || e.text == "V" { root.paste(); return accept; }
+                        if !e.modifiers.shift && (e.text == "z" || e.text == "Z") { root.menu-chosen("undo"); return accept; }
                         if !e.modifiers.shift && (e.text == "b" || e.text == "B") { root.menu-chosen("bookmark"); return accept; }
                         if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
                         if e.modifiers.shift && (e.text == "p" || e.text == "P") { root.menu-chosen("palette"); return accept; }
@@ -1549,6 +1558,8 @@ export component MainWindow inherits Window {
                     if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
                     if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
+                    if root.big-shown && (e.text == Key.Escape || e.text == " ") { root.big-toggle(); return accept; }
+                    if e.text == " " && !e.modifiers.control && !e.modifiers.alt && root.filter == "" { root.big-toggle(); return accept; }
                     if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } else { root.cancel-cut(); } return accept; }
                     if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
                     if e.text == Key.F5 { root.refresh(); return accept; }
@@ -2000,6 +2011,54 @@ export component MainWindow inherits Window {
         }
     }
 
+    }
+
+    // ----- Space: the current file, big (the list keeps the keys: arrows move, Space/Esc close)
+    if root.big-shown: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000d8;
+        TouchArea {
+            clicked => { root.big-close(); }
+        }
+        VerticalLayout {
+            padding: 32px;
+            padding-bottom: 20px;
+            spacing: 14px;
+            Rectangle {
+                vertical-stretch: 1;
+                if root.big-has-picture: Image {
+                    source: root.big-picture;
+                    image-fit: contain;
+                    width: parent.width;
+                    height: parent.height;
+                }
+                if !root.big-has-picture: Image {
+                    source: root.big-picture;
+                    image-fit: contain;
+                    x: (parent.width - 192px) / 2;
+                    y: (parent.height - 192px) / 2;
+                    width: 192px;
+                    height: 192px;
+                }
+            }
+            Text {
+                text: root.big-name;
+                color: #ffffff;
+                font-size: 16px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.big-info + "      Space or Esc closes  ·  ↑ ↓ the next file";
+                color: #ffffffa0;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
     }
 
     // ----- the command palette (Ctrl+Shift+P): every menu entry and a few settings, by name

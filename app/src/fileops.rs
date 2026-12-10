@@ -255,6 +255,9 @@ pub struct Job {
     pub total: AtomicU64,
     pub finished: AtomicBool,
     pub errors: Mutex<Vec<String>>,
+    /// the steps done, for Undo; and whether it's undoable (an undo itself isn't)
+    pub done_steps: Mutex<Vec<Step>>,
+    pub record: AtomicBool,
 }
 
 impl Job {
@@ -267,6 +270,8 @@ impl Job {
             total: AtomicU64::new(0),
             finished: AtomicBool::new(false),
             errors: Mutex::new(vec![]),
+            done_steps: Mutex::new(vec![]),
+            record: AtomicBool::new(true),
         }
     }
     fn cancelled(&self) -> bool {
@@ -443,8 +448,10 @@ pub fn run(job: &Job, steps: &[Step]) {
         if job.cancelled() {
             break;
         }
-        if let Err(e) = step(job, s) {
-            job.error(&s.src, &e);
+        match step(job, s) {
+            Err(e) => job.error(&s.src, &e),
+            Ok(()) if !job.cancelled() => job.done_steps.lock().unwrap().push(s.clone()),
+            Ok(()) => {}
         }
     }
     job.finished.store(true, Ordering::Release);
@@ -455,6 +462,10 @@ pub fn run(job: &Job, steps: &[Step]) {
 /// Windows' own delete: to the Recycle Bin, or for good. Windows shows its own progress for
 /// a big one. Returns Windows' code (0 = done) and whether it was cancelled.
 pub fn delete(paths: &[String], permanent: bool) -> (i32, bool) {
+    if let (false, Ok(bin)) = (permanent, std::env::var(crate::undo::TEST_BIN)) {
+        crate::undo::test_recycle(&bin, paths);
+        return (0, false);
+    }
     let mut from: Vec<u16> = vec![];
     for p in paths {
         from.extend(p.encode_utf16());

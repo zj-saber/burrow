@@ -323,6 +323,22 @@ pub fn chosen(id: SharedString) {
             let _ = slint::quit_event_loop();
         }
         "palette" => crate::palette::open(),
+        "undo" => crate::undo::undo_last(),
+        "integrate_folders" | "integrate_win_e" => with(|s, ui| {
+            use crate::integration as i;
+            let folders = id == "integrate_folders";
+            let on = if folders { i::folders_command().is_none() } else { i::win_e_command().is_none() };
+            let r = if folders { i::set_folders(on) } else { i::set_win_e(on) };
+            match r {
+                Ok(()) => {
+                    let what = if folders { "Folders open in" } else { "Win+E opens" };
+                    let text = if on { format!("{what} Burrow now") } else if folders { "Folders open in Explorer again".into() } else { "Win+E opens Explorer again".into() };
+                    crate::message(s, ui, text);
+                }
+                Err(why) => crate::files::tell(s, ui, "Windows integration", "Not turned on".into(), why),
+            }
+            probe(s, ui);
+        }),
         set if set.starts_with("set:") => crate::palette::toggle_setting(&set[4..]),
         other => {
             if let Some(c) = other.strip_prefix("col_").and_then(Column::from_key) {

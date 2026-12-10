@@ -152,9 +152,15 @@ def wait_probe(cond, secs=3.0):
 
 
 def go(hwnd, path):
-    """F4 selects the address bar; type the path; Enter."""
-    key(hwnd, 0x73); time.sleep(0.1)
-    type_text(hwnd, path); time.sleep(0.1)
+    """F4 selects the address bar; type the path (again if a posted key went missing); Enter."""
+    for _ in range(3):
+        key(hwnd, 0x73)
+        if wait_probe(lambda p: p["address_editing"] == "1", 2).get("address_editing") != "1":
+            continue
+        ctrl_key(hwnd, ord("A"))
+        type_text(hwnd, path)
+        if wait_probe(lambda p: p["address"] == path, 2).get("address") == path:
+            break
     key(hwnd, 0x0D)
 
 
@@ -350,6 +356,13 @@ CLIP = os.path.join(out, "rs_app_clipboard.txt")
 if os.path.exists(CLIP):
     os.remove(CLIP)
 env = dict(os.environ); env["BURROW_PROBE"] = PROBE; env["APPDATA"] = appdata; env["BURROW_TEST_CLIPBOARD"] = CLIP
+# a registry file and a Recycle Bin of the tests' own: yours are never read or touched
+HIVE = os.path.join(out, "rs_app_hive.dat"); BIN = os.path.join(out, "rs_app_bin")
+for f in (HIVE, HIVE + ".LOG1", HIVE + ".LOG2"):
+    if os.path.exists(f):
+        os.remove(f)
+shutil.rmtree(BIN, ignore_errors=True)
+env["BURROW_TEST_HIVE"] = HIVE; env["BURROW_TEST_RECYCLE"] = BIN
 block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
 created = k32.CreateProcessW(EXE, f'"{EXE}" "{sandbox}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block), os.path.dirname(EXE),
                              ctypes.byref(si), ctypes.byref(pi))
@@ -910,8 +923,8 @@ try:
             key(hwnd, 0x28)
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
-        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,about,update"), p.get("menu"))
-        for _ in range(3):
+        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,integrate_folders,integrate_win_e,|,about,update"), p.get("menu"))
+        for _ in range(5):
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
@@ -1027,6 +1040,60 @@ try:
         p = wait_probe(lambda p: p["palette"] == "0")
         check("...and Esc closes it", p.get("palette") == "0", p.get("palette"))
         wait_probe(lambda p: not p["status"].startswith("Folder sizes"), 8)   # the message gone
+
+        # Undo (Ctrl+Z): a rename, a delete to the Recycle Bin (the tests' own), a move
+        select(hwnd, "renamed.txt")
+        key(hwnd, 0x71)
+        wait_probe(lambda p: p["editing"] == "renamed.txt")
+        type_text(hwnd, "undo-me"); key(hwnd, 0x0D)
+        p = wait_probe(lambda p: "undo-me.txt" in names_of(p))
+        check("a rename can be undone", p.get("undo_next") == "Undo rename", p.get("undo_next"))
+        ctrl_key(hwnd, ord("Z"))
+        p = wait_probe(lambda p: "renamed.txt" in names_of(p) and "undo-me.txt" not in names_of(p))
+        check("...Ctrl+Z gives back the old name", "renamed.txt" in names_of(p) and p.get("status", "").startswith("Undone"), f"{p.get('names')} / {p.get('status')}")
+        select(hwnd, "renamed.txt")
+        key(hwnd, 0x2E)
+        wait_probe(lambda p: p["dialog"] != "")
+        key(hwnd, 0x0D)                                                # Delete (to the tests' bin)
+        p = wait_probe(lambda p: "renamed.txt" not in names_of(p) and p["undo_next"].startswith("Undo delete"), 5)
+        binned = [f for f in os.listdir(BIN)] if os.path.isdir(BIN) else []
+        check("a delete to the Recycle Bin can be undone", p.get("undo_next") == "Undo delete (1 item)" and len(binned) == 2, f"{p.get('undo_next')} {binned}")
+        ctrl_key(hwnd, ord("Z"))
+        p = wait_probe(lambda p: "renamed.txt" in names_of(p), 5)
+        check("...Ctrl+Z brings it back out", os.path.exists(os.path.join(sandbox, "renamed.txt")) and os.listdir(BIN) == [], f"{p.get('names')} {os.listdir(BIN)}")
+        select(hwnd, "renamed.txt")
+        ctrl_key(hwnd, 0x58)
+        wait_probe(lambda p: p["cut"] == "1")
+        delta_dir = os.path.join(sandbox, "delta")
+        select(hwnd, "delta"); key(hwnd, 0x0D)
+        wait_probe(lambda p: p["folder"] == delta_dir)
+        ctrl_key(hwnd, 0x56)
+        p = wait_probe(lambda p: "renamed.txt" in names_of(p) and p["undo_next"].startswith("Undo move"), 5)
+        check("a move can be undone", p.get("undo_next") == "Undo move (1 item)", p.get("undo_next"))
+        ctrl_key(hwnd, ord("Z"))
+        p = wait_probe(lambda p: "renamed.txt" not in names_of(p), 5)
+        check("...Ctrl+Z moves it back", os.path.exists(os.path.join(sandbox, "renamed.txt")) and not os.path.exists(os.path.join(delta_dir, "renamed.txt")), p.get("names"))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == sandbox and "renamed.txt" in names_of(p))
+        check("...and the undo is used up", not p.get("undo_next", "").startswith("Undo move"), p.get("undo_next"))
+
+        # Windows integration, in the tests' own registry file
+        for words, field, want in (("open folders in burrow", "open_folders", '" "%V"'), ("win+e opens", "win_e", '" --new-tab')):
+            ctrl_shift_key(hwnd, ord("P"))
+            wait_probe(lambda p: p["palette"] == "1")
+            type_text(hwnd, words)
+            wait_probe(lambda p: p["palette_items"].count("integrate_") == 1)
+            key(hwnd, 0x0D)
+            p = wait_probe(lambda p: p[field] != "-", 4)
+            check(f"Tools ▸ {words}: Windows gets Burrow's command", p.get(field, "").lower() == f'"{EXE.lower()}{want.lower()}', p.get(field))
+            ctrl_shift_key(hwnd, ord("P"))
+            wait_probe(lambda p: p["palette"] == "1")
+            type_text(hwnd, words)
+            wait_probe(lambda p: p["palette_items"].count("integrate_") == 1)
+            key(hwnd, 0x0D)
+            p = wait_probe(lambda p: p[field] == "-", 4)
+            check("...and again takes it away", p.get(field) == "-", p.get(field))
+        wait_probe(lambda p: not p["status"].startswith(("Folders", "Win+E")), 8)
         wait_probe(lambda p: not p["status"].startswith("Bookmark"), 8)   # the message gone
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_toolbar.png"))
 
@@ -1063,6 +1130,22 @@ try:
         open(os.path.join(pics, "notes.txt"), "w").write("n")
         go(hwnd, pics)
         p = wait_probe(lambda p: p["folder"] == pics)
+        # Space: the current file, big; the arrows go on through the list; Space or Esc closes
+        select(hwnd, "square.png")
+        key(hwnd, 0x20)
+        p = wait_probe(lambda p: p["big"] == "1" and int(p["big_px"] or 0) >= 300, 5)
+        check("Space shows the current file big", p.get("big") == "1" and p.get("big_name") == "square.png" and int(p.get("big_px") or 0) >= 300,
+              f"{p.get('big')} {p.get('big_name')} {p.get('big_px')}")
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_big.png"))
+        key(hwnd, 0x28)
+        p = wait_probe(lambda p: p["big_name"] == "tall.jpg" and int(p["big_px"] or 0) > 0, 5)
+        check("...Down shows the next one", p.get("big_name") == "tall.jpg" and p.get("current") == "tall.jpg", f"{p.get('big_name')} {p.get('current')}")
+        key(hwnd, 0x20)
+        p = wait_probe(lambda p: p["big"] == "0")
+        check("...Space closes it", p.get("big") == "0", p.get("big"))
+        key(hwnd, 0x20); wait_probe(lambda p: p["big"] == "1"); key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p["big"] == "0")
+        check("...and so does Esc", p.get("big") == "0" and p.get("current") == "tall.jpg", p.get("big"))
         ctrl_shift_key(hwnd, ord("7"))                                 # Ctrl+Shift+7
         p = wait_probe(lambda p: p["view"] == "thumbs" and p["tiles"] == "5")
         check("Ctrl+Shift+7 shows Thumbnails", p.get("view") == "thumbs" and p.get("tiles") == "5", f"{p.get('view')} {p.get('tiles')}")
@@ -1117,7 +1200,11 @@ try:
         key(hwnd, 0x28)                                                # square.png: its picture
         p = wait_probe(lambda p: p["preview"] == "square.png" and p["preview_picture"] == "1", 6)
         check("...with the picture for a photo", p.get("preview") == "square.png" and p.get("preview_picture") == "1", f"{p.get('preview')} {p.get('preview_picture')}")
-        key(hwnd, 0x24); wait_probe(lambda p: p["current"] == "sub"); key(hwnd, 0x27)   # Home, Right: into "sub"
+        for _ in range(3):                                             # Home (a posted key can go missing)
+            key(hwnd, 0x24)
+            if wait_probe(lambda p: p["current"] == "sub").get("current") == "sub":
+                break
+        key(hwnd, 0x27)                                                # Right: into "sub"
         p = wait_probe(lambda p: p["folder"] == os.path.join(pics, "sub") and p["columns"].endswith(">sub") and p["current"] == "inside.txt")
         check("Right goes into the folder; its column follows", p.get("folder") == os.path.join(pics, "sub") and p.get("columns", "").endswith(pics + ">sub")
               and p.get("current") == "inside.txt", f"{p.get('folder')} {p.get('current')}")
@@ -1238,7 +1325,7 @@ try:
         key(h3, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...and Tools ▸ Update to it", p.get("menu", "").endswith(",about,update"), p.get("menu"))
-        for _ in range(4):
+        for _ in range(6):
             key(h3, 0x28)
         key(h3, 0x0D)
         check("...which closes this Burrow", k32.WaitForSingleObject(pi3.hProcess, 20000) == 0)
