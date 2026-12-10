@@ -1728,7 +1728,11 @@ try:
         p = wait_probe(lambda p: p["folder"] == sandbox, 8)
         check("panes: a Burrow of their own opens", h7 is not None and p.get("tabs") == f"{sandbox}|{alpha}", p.get("tabs"))
         if h7:
-            ctrl_key(h7, 0xDC)                                         # Ctrl+\
+            bs = u32.VkKeyScanW("\\")                                 # the key that types \ on this keyboard
+            if bs & 0xFF00:                                            # (Shift or AltGr needed: the palette instead)
+                palette_run(h7, "split side by side", "split_h")
+            else:
+                ctrl_key(h7, bs & 0xFF)                                # Ctrl+\
             p = wait_probe(lambda p: p.get("split") == "h" and p["folder"] == sandbox and "beta" in p.get("other_names", "").split("|"), 5)
             check("Ctrl+\\ splits: the folder again, in a live pane on the right", p.get("split") == "h" and p.get("pane") == "1" and p.get("tabs") == sandbox
                   and p.get("other_tabs") == f"{sandbox}|{alpha}", f"{p.get('split')} pane {p.get('pane')} tabs {p.get('tabs')} other {p.get('other_tabs')}")
@@ -1746,9 +1750,9 @@ try:
             sv = saved7()
             check("...the panes are kept as the Python app keeps them", sv.get("pane_layout") == {"o": "h", "c": [{"tabs": [sandbox, alpha], "cur": 0}, {"tabs": [beta], "cur": 0}]}
                   and sv.get("session_tabs") == [sandbox, alpha] and sv.get("split") == "h", f"{sv.get('pane_layout')} {sv.get('session_tabs')}")
-            ctrl_shift_key(h7, 0xDC)                                   # Ctrl+Shift+\
+            palette_run(h7, "split stacked", "split_v")
             p = wait_probe(lambda p: p.get("split") == "v")
-            check("Ctrl+Shift+\\ stacks them", p.get("split") == "v" and p.get("pane") == "0", p.get("split"))
+            check("Split stacked (palette) stacks them", p.get("split") == "v" and p.get("pane") == "0", p.get("split"))
             time.sleep(0.3); snapshot(h7, os.path.join(out, "rs_app_split.png"))
             check("Move tab to next pane (palette): it goes there, and that pane comes alive", palette_run(h7, "move tab next pane", "move_tab")
                   and wait_probe(lambda p: p.get("pane") == "1" and p["tabs"] == f"{beta}|{sandbox}").get("other_tabs") == alpha, f"{probe().get('tabs')} / {probe().get('other_tabs')}")

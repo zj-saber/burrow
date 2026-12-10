@@ -1597,6 +1597,8 @@ fn main() {
     with(|s, _| {
         s.watcher = None;
         session_changed(s);
+        // the other pane's watcher and timer go while the window's thread can still end them
+        s.other = None;
         let _ = s.settings.save();
     });
     update::restart_if_asked();
