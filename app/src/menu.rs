@@ -340,6 +340,7 @@ pub fn chosen(id: SharedString) {
             probe(s, ui);
         }),
         set if set.starts_with("set:") => crate::palette::toggle_setting(&set[4..]),
+        pick if pick.starts_with("pick:") || pick.starts_with("newtab:") => crate::palette::pick(pick),
         other => {
             if let Some(c) = other.strip_prefix("col_").and_then(Column::from_key) {
                 crate::layout::toggle_column(c);
@@ -443,7 +444,7 @@ pub fn bring_forward(ui: &MainWindow) {
     }
 }
 
-fn hwnd(ui: &MainWindow) -> Option<HWND> {
+pub(crate) fn hwnd(ui: &MainWindow) -> Option<HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = ui.window().window_handle();
     match handle.window_handle().ok()?.as_raw() {

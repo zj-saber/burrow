@@ -12,6 +12,7 @@ mod clipboard;
 mod columns;
 mod dirsizes;
 mod dnd;
+mod drives;
 mod everything;
 mod fileops;
 mod files;
@@ -26,6 +27,7 @@ mod rows;
 mod imgsize;
 mod menu;
 mod palette;
+mod peektext;
 mod selection;
 mod settings;
 mod shell;
@@ -166,6 +168,7 @@ struct State {
     update: update::Update,
     palette: palette::Palette,
     look: look::Look,
+    drives: drives::Drives,
     undos: undo::Undos,
     /// what was cut (Ctrl+X), lower-case: drawn faded until it's pasted or Esc
     cut: HashSet<String>,
@@ -494,6 +497,16 @@ fn image(s: &mut State, ext: &str, is_dir: bool, size: shell::IconSize) -> slint
 
 /// The current row and the selected rows, by name, to find them again after a change.
 /// The rows drawn again as they are (what's faded changed), selection and scroll kept.
+/// Before ejecting a drive: a tab showing a folder there moves to Home (an open folder keeps
+/// the drive busy). True if it had to.
+fn leave_drive(root: &str) -> bool {
+    let here = with(|s, _| s.folder.to_lowercase().starts_with(&root.to_lowercase()));
+    if here {
+        request(shell::home(), Keep::default(), true, Undo::None, false);
+    }
+    here
+}
+
 /// The folder read again (something in it changed), `name` selected.
 fn refresh_selecting(folder: String, name: &str) {
     request(folder, Keep::one(name), false, Undo::None, true);
@@ -671,7 +684,7 @@ fn probe(s: &State, ui: &MainWindow) {
     let sizes: Vec<String> = raw.iter().map(|r| r.size.to_string()).collect();
     drop(raw);
     let text = format!(
-        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
+        "folder={}\ntabs={}\nactive={}\nitems={}\ncurrent={}\nselected={}\nfilter={}\nfind_open={}\nhidden={}\nloading={}\nstatus={}\nstatus_right={}\nnames={}\nsizes={}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}menu={}\nend=1\n",
         s.folder,
         s.tab_rows.iter().map(|t| t.path.to_string()).collect::<Vec<_>>().join("|"),
         s.active,
@@ -699,6 +712,7 @@ fn probe(s: &State, ui: &MainWindow) {
         look::probe_lines(ui),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
+        drives::probe_lines(s),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -1128,6 +1142,7 @@ fn main() {
             update: update::Update::default(),
             palette: palette::Palette::default(),
             look: look::Look::default(),
+            drives: drives::Drives::default(),
             undos: undo::Undos::default(),
             cut: HashSet::new(),
             places_seen: HashMap::new(),
@@ -1149,6 +1164,7 @@ fn main() {
         sidebar::show_bookmarks(s, ui);
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true));
+        ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
     });
     std::thread::spawn(|| {
         shell::init_com();
@@ -1303,6 +1319,7 @@ fn main() {
     });
     ui.on_open_in_tab(|p| new_tab(p.to_string(), false));
     ui.on_bookmark_move(sidebar::move_bookmark);
+    ui.on_eject_drive(drives::eject_clicked);
     ui.on_cancel_cut(files::cancel_cut);
     ui.on_big_toggle(look::toggle);
     ui.on_big_close(look::close);
@@ -1364,6 +1381,7 @@ fn main() {
     if one_window {
         instance::listen(arrived);
     }
+    files::later(drives::watch);
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.window().on_close_requested(|| {

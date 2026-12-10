@@ -605,10 +605,15 @@ try:
         p = wait_probe(lambda p: p["dialog"] != "")
         key(hwnd, 0x25); key(hwnd, 0x25); key(hwnd, 0x0D)              # Left, Left: Replace
         t0 = time.time()
-        while time.time() - t0 < 3 and open(os.path.join(beta, "notes.txt")).read() != "hello again":
+        def text_of(path):
+            try:
+                return open(path).read()
+            except OSError:
+                return None                                            # still being written
+        while time.time() - t0 < 3 and text_of(os.path.join(beta, "notes.txt")) != "hello again":
             time.sleep(0.05)
         p = wait_probe(lambda p: p["dialog"] == "")
-        check("Replace replaces it", open(os.path.join(beta, "notes.txt")).read() == "hello again" and len(names_of(p)) == 2, p.get("names"))
+        check("Replace replaces it", text_of(os.path.join(beta, "notes.txt")) == "hello again" and len(names_of(p)) == 2, p.get("names"))
         ctrl_key(hwnd, 0x56)
         p = wait_probe(lambda p: p["dialog"] != "")
         key(hwnd, 0x1B)                                                # Esc: Cancel
@@ -963,6 +968,18 @@ try:
         p = wait_probe(lambda p: p["drive_used"] != "", 5)
         used = dict((d[:3], float(d[3:])) for d in p.get("drive_used", "").split("|") if d)
         check("local drives show how full they are", 0 < used.get("C:\\", -1) < 1, p.get("drive_used"))
+        reads = int(p.get("drive_reads") or 0)
+        check("the window watches for drives", p.get("drive_watch") == "1", p.get("drive_watch"))
+        res = ctypes.c_ulonglong()                                     # WM_DEVICECHANGE: a drive arrived (sent: it can't be posted)
+        # DEV_BROADCAST_VOLUME for an unused letter (Q:), as Windows sends for a stick: size, DBT_DEVTYP_VOLUME, reserved, unit mask, flags
+        vol = (ctypes.c_uint32 * 4)(20, 2, 0, 1 << 16); vol_buf = ctypes.create_string_buffer(bytes(vol) + b"\0\0\0\0", 20)
+        u32.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, ctypes.c_size_t, ctypes.c_void_p, W.UINT, W.UINT, ctypes.POINTER(ctypes.c_ulonglong)]
+        sent = u32.SendMessageTimeoutW(hwnd, 0x0219, 0x8000, ctypes.addressof(vol_buf), 2, 2000, ctypes.byref(res))   # SMTO_ABORTIFHUNG
+        if not sent:
+            print("     (WM_DEVICECHANGE not sent:", k32.GetLastError(), ")")
+        p = wait_probe(lambda p: int(p["drive_reads"] or 0) > reads, 5)
+        check("a drive plugged in: the drives are read again", int(p.get("drive_reads") or 0) == reads + 1, f"{reads} -> {p.get('drive_reads')}")
+        print("     (drives here that can be ejected:", p.get("drive_eject") or "none", ")")
 
         # bookmarks dragged into a new order
         alpha_dir = os.path.join(sandbox, "alpha")
@@ -995,6 +1012,15 @@ try:
         key(hwnd, 0x50, alt=True)                                      # Alt+P
         p = wait_probe(lambda p: p["preview"] == "notes.txt", 4)
         check("Alt+P shows the preview pane, with the current file", p.get("preview") == "notes.txt", p.get("preview"))
+        first = open(os.path.join(sandbox, "notes.txt")).read().splitlines()[0]
+        p = wait_probe(lambda p: p["preview_text"] == first, 4)
+        check("...a text file shows its first lines", p.get("preview_text") == first, p.get("preview_text"))
+        key(hwnd, 0x20)
+        p = wait_probe(lambda p: p["big"] == "1" and p["big_text"] == first, 4)
+        check("...and so does Space", p.get("big_text") == first, f"{p.get('big')} {p.get('big_text')!r}")
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_big_text.png"))
+        key(hwnd, 0x1B)
+        wait_probe(lambda p: p["big"] == "0")
         p = select(hwnd, "alpha")
         p = wait_probe(lambda p: p["preview"] == "alpha", 4)
         check("...a folder too, with its big icon", p.get("preview") == "alpha" and int(p.get("preview_px", "0")) >= 48, f"{p.get('preview')} {p.get('preview_px')}px")
@@ -1076,6 +1102,42 @@ try:
         key(hwnd, 0x08)
         p = wait_probe(lambda p: p["folder"] == sandbox and "renamed.txt" in names_of(p))
         check("...and the undo is used up", not p.get("undo_next", "").startswith("Undo move"), p.get("undo_next"))
+
+        # settings from the palette: theme, dates, where new tabs open
+        for words, status in (("theme as windows", "Theme as Windows"), ("theme dark", "Theme dark")):   # (dark: as it was)
+            ctrl_shift_key(hwnd, ord("P"))
+            wait_probe(lambda p: p["palette"] == "1")
+            type_text(hwnd, words)
+            wait_probe(lambda p: p["palette_items"].count("|") == 0 and p["palette_items"] != "")
+            key(hwnd, 0x0D)
+            p = wait_probe(lambda p: p["status"] == status, 4)
+            check(f"the palette sets: {status}", p.get("status") == status, p.get("status"))
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        type_text(hwnd, "dates like")
+        p = wait_probe(lambda p: p["palette_items"].count("pick:date_format") == 5)
+        check("...five date formats to pick from", p.get("palette_items", "").count("pick:date_format") == 5, p.get("palette_items"))
+        key(hwnd, 0x1B)
+        wait_probe(lambda p: p["palette"] == "0")
+
+        # a delete that fails says which program has the file open
+        locked = os.path.join(sandbox, "locked.txt")
+        open(locked, "w").write("busy")
+        k32.CreateFileW.restype = W.HANDLE
+        held = k32.CreateFileW(locked, 0x80000000, 0, None, 3, 0, None)   # GENERIC_READ, no sharing
+        key(hwnd, 0x74)                                                # F5
+        wait_probe(lambda p: "locked.txt" in names_of(p))
+        select(hwnd, "locked.txt")
+        shift_key(hwnd, 0x2E)
+        wait_probe(lambda p: p["dialog"].startswith("Delete permanently"))
+        key(hwnd, 0x25); key(hwnd, 0x0D)                               # Left: Delete
+        p = wait_probe(lambda p: p["dialog"].startswith("Delete|"), 8)
+        check("a file another program holds: the delete says which one", p.get("dialog", "").startswith("Delete|Windows couldn't delete 1 item")
+              and "python" in p.get("dialog_detail", "").lower(), f"{p.get('dialog')} / {p.get('dialog_detail')}")
+        key(hwnd, 0x0D)
+        k32.CloseHandle(held)
+        os.remove(locked)
+        wait_probe(lambda p: p["dialog"] == "")
 
         # Windows integration, in the tests' own registry file
         for words, field, want in (("open folders in burrow", "open_folders", '" "%V"'), ("win+e opens", "win_e", '" --new-tab')):

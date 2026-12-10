@@ -490,6 +490,72 @@ pub fn delete(paths: &[String], permanent: bool) -> (i32, bool) {
     (code, op.fAnyOperationsAborted != 0)
 }
 
+/// The programs that have these files open (in a folder: the files in it, up to 500), by
+/// their names, as Windows' Restart Manager tells installers. Empty if none or unknown.
+/// Touches the disk: call it on a thread.
+pub fn holders(paths: &[String]) -> Vec<String> {
+    use windows_sys::Win32::System::RestartManager::*;
+    let mut files: Vec<String> = vec![];
+    for p in paths {
+        if Path::new(p).is_dir() {
+            files_under(Path::new(p), &mut files);
+        } else {
+            files.push(p.clone());
+        }
+        if files.len() >= 500 {
+            break;
+        }
+    }
+    if files.is_empty() {
+        return vec![];
+    }
+    let wides: Vec<Vec<u16>> = files.iter().map(|f| f.encode_utf16().chain(Some(0)).collect()).collect();
+    let ptrs: Vec<*const u16> = wides.iter().map(|w| w.as_ptr()).collect();
+    let mut names = vec![];
+    unsafe {
+        let mut session = 0u32;
+        let mut key = [0u16; 64];
+        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
+            return vec![];
+        }
+        if RmRegisterResources(session, ptrs.len() as u32, ptrs.as_ptr(), 0, null(), 0, null()) == 0 {
+            let (mut need, mut have, mut reasons) = (0u32, 0u32, 0u32);
+            let _ = RmGetList(session, &mut need, &mut have, null_mut(), &mut reasons);
+            if need > 0 {
+                let mut infos: Vec<RM_PROCESS_INFO> = vec![std::mem::zeroed(); need as usize];
+                have = need;
+                if RmGetList(session, &mut need, &mut have, infos.as_mut_ptr(), &mut reasons) == 0 {
+                    for i in &infos[..have as usize] {
+                        let n = i.strAppName.iter().position(|&c| c == 0).unwrap_or(i.strAppName.len());
+                        let name = String::from_utf16_lossy(&i.strAppName[..n]);
+                        if !name.is_empty() && !names.contains(&name) {
+                            names.push(name);
+                        }
+                    }
+                }
+            }
+        }
+        RmEndSession(session);
+    }
+    names
+}
+
+/// The files in a folder and its subfolders, up to 500 in all.
+fn files_under(dir: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if out.len() >= 500 {
+            return;
+        }
+        let p = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            files_under(&p, out);
+        } else {
+            out.push(p.to_string_lossy().to_string());
+        }
+    }
+}
+
 /// Why a name can't be used, if it can't.
 pub fn bad_name(name: &str) -> Option<String> {
     let t = name.trim();

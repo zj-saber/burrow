@@ -68,6 +68,7 @@ pub fn fill(s: &mut State, ui: &MainWindow) {
     if e.mtime > 0.0 {
         info.push(shell::local_time(e.mtime));
     }
+    ui.set_big_text(SharedString::new());
     ui.set_big_name(e.name.as_str().into());
     ui.set_big_info(SharedString::from(info.join("  ·  ")));
     match if e.is_dir { None } else { thumbs::get(&thumbs::key(path.clone(), e.mtime)) } {
@@ -89,12 +90,21 @@ pub fn fill(s: &mut State, ui: &MainWindow) {
 fn sharp(path: String, token: u64) {
     std::thread::spawn(move || {
         shell::init_com();
-        let Some(pic) = thumbs::big(&path, BIG_PX) else { return };
+        let pic = thumbs::big(&path, BIG_PX);
+        // no picture: maybe text
+        let text = if pic.is_none() { crate::peektext::read(&path) } else { None };
+        if pic.is_none() && text.is_none() {
+            return;
+        }
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {
                 if s.look.token == token && ui.get_big_shown() {
-                    ui.set_big_picture(pic.image());
-                    ui.set_big_has_picture(true);
+                    if let Some(pic) = pic {
+                        ui.set_big_picture(pic.image());
+                        ui.set_big_has_picture(true);
+                    } else if let Some(text) = text {
+                        ui.set_big_text(text.into());
+                    }
                     crate::probe(s, ui);
                 }
             })
@@ -105,5 +115,13 @@ fn sharp(path: String, token: u64) {
 /// For the probe: open or not, what it shows, and how big its picture is.
 pub fn probe_lines(ui: &MainWindow) -> String {
     let px = if ui.get_big_shown() && ui.get_big_has_picture() { ui.get_big_picture().size().width } else { 0 };
-    format!("big={}\nbig_name={}\nbig_px={}\n", ui.get_big_shown() as u8, if ui.get_big_shown() { ui.get_big_name() } else { SharedString::new() }, px)
+    let first = |t: SharedString| t.lines().next().unwrap_or_default().to_string();
+    format!(
+        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\n",
+        ui.get_big_shown() as u8,
+        if ui.get_big_shown() { ui.get_big_name() } else { SharedString::new() },
+        px,
+        first(ui.get_big_text()),
+        first(ui.get_preview_text())
+    )
 }

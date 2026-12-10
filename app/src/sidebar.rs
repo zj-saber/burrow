@@ -14,6 +14,8 @@ pub struct Sidebar {
     /// mapped network drives (from the drive list) and the network icon, once read
     net_drives: Vec<PlaceData>,
     server_icon: slint::Image,
+    /// the cloud folders, kept while the section is hidden
+    cloud: Vec<PlaceData>,
 }
 
 fn data(p: Place) -> PlaceData {
@@ -23,6 +25,7 @@ fn data(p: Place) -> PlaceData {
         icon: p.icon.map(|i| i.image()).unwrap_or_default(),
         has_space: p.used.is_some(),
         used: p.used.unwrap_or_default(),
+        can_eject: p.eject,
     }
 }
 
@@ -120,12 +123,23 @@ pub fn set_server_icon(s: &mut State, ui: &MainWindow, icon: Option<shell::RawIc
     show_network(s, ui);
 }
 
-pub fn set_cloud(s: &State, ui: &MainWindow, cloud: Vec<Place>) {
-    let on = s.settings.bool("sidebar_cloud", true);
-    ui.set_cloud(model(if on { cloud.into_iter().map(data).collect() } else { vec![] }));
+pub fn set_cloud(s: &mut State, ui: &MainWindow, cloud: Vec<Place>) {
+    s.sidebar.cloud = cloud.into_iter().map(data).collect();
+    show_cloud(s, ui);
 }
 
-fn show_network(s: &State, ui: &MainWindow) {
+pub fn show_cloud(s: &State, ui: &MainWindow) {
+    let on = s.settings.bool("sidebar_cloud", true);
+    ui.set_cloud(model(if on { s.sidebar.cloud.clone() } else { vec![] }));
+}
+
+/// A drive's name in the sidebar ("BLACK (G:)").
+pub fn drive_label(ui: &MainWindow, root: &str) -> Option<String> {
+    use slint::Model;
+    ui.get_drives().iter().find(|d| d.path.eq_ignore_ascii_case(root)).map(|d| d.label.to_string())
+}
+
+pub fn show_network(s: &State, ui: &MainWindow) {
     if !s.settings.bool("sidebar_network", true) {
         ui.set_network(model(vec![]));
         return;
@@ -168,7 +182,8 @@ pub fn probe_lines(ui: &MainWindow) -> String {
         names(ui.get_network()),
         names(ui.get_drives())
     ) + &format!(
-        "drive_used={}\n",
-        ui.get_drives().iter().filter(|d| d.has_space).map(|d| format!("{}{:.3}", d.path, d.used)).collect::<Vec<_>>().join("|")
+        "drive_used={}\ndrive_eject={}\n",
+        ui.get_drives().iter().filter(|d| d.has_space).map(|d| format!("{}{:.3}", d.path, d.used)).collect::<Vec<_>>().join("|"),
+        ui.get_drives().iter().filter(|d| d.can_eject).map(|d| d.path.to_string()).collect::<Vec<_>>().join("|")
     )
 }

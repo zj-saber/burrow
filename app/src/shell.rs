@@ -333,6 +333,13 @@ pub struct Place {
     pub icon: Option<RawIcon>,
     /// how full the drive is (0..1), for a drive whose space is known
     pub used: Option<f32>,
+    /// a USB stick, card, outside disk or DVD: it can be ejected
+    pub eject: bool,
+}
+
+/// What kind of drive "E:\" is (Windows' DRIVE_ numbers: 2 removable, 3 fixed, 4 network, 5 DVD).
+pub fn drive_type(root: &str) -> u32 {
+    unsafe { GetDriveTypeW(wide(root).as_ptr()) }
 }
 
 pub fn home() -> String {
@@ -356,7 +363,7 @@ pub fn places(full: bool) -> Vec<Place> {
         .iter()
         .filter_map(|(label, id)| known_folder(id).map(|path| (label, path)))
         .filter(|(_, path)| !full || std::path::Path::new(path).is_dir())
-        .map(|(label, path)| Place { label: label.to_string(), icon: if full { path_icon(&path) } else { None }, path, used: None })
+        .map(|(label, path)| Place { label: label.to_string(), icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false })
         .collect()
 }
 
@@ -402,7 +409,8 @@ pub fn drives(full: bool) -> Vec<Place> {
         }
         // how full: local drives only (a network drive could take a while to answer)
         let used = if full && (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) { disk_space(&root).and_then(used_of) } else { None };
-        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None }, used });
+        let eject = full && kind != DRIVE_REMOTE && crate::drives::can_eject(&root, kind);
+        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None }, used, eject });
     }
     v
 }
@@ -443,7 +451,7 @@ pub fn cloud_folders(full: bool) -> Vec<Place> {
             continue;
         }
         seen.insert(key);
-        out.push(Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None });
+        out.push(Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false });
     }
     out
 }
@@ -625,11 +633,11 @@ pub fn os_message(code: u32) -> String {
 }
 
 /// How dates are written (`date_format`, the Python app's setting: a strftime pattern).
-static DATE_FORMAT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static DATE_FORMAT: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
-/// Set once at start; the default is "2026-12-07 16:45".
+/// Set at start and from the palette; the default is "2026-12-07 16:45".
 pub fn set_date_format(pattern: &str) {
-    let _ = DATE_FORMAT.set(if pattern.is_empty() { "%Y-%m-%d %H:%M".to_string() } else { pattern.to_string() });
+    *DATE_FORMAT.write().unwrap() = pattern.to_string();
 }
 
 /// A strftime pattern filled in (%Y %y %m %d %H %I %M %S %p %b %B %a %A %%; anything else
@@ -674,6 +682,13 @@ pub fn strftime(pattern: &str, y: u16, mo: u16, d: u16, h: u16, mi: u16, s: u16,
 /// A date in local time (daylight saving as it was on that date), from Unix seconds, written
 /// as `date_format` says.
 pub fn local_time(unix: f64) -> String {
+    let guard = DATE_FORMAT.read().unwrap();
+    let pattern = if guard.is_empty() { "%Y-%m-%d %H:%M" } else { guard.as_str() };
+    local_time_as(unix, pattern)
+}
+
+/// A time written with this strftime pattern.
+pub fn local_time_as(unix: f64, pattern: &str) -> String {
     use windows_sys::Win32::System::Time::*;
     let ft = (unix * 1e7) as i64 + 116_444_736_000_000_000;
     if ft <= 0 {
@@ -685,7 +700,6 @@ pub fn local_time(unix: f64) -> String {
         if FileTimeToSystemTime(&ft, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local) == 0 {
             return String::new();
         }
-        let pattern = DATE_FORMAT.get().map_or("%Y-%m-%d %H:%M", String::as_str);
         strftime(pattern, local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond, local.wDayOfWeek)
     }
 }

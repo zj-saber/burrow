@@ -60,6 +60,7 @@ export struct PlaceData {
     icon: image,
     has-space: bool,   // a drive whose space is known: a bar of how full it is
     used: float,
+    can-eject: bool,   // a USB stick, card, outside disk or DVD: an Eject button
 }
 
 export struct TabData {
@@ -483,6 +484,7 @@ component SideItem inherits Rectangle {
     callback mouse-nav(bool);
     callback drag(length);
     callback drop(length);
+    callback eject();
     height: 30px;
     border-radius: 6px;
     background: current ? Theme.select : touch.has-hover ? Theme.hover : transparent;
@@ -520,6 +522,26 @@ component SideItem inherits Rectangle {
                     background: place.used > 0.9 ? #d9534f : Theme.accent;
                 }
             }
+        }
+    }
+    // Eject: on the drive's right, over its bar's end
+    if place.can-eject: Rectangle {
+        x: parent.width - 30px;
+        y: 3px;
+        width: 24px;
+        height: parent.height - 6px;
+        border-radius: 4px;
+        background: eject-touch.has-hover ? Theme.select : transparent;
+        visible: touch.has-hover || eject-touch.has-hover || root.current;
+        Text {
+            text: "⏏";
+            color: current ? Theme.seltext : Theme.text;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        eject-touch := TouchArea {
+            clicked => { root.eject(); }
         }
     }
     if line != 0: Rectangle {
@@ -608,11 +630,32 @@ component PreviewCard inherits VerticalLayout {
     in property <string> date;
     in property <image> picture;
     in property <bool> has-picture;
+    in property <string> text;
     callback open();
     padding: 16px;
     spacing: 8px;
     alignment: start;
-    Rectangle {
+    if root.text != "" && !root.has-picture: Rectangle {
+        height: 340px;
+        background: Theme.base;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        Text {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            text: root.text;
+            color: Theme.text;
+            font-family: "Consolas";
+            font-size: 11px;
+            wrap: no-wrap;
+            overflow: clip;
+            vertical-alignment: top;
+        }
+    }
+    if root.text == "" || root.has-picture: Rectangle {
         height: 180px;
         if root.has-picture: Image {
             source: root.picture;
@@ -926,6 +969,14 @@ export component MainWindow inherits Window {
     callback open-in-tab(string);
     callback bookmark-move(int, int);       // a bookmark dragged from one place to another
     callback cancel-cut();                  // Esc after Ctrl+X
+    callback eject-drive(string);           // the sidebar's Eject button
+    in property <string> preview-text;      // a text file's first lines (pane, Columns)
+    in property <string> big-text;          // ...and in Space
+    // theme: 0 as Windows, 1 light, 2 dark
+    in property <int> theme-choice;
+    changed theme-choice => {
+        Palette.color-scheme = theme-choice == 1 ? ColorScheme.light : theme-choice == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
     property <int> bm-from: -1;             // the bookmark being dragged, and where it would go
     property <int> bm-to: -1;           // middle-click on a place: a tab behind this one
     callback open-row-in-tab(int);          // middle-click on a folder in the list
@@ -1255,6 +1306,7 @@ export component MainWindow inherits Window {
                     for d in drives: SideItem {
                         place: d;
                         current: d.path == root.folder;
+                        eject => { root.eject-drive(d.path); }
                         clicked => { root.go(d.path); }
                         middle-clicked => { root.open-in-tab(d.path); }
                         mouse-nav(f) => { root.nav(f); }
@@ -1616,7 +1668,7 @@ export component MainWindow inherits Window {
                         size: root.preview-size;
                         date: root.preview-date;
                         picture: root.preview-picture;
-                        has-picture: root.preview-has-picture;
+                        has-picture: root.preview-has-picture; text: root.preview-text;
                         open => { keys.focus(); if root.current >= 0 { root.activate(root.current); } }
                     }
                 }
@@ -1998,7 +2050,7 @@ export component MainWindow inherits Window {
                 size: root.preview-size;
                 date: root.preview-date;
                 picture: root.preview-picture;
-                has-picture: root.preview-has-picture;
+                has-picture: root.preview-has-picture; text: root.preview-text;
                 open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
             }
             if !root.preview-shown: Text {
@@ -2035,7 +2087,27 @@ export component MainWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                 }
-                if !root.big-has-picture: Image {
+                if root.big-text != "": Rectangle {
+                    x: max(0px, (parent.width - 900px) / 2);
+                    width: min(900px, parent.width);
+                    background: Theme.base;
+                    border-radius: 8px;
+                    clip: true;
+                    Text {
+                        x: 16px;
+                        y: 12px;
+                        width: parent.width - 32px;
+                        height: parent.height - 24px;
+                        text: root.big-text;
+                        color: Theme.text;
+                        font-family: "Consolas";
+                        font-size: 13px;
+                        wrap: no-wrap;
+                        overflow: clip;
+                        vertical-alignment: top;
+                    }
+                }
+                if !root.big-has-picture && root.big-text == "": Image {
                     source: root.big-picture;
                     image-fit: contain;
                     x: (parent.width - 192px) / 2;

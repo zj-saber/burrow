@@ -13,11 +13,31 @@ use crate::{chrome, with, MainWindow, MenuItem, State};
 const MENUS: [(&str, &str); 7] = [("file", "File"), ("edit", "Edit"), ("view_menu", "View"), ("sort", "Sort"), ("header", "Columns"), ("go", "Go"), ("tools", "Tools")];
 
 /// Settings with no menu entry of their own: (key, name, default).
-pub const SETTINGS: [(&str, &str, bool); 3] = [
+pub const SETTINGS: [(&str, &str, bool); 9] = [
+    ("confirm_delete", "Ask before deleting to the Recycle Bin", true),
+    ("confirm_delete_permanent", "Ask before deleting permanently", true),
+    ("use_teracopy", "Copy and move with TeraCopy (when it's installed)", true),
+    ("teracopy_close", "TeraCopy closes when it's done", false),
+    ("everything_sizes", "Folder sizes from Everything", true),
+    ("sidebar_cloud", "Sidebar shows Cloud", true),
+    ("sidebar_network", "Sidebar shows Network", true),
     ("check_updates", "Check for updates at start", true),
     ("single_instance", "One window (later starts open tabs in it)", true),
-    ("everything_sizes", "Folder sizes from Everything", true),
 ];
+
+/// Settings with a few choices: (key, name, the values, and how each is shown).
+const THEMES: [(&str, &str); 3] = [("system", "as Windows"), ("light", "light"), ("dark", "dark")];
+/// The Python app's date formats (strftime), shown as today's date in each.
+const DATE_FORMATS: [&str; 5] = ["%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M", "%m/%d/%Y %I:%M %p", "%d %b %Y %H:%M", "%Y-%m-%d %H:%M:%S"];
+
+/// The theme setting as the window's number (0 as Windows, 1 light, 2 dark).
+pub fn theme_index(value: &str) -> i32 {
+    THEMES.iter().position(|t| t.0 == value).unwrap_or(0) as i32
+}
+
+fn setting(id: String, text: String, checked: bool) -> MenuItem {
+    MenuItem { id: id.into(), text: text.into(), keys: Default::default(), enabled: true, checked, separator: false, submenu: false }
+}
 
 #[derive(Default)]
 pub struct Palette {
@@ -36,18 +56,61 @@ fn entries(s: &State, ui: &MainWindow) -> Vec<MenuItem> {
             v.push(MenuItem { text: format!("{title}: {}", m.text).into(), ..m });
         }
     }
+    let theme = theme_index(&s.settings.string("theme"));
+    for (i, (_, name)) in THEMES.iter().enumerate() {
+        v.push(setting(format!("pick:theme:{i}"), format!("Settings: Theme {name}"), theme == i as i32));
+    }
+    let date = s.settings.string("date_format");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
+    for (i, f) in DATE_FORMATS.iter().enumerate() {
+        let example = crate::shell::local_time_as(now, f);
+        v.push(setting(format!("pick:date_format:{i}"), format!("Settings: Dates like {example}"), date == *f || (date.is_empty() && i == 0)));
+    }
+    let new_tab = s.settings.string("new_tab_path");
+    let home = new_tab.is_empty() || new_tab.starts_with("::");
+    v.push(setting("newtab:home".into(), "Settings: New tabs open Home".into(), home));
+    if !s.folder.is_empty() {
+        let here = crate::folder::display_name(&s.folder);
+        v.push(setting("newtab:here".into(), format!("Settings: New tabs open {here} (this folder)"), !home && new_tab.eq_ignore_ascii_case(&s.folder)));
+    }
     for (key, name, default) in SETTINGS {
-        v.push(MenuItem {
-            id: format!("set:{key}").into(),
-            text: format!("Settings: {name}").into(),
-            keys: Default::default(),
-            enabled: true,
-            checked: s.settings.bool(key, default),
-            separator: false,
-            submenu: false,
-        });
+        v.push(setting(format!("set:{key}"), format!("Settings: {name}"), s.settings.bool(key, default)));
     }
     v
+}
+
+/// A choice from the palette: theme, date format, where new tabs open.
+pub fn pick(id: &str) {
+    with(|s, ui| {
+        let text = match id.split(':').collect::<Vec<_>>().as_slice() {
+            ["pick", "theme", i] => {
+                let Some(&(value, name)) = i.parse::<usize>().ok().and_then(|i| THEMES.get(i)) else { return };
+                s.settings.set("theme", value);
+                ui.set_theme_choice(theme_index(value));
+                format!("Theme {name}")
+            }
+            ["pick", "date_format", i] => {
+                let Some(&f) = i.parse::<usize>().ok().and_then(|i| DATE_FORMATS.get(i)) else { return };
+                s.settings.set("date_format", f);
+                crate::shell::set_date_format(f);
+                crate::redraw_rows(s, ui);
+                "Dates changed".to_string()
+            }
+            ["newtab", "home"] => {
+                s.settings.set("new_tab_path", "");
+                "New tabs open Home".to_string()
+            }
+            ["newtab", "here"] => {
+                let f = s.folder.clone();
+                s.settings.set("new_tab_path", f.as_str());
+                format!("New tabs open {}", crate::folder::display_name(&f))
+            }
+            _ => return,
+        };
+        crate::save_soon(s);
+        crate::message(s, ui, text);
+        crate::probe(s, ui);
+    })
 }
 
 /// Every word typed is somewhere in the entry's name (any case).
@@ -124,7 +187,13 @@ pub fn toggle_setting(key: &str) {
         let on = !s.settings.bool(key, default);
         s.settings.set(key, on);
         crate::save_soon(s);
-        crate::message(s, ui, format!("{name}: {}", if on { "on" } else { "off" }));
+        match key {
+            "sidebar_cloud" => crate::sidebar::show_cloud(s, ui),
+            "sidebar_network" => crate::sidebar::show_network(s, ui),
+            _ => {}
+        }
+        let later = if matches!(key, "single_instance" | "check_updates") { " (from the next start)" } else { "" };
+        crate::message(s, ui, format!("{name}: {}{later}", if on { "on" } else { "off" }));
         crate::probe(s, ui);
     })
 }

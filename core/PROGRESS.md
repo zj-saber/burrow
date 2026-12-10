@@ -375,6 +375,17 @@ today's Python app use and test them meanwhile.
                at start. Tests use a registry file (RegLoadAppKey) and a Recycle Bin of
                their own. Type-ahead dropped: typing already filters. What's left before
                part 9: core/PARITY.md.
+               8.17: drives come and go as they're plugged in (drives.rs: the window's
+               WM_DEVICECHANGE, no polling; the list read again on a thread). Eject (⏏ on a
+               USB stick, card, outside disk or DVD, as the Python app's eject.py: bus type
+               by IOCTL, then CM_Request_Device_Eject; a tab showing the drive moves Home
+               first). Text previews (peektext.rs: the first 32 KB on a thread, UTF-8, UTF-16
+               or Windows-1252, binary left out, 400 lines) in the pane, Columns and Space.
+               The palette's Settings: theme (as Windows, light, dark), the Python app's five
+               date formats, where new tabs open, delete confirmations, TeraCopy, sidebar
+               sections. A delete that fails names the programs that hold the files
+               (Restart Manager, as installers ask). Tests: the drive message is sent with a
+               real volume record (Windows won't post it); the copy race read is retried.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).

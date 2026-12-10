@@ -1,4 +1,4 @@
-# Rust port: parity with the Python app (as of part 8.16, 2026-12-09)
+# Rust port: parity with the Python app (as of part 8.17, 2026-12-09)
 
 What the Python Burrow (0.13.x) does, and where the Rust app stands. Step 9 (Rust becomes
 the stable release) needs every **Before 9** line done; **After 9** lines are the ideas list
@@ -14,8 +14,8 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | One window (later starts open tabs) | ✅ | named pipe, per settings folder |
 | Sidebar: bookmarks, places, cloud, drives, network | ✅ | bookmarks drag to reorder |
 | Drive usage bars | ✅ | |
-| **Drives appear and go as they're plugged in** (devwatch) | ❌ | WM_DEVICECHANGE, no polling. Small. |
-| **Eject** a USB stick or card (sidebar) | ❌ | needs devwatch first. Small. |
+| Drives appear and go as they're plugged in (devwatch) | ✅ | WM_DEVICECHANGE, no polling |
+| Eject a USB stick, card, outside disk or DVD (sidebar) | ✅ | |
 | Address bar: crumbs, typed paths, %VARS%, completions | ✅ | |
 | Details, Thumbnails, River, Columns views | ✅ | |
 | Per-folder layout (shared or own), sort, columns | ✅ | |
@@ -24,7 +24,7 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Copy, cut, paste, drag and drop, TeraCopy | ✅ | |
 | Cut items drawn faded | ✅ | Python also tints *copied* items; left out (noise) |
 | Delete (Recycle Bin, permanent), confirm | ✅ | |
-| **Why a delete failed** (whyfail: which program has it open) | ❌ | Restart Manager. Medium. Worth it: the commonest failure. |
+| Why a delete failed (which program has it open) | ✅ | Restart Manager |
 | Rename in place, new folder or file | ✅ | |
 | Undo (Ctrl+Z) | ✅ | **new**: Python has none |
 | Extract here / to folder, add to archive | ✅ | |
@@ -32,9 +32,9 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Menu bar, ☰, command bar, shortcuts | ✅ | |
 | Command palette | ✅ | **new** |
 | Preview pane: pictures, details | ✅ | |
-| **Preview of text files** (pane and Space) | ❌ | plain text first; syntax colors after 9. Small. |
-| Space: big look (Quick Look) | 🟡 | pictures and icons; text with the line above |
-| **Settings** that matter day to day | 🟡 | palette has 3 switches. Needs: theme (light/dark/system), confirm delete, TeraCopy on/path, new tab folder, date format. Add to the palette's Settings, no window (see below). |
+| Preview of text files (pane, Columns, Space) | ✅ | plain; syntax colors after 9 |
+| Space: big look (Quick Look) | ✅ | pictures and text |
+| Settings that matter day to day | ✅ | in the palette: theme, dates, new tabs, confirmations, TeraCopy, sidebar sections. TeraCopy's path stays in settings.json (set by the Python app). |
 | Updates from GitHub | ✅ | nightlies; the stable channel at 9 |
 | Windows integration: open folders, Win+E | ✅ | same registry entries as Python's |
 | Light/dark from Windows | ✅ | |

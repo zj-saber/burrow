@@ -273,6 +273,22 @@ fn peek_now(s: &mut State, ui: &MainWindow) {
 
 /// The file's picture (Windows' thumbnail, made like Thumbnails'), else its big icon.
 fn show_picture(s: &mut State, ui: &MainWindow, e: &Entry, path: &str) {
+    ui.set_preview_text(SharedString::new());
+    if !e.is_dir {
+        // a text file shows its first lines (read on a thread)
+        let (path, token) = (path.to_string(), s.columns.token);
+        std::thread::spawn(move || {
+            let Some(text) = crate::peektext::read(&path) else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|s, ui| {
+                    if s.columns.token == token && !ui.get_preview_has_picture() {
+                        ui.set_preview_text(text.into());
+                        probe(s, ui);
+                    }
+                })
+            });
+        });
+    }
     match if e.is_dir { None } else { thumbs::get(&thumbs::key(path.to_string(), e.mtime)) } {
         Some(img) => {
             ui.set_preview_picture(img);

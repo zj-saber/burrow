@@ -491,6 +491,8 @@ fn delete_with(paths: Vec<String>, permanent: bool, said: Option<String>) {
         shell::init_com(); // Windows' own progress and questions need it
         let (code, aborted) = fileops::delete(&paths, permanent);
         let (left, gone): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| fileops::exists(p));
+        // what's keeping them (asked only when something's left)
+        let held = if left.is_empty() || aborted { vec![] } else { fileops::holders(&left) };
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {
                 task_end(s, ui, id);
@@ -501,7 +503,12 @@ fn delete_with(paths: Vec<String>, permanent: bool, said: Option<String>) {
                 }
                 if !left.is_empty() && !aborted {
                     let names: Vec<&str> = left.iter().map(|p| fileops::file_name(p)).collect();
-                    let detail = format!("{}\n\n(Windows' answer: {code:#x})", list(&names, 8));
+                    let why = if held.is_empty() {
+                        format!("(Windows' answer: {code:#x})")
+                    } else {
+                        format!("In use by {}. Close {} and try again.", held.join(", "), if held.len() == 1 { "it" } else { "them" })
+                    };
+                    let detail = format!("{}\n\n{why}", list(&names, 8));
                     tell(s, ui, "Delete", format!("Windows couldn't delete {}:", items(left.len())), detail);
                 }
                 probe(s, ui);
@@ -649,5 +656,6 @@ pub fn after_show(s: &mut State, ui: &MainWindow) {
 pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let dialog = s.files.dialogs.front().filter(|_| ui.get_dialog_shown()).map(|d| format!("{}|{}|{}", d.title, d.text, d.buttons.join(","))).unwrap_or_default();
     let task = if ui.get_task_shown() { ui.get_task_text().to_string() } else { String::new() };
-    format!("dialog={dialog}\ntask={task}\nlast_task={}\nediting={}\n", s.files.last_task, s.files.editing.clone().unwrap_or_default())
+    let detail = s.files.dialogs.front().filter(|_| ui.get_dialog_shown()).map(|d| d.detail.replace('\n', " / ")).unwrap_or_default();
+    format!("dialog={dialog}\ndialog_detail={detail}\ntask={task}\nlast_task={}\nediting={}\n", s.files.last_task, s.files.editing.clone().unwrap_or_default())
 }
