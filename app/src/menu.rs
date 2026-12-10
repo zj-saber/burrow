@@ -50,6 +50,7 @@ fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
     let mut v = vec![item("open", "Open", "Enter")];
     if sel.iter().any(|(_, d)| *d) {
         v.push(item("open_tab", "Open in new tab", "Ctrl+Enter"));
+        v.push(item("open_window", "Open in new window", ""));
     }
     if let [(_, false)] = sel {
         v.push(item("open_with", "Open with…", ""));
@@ -109,6 +110,39 @@ pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
         let sel = selected(s);
         let items = if sel.is_empty() { background_items(s) } else { file_items(s, &sel) };
         show_menu(s, ui, items, x, y, keyboard);
+        true
+    });
+    if shown {
+        later(|| with(|_, ui| ui.invoke_show_menu()));
+    }
+}
+
+/// A tab right-clicked (in the live pane, or with `other` in the other pane, which comes
+/// alive with it): it shows, and its menu opens at window point (x, y).
+pub fn tab_menu(other: bool, i: i32, x: f32, y: f32) {
+    let i = i.max(0) as usize;
+    if other {
+        crate::panes::activate(Some(i), None);
+    } else {
+        crate::switch_tab(i);
+    }
+    let shown = with(|s, ui| {
+        if ui.get_dialog_shown() {
+            return false;
+        }
+        let split = s.other.is_some();
+        let mut items = vec![
+            item("close_tab", "Close tab", "Ctrl+W"),
+            item("new_tab", "New tab", "Ctrl+T"),
+            sep(),
+            item("tab_split_h", "Open in split right", ""),
+            item("tab_split_v", "Open in split below", ""),
+        ];
+        if split {
+            items.extend([item("move_tab", "Move tab to next pane", "Ctrl+Alt+M"), item("rotate_split", "Rotate split (side by side / stacked)", ""), item("unsplit", "Single pane", "")]);
+        }
+        items.extend([sep(), item("tab_window", "Open in new window", "")]);
+        show_menu(s, ui, items, x, y, false);
         true
     });
     if shown {
@@ -209,6 +243,30 @@ pub fn chosen(id: SharedString) {
                 new_tab(d, false);
             }
         }
+        "open_window" => {
+            let dirs: Vec<String> = with(|s, _| selected(s).into_iter().filter(|(_, d)| *d).map(|(p, _)| p).collect());
+            if !dirs.is_empty() {
+                crate::new_window(dirs);
+            }
+        }
+        "new_window" => crate::new_window(vec![]),
+        "tab_window" => {
+            let folder = with(|s, _| s.folder.clone());
+            crate::new_window(if folder.is_empty() { vec![] } else { vec![folder] });
+        }
+        "split_h" => crate::panes::split(crate::panes::Split::Side, false),
+        "split_v" => crate::panes::split(crate::panes::Split::Stacked, false),
+        "tab_split_h" => crate::panes::split(crate::panes::Split::Side, true),
+        "tab_split_v" => crate::panes::split(crate::panes::Split::Stacked, true),
+        "rotate_split" => crate::panes::rotate(),
+        "unsplit" => crate::panes::unsplit(),
+        "other_pane" => {
+            if !crate::panes::activate(None, None) {
+                crate::panes::tell("One pane: split it first (Ctrl+\\)");
+            }
+        }
+        "move_tab" => crate::panes::move_tab(),
+        "preview_play" => crate::look::play(),
         "open_with" => {
             if let Some((p, _)) = with(|s, _| selected(s).into_iter().find(|(_, d)| !d)) {
                 shell::open_with(&p);
@@ -324,6 +382,8 @@ pub fn chosen(id: SharedString) {
             probe(s, ui);
         }),
         "quit" => {
+            // Exit (Ctrl+Q): Burrow ends, even when it's ready in the background
+            crate::tools::close_all();
             with(crate::remember_window);
             let _ = slint::quit_event_loop();
         }
@@ -480,23 +540,28 @@ pub fn start_drag(x: f32, y: f32) {
 
 /// Where files dragged to window point (x, y) would go, and how: the folder row under the
 /// mouse, else the open folder; nothing for a folder into itself or where they already are.
-fn drop_at(s: &State, ui: &MainWindow, paths: &[String], x: f32, y: f32, keys: u32, allowed: u32) -> Option<(i32, String, u32)> {
-    if paths.is_empty() || s.folder.is_empty() || ui.get_dialog_shown() || ui.get_loading() || ui.get_menu_shown() {
+/// Over the other pane (split panes), its folder or a folder row there: `other` is true.
+fn drop_at(s: &State, ui: &MainWindow, paths: &[String], x: f32, y: f32, keys: u32, allowed: u32) -> Option<(i32, String, u32, bool)> {
+    if paths.is_empty() || ui.get_dialog_shown() || ui.get_menu_shown() {
         return None;
     }
     let row = ui.invoke_drop_row_at(x, y);
-    if row < -1 {
-        return None; // not over the list
-    }
-    let target = match s.view.get(row.max(0) as usize) {
-        Some(&i) if row >= 0 => s.entries[i].path(&s.folder),
-        _ => s.folder.clone(),
+    let (row, target, other) = if row >= -1 && !s.folder.is_empty() && !ui.get_loading() {
+        let target = match s.view.get(row.max(0) as usize) {
+            Some(&i) if row >= 0 => s.entries[i].path(&s.folder),
+            _ => s.folder.clone(),
+        };
+        (row, target, false)
+    } else {
+        // not over the list: perhaps over the other pane
+        let (row, target) = crate::panes::drop_target(s, ui, x, y)?;
+        (row, target, true)
     };
     if paths.iter().any(|p| fileops::is_inside(&target, p) || fileops::same_path(fileops::parent_of(p), &target)) {
         return None;
     }
     let effect = dnd::choose_effect(keys, allowed, fileops::same_volume(&paths[0], &target));
-    (effect != dnd::DROPEFFECT_NONE).then_some((row, target, effect))
+    (effect != dnd::DROPEFFECT_NONE).then_some((row, target, effect, other))
 }
 
 /// The window's icons (title bar, taskbar, Alt+Tab): the exe's own, built in by build.rs.
@@ -536,18 +601,27 @@ pub fn accept_drops() {
                 with(|s, ui| {
                     let (x, y) = point(ui, sx, sy);
                     let found = drop_at(s, ui, paths, x, y, keys, allowed);
-                    ui.set_drop_row(found.as_ref().map_or(-1, |f| f.0));
+                    let live = found.as_ref().filter(|f| !f.3);
+                    let other = found.as_ref().filter(|f| f.3);
+                    ui.set_drop_row(live.map_or(-1, |f| f.0));
+                    ui.set_other_drop(other.map_or(-2, |f| f.0));
                     found.map_or(dnd::DROPEFFECT_NONE, |f| f.2)
                 })
             }),
-            leave: Box::new(|| with(|_, ui| ui.set_drop_row(-1))),
+            leave: Box::new(|| {
+                with(|_, ui| {
+                    ui.set_drop_row(-1);
+                    ui.set_other_drop(-2);
+                })
+            }),
             drop: Box::new(move |paths, sx, sy, keys, allowed| {
                 let found = with(|s, ui| {
                     ui.set_drop_row(-1);
+                    ui.set_other_drop(-2);
                     let (x, y) = point(ui, sx, sy);
                     drop_at(s, ui, paths, x, y, keys, allowed)
                 });
-                let Some((_, target, effect)) = found else { return dnd::DROPEFFECT_NONE };
+                let Some((_, target, effect, _)) = found else { return dnd::DROPEFFECT_NONE };
                 let moving = effect == dnd::DROPEFFECT_MOVE;
                 files::transfer(paths.to_vec(), target, moving, false, Engine::Default);
                 // a move Burrow does itself: the source mustn't delete anything

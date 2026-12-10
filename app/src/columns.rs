@@ -184,6 +184,7 @@ pub fn current_changed(s: &mut State, ui: &MainWindow) {
     }
     let target = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)).map(|&i| s.entries[i].path(&s.folder));
     let Some(target) = target.filter(|_| pane || !s.find.searched) else {
+        crate::look::stop_pane(s, ui);
         s.columns.peeked.clear();
         ui.set_peek_shown(false);
         ui.set_preview_shown(false);
@@ -203,6 +204,7 @@ fn pane(s: &State, ui: &MainWindow) -> bool {
 /// Alt+P: the preview pane opens or closes.
 pub fn toggle_pane(s: &mut State, ui: &MainWindow) {
     let on = !ui.get_pane_shown();
+    crate::look::stop_pane(s, ui);
     ui.set_pane_shown(on);
     if s.settings.set("preview_pane", on) {
         crate::save_soon(s);
@@ -218,8 +220,13 @@ pub fn toggle_pane(s: &mut State, ui: &MainWindow) {
 }
 
 fn peek_now(s: &mut State, ui: &MainWindow) {
-    let Some(&i) = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)) else { return };
+    crate::look::stop_pane(s, ui);
+    let Some(&i) = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)) else {
+        ui.set_preview_playable(false);
+        return;
+    };
     let e = s.entries[i].clone();
+    ui.set_preview_playable(crate::look::playable(&e.ext, e.is_dir));
     let path = e.path(&s.folder);
     s.columns.peeked = path.clone();
     s.columns.token += 1;

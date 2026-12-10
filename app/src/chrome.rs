@@ -262,6 +262,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
         "main" => vec![sub("file", "File"), sub("edit", "Edit"), sub("view_menu", "View"), sub("go", "Go"), sub("tools", "Tools")],
         "file" => vec![
             item("new_tab", "New tab", "Ctrl+T"),
+            item("new_window", "New window", "Ctrl+N"),
             on(item("reopen_tab", "Reopen closed tab", "Ctrl+Shift+T"), !s.closed.is_empty()),
             sep(),
             item("new_folder", "New folder", "Ctrl+Shift+N"),
@@ -310,6 +311,15 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             check(item("fullscreen", "Full screen", "F11"), ui.window().is_fullscreen()),
             sep(),
             item("palette", "Command palette", "Ctrl+Shift+P"),
+            sep(),
+            check(item("split_h", "Split side by side", "Ctrl+\\"), s.split == crate::panes::Split::Side),
+            check(item("split_v", "Split stacked", "Ctrl+Shift+\\"), s.split == crate::panes::Split::Stacked),
+            on(item("rotate_split", "Rotate split", "Ctrl+Alt+\\"), s.other.is_some()),
+            on(item("unsplit", "Single pane", ""), s.other.is_some()),
+            on(item("other_pane", "Next pane", "F6"), s.other.is_some()),
+            item("move_tab", "Move tab to next pane", "Ctrl+Alt+M"),
+            sep(),
+            on(item("preview_play", "Play the selected video or music", ""), ui.get_preview_playable() && ui.get_pane_shown() && !ui.get_preview_playing()),
             ],
         ]
         .concat(),

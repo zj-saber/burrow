@@ -21,6 +21,16 @@ export struct RowData {
     place: string,
 }
 
+// A row of the other pane's list (split panes): a plain Details list.
+export struct PaneRow {
+    name: string,
+    size: string,
+    modified: string,
+    icon: image,
+    is-dir: bool,
+    dim: bool,
+}
+
 // One of the list's columns after Name, as the layout has it: `key` is its index in the
 // Python app's order (1 size, 2 type, 3 modified, 4 created, 5 accessed, 6 ext, 7 attrs,
 // 8 status).
@@ -576,6 +586,7 @@ component TabItem inherits Rectangle {
     in property <bool> active;
     callback select();
     callback close();
+    callback menu(length, length);          // right-click: window point
     property <bool> hover: touch.has-hover || close-touch.has-hover;
     height: 32px;
     border-radius: 6px;
@@ -586,6 +597,9 @@ component TabItem inherits Rectangle {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.select(); }
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.close(); }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
         }
     }
     HorizontalLayout {
@@ -623,6 +637,185 @@ component TabItem inherits Rectangle {
     }
 }
 
+// A pane's tabs (with split panes each pane has its own strip; `live` marks the pane the
+// address bar and keys are for).
+component TabStrip inherits Rectangle {
+    in property <[TabData]> tabs;
+    in property <int> active;
+    in property <bool> live;                // split: the live pane's strip (an accent line)
+    in property <bool> split;
+    callback select(int);
+    callback close(int);
+    callback new-tab();
+    callback menu(int, length, length);
+    height: 38px;
+    background: Theme.window;
+    // tabs share the width, between these sizes
+    property <length> tab-w: min(220px, max(48px, (self.width - 16px - 34px) / max(1, tabs.length) - 2px));
+    TouchArea {
+        double-clicked => { root.new-tab(); }
+    }
+    HorizontalLayout {
+        // placed, not laid out: the tabs' widths come from the strip's
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 6px;
+        spacing: 2px;
+        alignment: start;
+        for t[i] in tabs: TabItem {
+            tab: t;
+            active: i == root.active;
+            width: root.tab-w;
+            select => { root.select(i); }
+            close => { root.close(i); }
+            menu(x, y) => { root.menu(i, x, y); }
+        }
+        NavButton { glyph: "\u{E710}"; clicked => { root.new-tab(); } }
+    }
+    if root.split: Rectangle {
+        y: 0;
+        height: 2px;
+        background: root.live ? Theme.accent : transparent;
+    }
+}
+
+// The pane that isn't live (split panes): its tabs, its folder and a plain list of what's
+// in it. A click brings it alive (the row clicked selected); a double-click opens the row.
+component OtherPane inherits Rectangle {
+    in property <[TabData]> tabs;
+    in property <int> active;
+    in property <[PaneRow]> rows;
+    in property <string> folder;
+    in property <string> status;
+    in property <int> drop: -2;             // files dragged over: -1 the pane, else a folder row
+    callback select-tab(int);
+    callback close-tab(int);
+    callback tab-menu(int, length, length);
+    callback clicked(int);                  // a row, or -1: empty space
+    callback opened(int);
+    callback menu(int, length, length);
+    property <length> row-h: 26px;
+    background: Theme.base;
+    clip: true;
+    // the row under window point (x, y), if it's a folder; -1 elsewhere in the list, -2 outside
+    public function drop-row-at(x: length, y: length) -> int {
+        let lx = x - self.absolute-position.x;
+        let ly = y - self.absolute-position.y;
+        if self.width <= 0 || lx < 0 || ly < 0 || lx > self.width || ly > self.height { return -2; }
+        let ry = y - list.absolute-position.y - list.content-y;
+        if y < list.absolute-position.y { return -1; }
+        let r = floor(ry / row-h);
+        return r >= 0 && r < rows.length && rows[r].is-dir ? r : -1;
+    }
+    VerticalLayout {
+        TabStrip {
+            tabs: root.tabs;
+            active: root.active;
+            split: true;
+            live: false;
+            select(i) => { root.select-tab(i); }
+            close(i) => { root.close-tab(i); }
+            new-tab => { root.clicked(-1); }
+            menu(i, x, y) => { root.tab-menu(i, x, y); }
+        }
+        Rectangle {
+            height: 30px;
+            background: Theme.window;
+            TouchArea { clicked => { root.clicked(-1); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+                Text {
+                    text: root.folder;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.status;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            vertical-stretch: 1;
+            border-width: root.drop == -1 ? 2px : 0px;
+            border-color: Theme.accent;
+            TouchArea {
+                clicked => { root.clicked(-1); }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                        root.menu(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            list := ListView {
+                for r[i] in root.rows: Rectangle {
+                    height: root.row-h;
+                    background: i == root.drop ? Theme.hover : row-touch.has-hover ? Theme.hover : transparent;
+                    border-width: i == root.drop ? 1px : 0px;
+                    border-color: Theme.accent;
+                    row-touch := TouchArea {
+                        clicked => { root.clicked(i); }
+                        double-clicked => { root.opened(i); }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                                root.menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        Image {
+                            source: r.icon;
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - 16px) / 2;
+                        }
+                        Text {
+                            text: r.name;
+                            color: r.dim ? Theme.dim : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: r.size;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            width: 72px;
+                        }
+                        Text {
+                            text: r.modified;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                            width: 120px;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            if root.rows.length == 0: Text {
+                text: root.status == "Loading…" ? "" : "This folder is empty";
+                color: Theme.dim;
+                horizontal-alignment: center;
+                y: 24px;
+            }
+        }
+    }
+}
+
 // A file's picture (or big icon), name, type, size and date, with an Open button.
 component PreviewCard inherits VerticalLayout {
     in property <string> name;
@@ -632,7 +825,11 @@ component PreviewCard inherits VerticalLayout {
     in property <image> picture;
     in property <bool> has-picture;
     in property <string> text;
+    in property <bool> playable;            // video or music Windows can play here
+    in property <bool> playing;             // ...and it's playing: Windows' player is over the picture
     callback open();
+    callback play();
+    callback play-area(length, length, length, length);
     padding: 16px;
     spacing: 8px;
     alignment: start;
@@ -656,7 +853,15 @@ component PreviewCard inherits VerticalLayout {
             vertical-alignment: top;
         }
     }
-    if root.text == "" || root.has-picture: Rectangle {
+    if root.playing: Rectangle {
+        height: 220px;
+        background: black;
+        border-radius: 6px;
+        init => { root.play-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        changed width => { root.play-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        changed absolute-position => { root.play-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    if !root.playing && (root.text == "" || root.has-picture): Rectangle {
         height: 180px;
         if root.has-picture: Image {
             source: root.picture;
@@ -687,6 +892,17 @@ component PreviewCard inherits VerticalLayout {
             border-color: Theme.border;
             open-text := Text { text: "Open"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
             open-touch := TouchArea { clicked => { root.open(); } }
+        }
+        if root.playable && !root.playing: Rectangle { width: 6px; }
+        if root.playable && !root.playing: Rectangle {
+            width: play-text.preferred-width + 24px;
+            height: 28px;
+            border-radius: 6px;
+            background: play-touch.has-hover ? Theme.select : Theme.hover;
+            border-width: 1px;
+            border-color: Theme.border;
+            play-text := Text { text: "\u{25B6}  Play"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+            play-touch := TouchArea { clicked => { root.play(); } }
         }
     }
 }
@@ -905,6 +1121,13 @@ export component MainWindow inherits Window {
     callback big-cover(bool);               // a menu, dialog or the palette is over Space
     out property <bool> big-covered: root.big-shown && (root.menu-shown || root.dialog-shown || root.palette-open);
     changed big-covered => { root.big-cover(self.big-covered); }
+    // video or music in the preview pane, played by Windows' player (laid over the picture)
+    in property <bool> preview-playable;
+    in property <bool> preview-playing;
+    callback preview-play();
+    callback preview-area(length, length, length, length);
+    out property <bool> preview-covered: root.preview-playing && (root.menu-shown || root.dialog-shown || root.palette-open);
+    changed preview-covered => { root.big-cover(self.preview-covered); }
     // the command palette (Ctrl+Shift+P)
     in property <bool> palette-open;
     in-out property <string> palette-text;
@@ -974,6 +1197,24 @@ export component MainWindow inherits Window {
     callback select-tab(int);
     callback cycle-tab(int);                // +1 next, -1 previous
     callback open-in-tab(string);
+    // split panes: 0 one pane, 1 side by side, 2 stacked; which side is live (0 left or top)
+    in property <int> split;
+    in property <int> live-pane;
+    in property <[TabData]> other-tabs;
+    in property <int> other-active;
+    in property <[PaneRow]> other-rows;
+    in property <string> other-folder;
+    in property <string> other-status;
+    in property <int> other-drop: -2;
+    callback other-tab(int);
+    callback other-close-tab(int);
+    callback other-click(int);
+    callback other-open(int);
+    callback other-menu(int, length, length);
+    callback tab-menu(bool, int, length, length);   // other pane?, tab, window point
+    public function other-drop-row-at(x: length, y: length) -> int {
+        return other-box.drop-row-at(x, y);
+    }
     callback bookmark-move(int, int);       // a bookmark dragged from one place to another
     callback cancel-cut();                  // Esc after Ctrl+X
     callback eject-drive(string);           // the sidebar's Eject button
@@ -1170,7 +1411,19 @@ export component MainWindow inherits Window {
 
     // Tab keys, wherever the focus is (the list or the address bar).
     function tab-key(e: KeyEvent) -> bool {
-        if !e.modifiers.control || e.modifiers.alt { return false; }
+        if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt { root.menu-chosen("other_pane"); return true; }
+        if !e.modifiers.control { return false; }
+        // the \ key (Shift types | ; Ctrl on its own can type a control character)
+        let backslash = e.text == "\\" || e.text == "|" || e.text == "\u{1c}";
+        // (Ctrl+Alt is AltGr on many keyboards: typing in the address bar, it's typing)
+        if e.modifiers.alt {
+            if root.address-focused { return false; }
+            if backslash { root.menu-chosen("rotate_split"); return true; }
+            if e.text == "m" || e.text == "M" { root.menu-chosen("move_tab"); return true; }
+            return false;
+        }
+        if backslash { root.menu-chosen(e.modifiers.shift ? "split_v" : "split_h"); return true; }
+        if (e.text == "n" || e.text == "N") && !e.modifiers.shift { root.menu-chosen("new_window"); return true; }
         if e.text == "t" || e.text == "T" {
             if e.modifiers.shift { root.reopen-tab(); } else { root.new-tab(); }
             return true;
@@ -1338,34 +1591,13 @@ export component MainWindow inherits Window {
             // preview pane fits and the window can be narrow
             min-width: 360px;
             horizontal-stretch: 1;
-            strip := Rectangle {
-                height: 38px;
-                background: Theme.window;
-                // tabs share the width, between these sizes
-                property <length> tab-w: min(220px, max(48px, (self.width - 16px - 34px) / max(1, tabs.length) - 2px));
-                TouchArea {
-                    double-clicked => { root.new-tab(); }
-                }
-                HorizontalLayout {
-                    // placed, not laid out: the tabs' widths come from the strip's
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    padding-top: 6px;
-                    spacing: 2px;
-                    alignment: start;
-                    for t[i] in tabs: TabItem {
-                        tab: t;
-                        active: i == root.active-tab;
-                        width: strip.tab-w;
-                        select => { root.select-tab(i); }
-                        close => { root.close-tab(i); }
-                    }
-                    NavButton { glyph: "\u{E710}"; clicked => { root.new-tab(); } }
-                }
+            if root.split == 0: TabStrip {
+                tabs: root.tabs;
+                active: root.active-tab;
+                select(i) => { root.select-tab(i); }
+                close(i) => { root.close-tab(i); }
+                new-tab => { root.new-tab(); }
+                menu(i, x, y) => { root.tab-menu(false, i, x, y); }
             }
             if root.command-bar: Rectangle {
                 height: 40px;
@@ -1529,417 +1761,469 @@ export component MainWindow inherits Window {
             }
             Rectangle { height: 1px; background: Theme.border; }
 
-            // column headers
-            if root.view-mode == 0: header := Rectangle {
-                height: 28px;
-                clip: true;
-                HorizontalLayout {
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    HeaderCell {
-                        title: "Name"; index: 0; sort-col: root.sort-col; sort-asc: root.sort-asc; horizontal-stretch: 1; min-width: 80px;
-                        clicked(i) => { root.sort-by(i); }
-                        menu(x, y) => { root.bar-menu("header", x, y); }
-                    }
-                    for c[ci] in root.list-cols: HeaderCell {
-                        title: c.title; index: c.key; sort-col: root.sort-col; sort-asc: root.sort-asc; right: c.right; width: c.w; movable: true;
-                        clicked(i) => { root.sort-by(i); }
-                        menu(x, y) => { root.bar-menu("header", x, y); }
-                        resized(w) => { root.col-resize(ci, w); }
-                        resize-done => { root.col-resize-done(); }
-                        dragged(x) => { root.col-drag(ci, x, header.width); }
-                        dropped(x) => { root.col-drop(ci, x, header.width); }
-                    }
-                }
-                if root.col-drop-x >= 0: Rectangle {
-                    x: root.col-drop-x - 1px;
-                    width: 2px;
-                    background: Theme.accent;
-                }
-            }
-
-            keys := FocusScope {
+            // the files; with split panes, the live pane and the other one (placed by hand, so
+            // either side can be the live one)
+            split-area := Rectangle {
                 vertical-stretch: 1;
-                key-pressed(e) => {
-                    if root.tab-key(e) { return accept; }
-                    if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
-                        if e.text == "c" || e.text == "C" { root.menu-chosen("copy_path"); return accept; }
-                        if e.text == "v" || e.text == "V" { root.menu-chosen("paste_tc"); return accept; }
-                        if e.text == "x" || e.text == "X" { root.menu-chosen("extract"); return accept; }
+                property <length> half-w: (self.width - 1px) / 2;
+                property <length> half-h: (self.height - 1px) / 2;
+                VerticalLayout {
+                    x: root.split == 1 && root.live-pane == 1 ? split-area.half-w + 1px : 0;
+                    y: root.split == 2 && root.live-pane == 1 ? split-area.half-h + 1px : 0;
+                    width: root.split == 1 ? split-area.half-w : split-area.width;
+                    height: root.split == 2 ? split-area.half-h : split-area.height;
+                    if root.split != 0: TabStrip {
+                        tabs: root.tabs;
+                        active: root.active-tab;
+                        split: true;
+                        live: true;
+                        select(i) => { root.select-tab(i); }
+                        close(i) => { root.close-tab(i); }
+                        new-tab => { root.new-tab(); }
+                        menu(i, x, y) => { root.tab-menu(false, i, x, y); }
                     }
-                    if e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt {
-                        if e.text == "i" || e.text == "I" { root.menu-chosen("invert"); return accept; }
-                        if e.text == "q" || e.text == "Q" { root.menu-chosen("quit"); return accept; }
-                        if e.text == "f" || e.text == "F" { root.open-find(); return accept; }
-                    }
-                    if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
-                        if e.text == "6" || e.text == "^" { root.view-mode-chosen(0); return accept; }
-                        if e.text == "7" || e.text == "&" { root.view-mode-chosen(1); return accept; }
-                        if e.text == "8" || e.text == "*" { root.view-mode-chosen(2); return accept; }
-                        if e.text == "l" || e.text == "L" { root.view-mode-chosen(3); return accept; }
-                    }
-                    if tiled && !e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow
-                            || e.text == Key.RightArrow || e.text == Key.Home || e.text == Key.End || e.text == Key.PageUp || e.text == Key.PageDown) {
-                        root.grid-key(e.text, e.modifiers.control, e.modifiers.shift);
-                        return accept;
-                    }
-                    if in-columns && !e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift {
-                        if e.text == Key.RightArrow { if current >= 0 && rows[current].is-dir { root.activate(current); } return accept; }
-                        if e.text == Key.LeftArrow { root.up(); return accept; }
-                    }
-                    if e.modifiers.alt && !e.modifiers.control {
-                        if e.text == Key.Home { root.menu-chosen("home"); return accept; }
-                        if e.text == "b" || e.text == "B" { root.menu-chosen("sidebar"); return accept; }
-                        if e.text == "p" || e.text == "P" { root.menu-chosen("preview_pane"); return accept; }
-                    }
-                    if e.text == Key.F11 { root.menu-chosen("fullscreen"); return accept; }
-                    if (e.text == Key.F10 && e.modifiers.shift) || e.text == Key.Menu { key-menu(); return accept; }
-                    if e.text == Key.Return && e.modifiers.control { root.menu-chosen("open_tab"); return accept; }
-                    if e.text == Key.Return && e.modifiers.alt { root.menu-chosen("properties"); return accept; }
-                    if e.modifiers.control && !e.modifiers.alt {
-                        if e.text == "c" || e.text == "C" { root.clip-files(false); return accept; }
-                        if e.text == "x" || e.text == "X" { root.clip-files(true); return accept; }
-                        if e.text == "v" || e.text == "V" { root.paste(); return accept; }
-                        if !e.modifiers.shift && (e.text == "z" || e.text == "Z") { root.menu-chosen("undo"); return accept; }
-                        if !e.modifiers.shift && (e.text == "b" || e.text == "B") { root.menu-chosen("bookmark"); return accept; }
-                        if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
-                        if e.modifiers.shift && (e.text == "p" || e.text == "P") { root.menu-chosen("palette"); return accept; }
-                    }
-                    if e.text == Key.Delete { root.delete(e.modifiers.shift); return accept; }
-                    if e.text == Key.F2 { root.rename-start(); return accept; }
-                    if e.modifiers.alt && e.text == Key.LeftArrow { root.back(); return accept; }
-                    if e.modifiers.alt && e.text == Key.RightArrow { root.forward(); return accept; }
-                    if e.modifiers.alt && e.text == Key.UpArrow { root.up(); return accept; }
-                    if e.text == Key.UpArrow { move-to(current - 1, e.modifiers.control, e.modifiers.shift); return accept; }
-                    if e.text == Key.DownArrow { move-to(current + 1, e.modifiers.control, e.modifiers.shift); return accept; }
-                    if e.text == Key.Home { move-to(0, e.modifiers.control, e.modifiers.shift); return accept; }
-                    if e.text == Key.End { move-to(rows.length - 1, e.modifiers.control, e.modifiers.shift); return accept; }
-                    if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
-                    if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
-                    if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
-                    if root.big-shown && (e.text == Key.Escape || e.text == " ") { root.big-toggle(); return accept; }
-                    if e.text == " " && !e.modifiers.control && !e.modifiers.alt && root.filter == "" { root.big-toggle(); return accept; }
-                    if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } else { root.cancel-cut(); } return accept; }
-                    if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
-                    if e.text == Key.F5 { root.refresh(); return accept; }
-                    if e.modifiers.control && (e.text == "h" || e.text == "H") { root.toggle-hidden(); return accept; }
-                    if e.modifiers.control && (e.text == "a" || e.text == "A") { root.select-all(); return accept; }
-                    if e.modifiers.control && e.text == " " { if current >= 0 { root.toggle(current); } return accept; }
-                    if e.text == Key.F4 || (e.modifiers.control && (e.text == "l" || e.text == "L")) || (e.modifiers.alt && (e.text == "d" || e.text == "D")) {
-                        root.start-address-edit();
-                        return accept;
-                    }
-                    if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.typed(e.text) { return accept; }
-                    reject
-                }
-                // columns view: the folders leading here, and the peek or preview after this one
-                if in-columns: Rectangle {
-                    clip: true;
-                    for c[ci] in root.columns: ColumnList {
-                        x: ci * (col-w + 1px) - cols-hx;
-                        width: col-w;
-                        height: parent.height;
-                        rows: c.rows;
-                        chosen: c.selected;
-                        row-h: row-h;
-                        icon-px: icon-px;
-                        clicked(r, double) => { keys.focus(); root.column-clicked(ci, r, double); }
-                    }
-                    for c[ci] in root.columns: Rectangle {
-                        x: (ci + 1) * (col-w + 1px) - 1px - cols-hx;
-                        width: 1px;
-                        background: Theme.border;
-                    }
-                    Rectangle {
-                        x: main-x + col-w;
-                        width: 1px;
-                        background: Theme.border;
-                    }
-                    if root.peek-shown && !root.wide-column: ColumnList {
-                        x: main-x + col-w + 1px;
-                        width: col-w;
-                        height: parent.height;
-                        rows: root.peek-rows;
-                        chosen: -1;
-                        row-h: row-h;
-                        icon-px: icon-px;
-                        clicked(r, double) => { keys.focus(); root.column-clicked(-1, r, double); }
-                    }
-                    if root.preview-shown && !root.wide-column: PreviewCard {
-                        x: main-x + col-w + 1px;
-                        y: 0px;
-                        width: 280px;
-                        height: self.preferred-height;
-                        name: root.preview-name;
-                        kind: root.preview-kind;
-                        size: root.preview-size;
-                        date: root.preview-date;
-                        picture: root.preview-picture;
-                        has-picture: root.preview-has-picture; text: root.preview-text;
-                        open => { keys.focus(); if root.current >= 0 { root.activate(root.current); } }
-                    }
-                }
-                list := ListView {
-                    x: in-columns ? main-x : 0px;
-                    width: in-columns ? (root.wide-column ? max(col-w, parent.width - main-x) : col-w) : parent.width;
-                    visible: !root.loading && (root.view-mode == 0 || in-columns);
-                    for r[i] in rows: Rectangle {
-                        height: row-h;
-                        Rectangle {
-                            x: 4px;
-                            width: parent.width - 8px;
-                            border-radius: 5px;
-                            background: i == root.drop-row ? Theme.accent.with-alpha(0.22)
-                                : r.selected ? (keys.has-focus ? Theme.select : Theme.select-inactive)
-                                : i == root.hover-row ? Theme.hover : transparent;
-                            border-width: i == root.drop-row ? 1px : i == root.current && !r.selected && keys.has-focus ? 1px : 0px;
-                            border-color: Theme.accent.with-alpha(0.6);
-                            HorizontalLayout {
-                                HorizontalLayout {
-                                    horizontal-stretch: 1;
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: 8px;
-                                    Image {
-                                        source: r.icon;
-                                        width: icon-px;
-                                        height: icon-px;
-                                        y: (parent.height - icon-px) / 2;
-                                        image-fit: contain;
-                                    }
-                                    Text {
-                                        text: r.name;
-                                        color: r.selected ? Theme.seltext : r.dim ? Theme.dim : Theme.text;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                    // a search result's subfolder, after its name
-                                    if r.place != "": Text {
-                                        text: "·  " + r.place;
-                                        color: r.selected ? Theme.seltext : Theme.dim;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                        horizontal-stretch: 1;
-                                    }
-                                }
-                                for c in root.list-cols: Cell {
-                                    width: c.w;
-                                    right: c.right;
-                                    icons: c.icons;
-                                    text: c.key == 1 ? r.size : c.key == 2 ? r.kind : c.key == 3 ? r.modified : c.key == 4 ? r.created
-                                        : c.key == 5 ? r.accessed : c.key == 6 ? r.ext : c.key == 7 ? r.attrs : r.status;
-                                }
-                                // columns view: a small size at the row's end
-                                if in-columns && r.size != "": Text {
-                                    text: r.size;
-                                    font-size: 10px;
-                                    color: Theme.dim;
-                                    vertical-alignment: center;
-                                }
-                                if in-columns: Rectangle { width: 8px; }
+                    // column headers
+                    if root.view-mode == 0: header := Rectangle {
+                        height: 28px;
+                        clip: true;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            HeaderCell {
+                                title: "Name"; index: 0; sort-col: root.sort-col; sort-asc: root.sort-asc; horizontal-stretch: 1; min-width: 80px;
+                                clicked(i) => { root.sort-by(i); }
+                                menu(x, y) => { root.bar-menu("header", x, y); }
+                            }
+                            for c[ci] in root.list-cols: HeaderCell {
+                                title: c.title; index: c.key; sort-col: root.sort-col; sort-asc: root.sort-asc; right: c.right; width: c.w; movable: true;
+                                clicked(i) => { root.sort-by(i); }
+                                menu(x, y) => { root.bar-menu("header", x, y); }
+                                resized(w) => { root.col-resize(ci, w); }
+                                resize-done => { root.col-resize-done(); }
+                                dragged(x) => { root.col-drag(ci, x, header.width); }
+                                dropped(x) => { root.col-drop(ci, x, header.width); }
                             }
                         }
-                    }
-                }
-                grid := ScrollView {
-                    x: list.x;
-                    y: list.y;
-                    width: list.width;
-                    height: list.height;
-                    visible: !root.loading && root.tiled;
-                    content-width: self.visible-width;
-                    content-height: max(root.grid-h, self.visible-height);
-                    changed visible-width => { root.grid-changed(); }
-                    changed visible-height => { root.grid-changed(); }
-                    changed content-y => { root.grid-changed(); }
-                    for t in root.tiles: Tile {
-                        t: t;
-                        river: root.view-mode == 2;
-                        pic: root.pic-side;
-                        current: t.index == root.current;
-                        hovered: t.index == root.hover-row;
-                        lit: t.index == root.drop-row;
-                        focused: keys.has-focus;
-                    }
-                }
-                if rows.length == 0 || root.loading: Text {
-                    text: root.loading ? root.loading-text : root.filter != "" ? "No names contain “" + root.filter + "”" : root.empty-text;
-                    color: Theme.dim;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                // the drag box
-                Rectangle {
-                    x: list.x;
-                    y: list.y;
-                    width: list.visible-width;
-                    height: list.visible-height;
-                    clip: true;
-                    if root.dragging: Rectangle {
-                        x: min(root.drag-x0, mouse.mouse-x);
-                        y: min(root.drag-y0, mouse.mouse-y - root.scroll-y) + root.scroll-y;
-                        width: abs(mouse.mouse-x - root.drag-x0);
-                        height: abs(mouse.mouse-y - root.scroll-y - root.drag-y0);
-                        background: Theme.accent.with-alpha(0.14);
-                        border-width: 1px;
-                        border-color: Theme.accent.with-alpha(0.7);
-                    }
-                }
-                // one layer takes the list's mouse input (the scroll bar stays free)
-                mouse := TouchArea {
-                    x: list.x;
-                    y: list.y;
-                    width: root.tiled ? grid.visible-width : list.visible-width;
-                    height: root.tiled ? grid.visible-height : list.visible-height;
-                    enabled: !root.loading;
-                    pointer-event(e) => {
-                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
-                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
-                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
-                            let r = item-at(self.mouse-x, self.mouse-y);
-                            if r >= 0 && rows[r].is-dir { root.open-row-in-tab(r); }
-                        }
-                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                            keys.focus();
-                            root.context-menu(item-at(self.mouse-x, self.mouse-y), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
-                        }
-                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                            keys.focus();
-                            root.drag-started = false;
-                            root.press-row = item-at(self.mouse-x, self.mouse-y);
-                            root.press-on-name = root.press-row >= 0 && (root.tiled || self.mouse-x <= name-end(root.press-row));
-                            root.press-ctrl = e.modifiers.control;
-                            root.press-shift = e.modifiers.shift;
-                            root.drag-x0 = self.mouse-x;
-                            root.drag-y0 = self.mouse-y - root.scroll-y;
-                            root.dragging = false;
-                            root.press-deferred = false;
-                            if root.press-on-name {
-                                root.current = root.press-row;
-                                if root.press-ctrl || root.press-shift || !rows[root.press-row].selected {
-                                    root.click(root.press-row, root.press-ctrl, root.press-shift);
-                                } else {
-                                    root.press-deferred = true;
-                                }
-                            }
-                        }
-                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                            if root.drag-started {
-                                root.drag-started = false;
-                            } else if root.dragging {
-                                root.dragging = false;
-                            } else if root.press-on-name {
-                                if root.press-deferred { root.click(root.press-row, false, false); }
-                            } else if root.press-row >= 0 {
-                                root.current = root.press-row;
-                                root.click(root.press-row, root.press-ctrl, root.press-shift);
-                            } else if !root.press-ctrl {
-                                root.clear-selection();
-                            }
-                            root.press-deferred = false;
+                        if root.col-drop-x >= 0: Rectangle {
+                            x: root.col-drop-x - 1px;
+                            width: 2px;
+                            background: Theme.accent;
                         }
                     }
-                    moved => {
-                        if self.pressed && root.press-on-name && !root.drag-started
-                            && (abs(self.mouse-x - root.drag-x0) > 6px || abs(self.mouse-y - root.scroll-y - root.drag-y0) > 6px) {
-                            root.drag-started = true;
-                            root.press-deferred = false;
-                            root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                        if self.pressed && !root.press-on-name {
-                            if !root.dragging && (abs(self.mouse-x - root.drag-x0) > 4px || abs(self.mouse-y - root.scroll-y - root.drag-y0) > 4px) {
-                                root.dragging = true;
-                                root.box-start(root.press-ctrl);
-                            }
-                            if root.dragging { update-box(); }
-                        }
-                    }
-                    double-clicked => {
-                        if root.press-row >= 0 && !root.dragging { root.activate(root.press-row); }
-                    }
-                    scroll-event(e) => {
-                        if e.modifiers.control {
-                            if e.delta-y != 0 { root.icon-wheel(e.delta-y > 0 ? 1 : -1); }
-                            return accept;
-                        }
-                        scroll-by(e.delta-y);
-                        if root.dragging { update-box(); }
-                        accept
-                    }
-                }
-                // renaming in place: a box over the row's name
-                edit-box := Rectangle {
-                    property <TileRect> tr: root.tiled && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px };
-                    property <length> row-y: root.tiled ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.edit-row * row-h + (row-h - 28px) / 2;
-                    visible: root.edit-row >= 0 && row-y >= list.y - 2px && row-y < list.y + list.visible-height;
-                    x: root.tiled ? list.x + tr.x + 4px : list.x + 4px + 8px + icon-px + 8px - 6px;
-                    y: row-y + 2px;
-                    width: root.tiled ? max(40px, tr.w - 8px) : max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
-                    height: 24px;
-                    background: Theme.base;
-                    border-width: 1px;
-                    border-color: Theme.accent;
-                    border-radius: 4px;
-                    clip: true;
-                    edit-input := TextInput {
-                        x: 5px;
-                        width: parent.width - 10px;
-                        height: parent.height;
-                        vertical-alignment: center;
-                        single-line: true;
-                        color: Theme.text;
-                        selection-background-color: Theme.select;
-                        selection-foreground-color: Theme.seltext;
-                        text <=> root.edit-text;
-                        accepted => { root.finish-edit(true); }
+
+                    keys := FocusScope {
+                        vertical-stretch: 1;
                         key-pressed(e) => {
-                            if e.text == Key.Escape { root.finish-edit(false); return accept; }
+                            if root.tab-key(e) { return accept; }
+                            if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
+                                if e.text == "c" || e.text == "C" { root.menu-chosen("copy_path"); return accept; }
+                                if e.text == "v" || e.text == "V" { root.menu-chosen("paste_tc"); return accept; }
+                                if e.text == "x" || e.text == "X" { root.menu-chosen("extract"); return accept; }
+                            }
+                            if e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt {
+                                if e.text == "i" || e.text == "I" { root.menu-chosen("invert"); return accept; }
+                                if e.text == "q" || e.text == "Q" { root.menu-chosen("quit"); return accept; }
+                                if e.text == "f" || e.text == "F" { root.open-find(); return accept; }
+                            }
+                            if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
+                                if e.text == "6" || e.text == "^" { root.view-mode-chosen(0); return accept; }
+                                if e.text == "7" || e.text == "&" { root.view-mode-chosen(1); return accept; }
+                                if e.text == "8" || e.text == "*" { root.view-mode-chosen(2); return accept; }
+                                if e.text == "l" || e.text == "L" { root.view-mode-chosen(3); return accept; }
+                            }
+                            if tiled && !e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow
+                                    || e.text == Key.RightArrow || e.text == Key.Home || e.text == Key.End || e.text == Key.PageUp || e.text == Key.PageDown) {
+                                root.grid-key(e.text, e.modifiers.control, e.modifiers.shift);
+                                return accept;
+                            }
+                            if in-columns && !e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift {
+                                if e.text == Key.RightArrow { if current >= 0 && rows[current].is-dir { root.activate(current); } return accept; }
+                                if e.text == Key.LeftArrow { root.up(); return accept; }
+                            }
+                            if e.modifiers.alt && !e.modifiers.control {
+                                if e.text == Key.Home { root.menu-chosen("home"); return accept; }
+                                if e.text == "b" || e.text == "B" { root.menu-chosen("sidebar"); return accept; }
+                                if e.text == "p" || e.text == "P" { root.menu-chosen("preview_pane"); return accept; }
+                            }
+                            if e.text == Key.F11 { root.menu-chosen("fullscreen"); return accept; }
+                            if (e.text == Key.F10 && e.modifiers.shift) || e.text == Key.Menu { key-menu(); return accept; }
+                            if e.text == Key.Return && e.modifiers.control { root.menu-chosen("open_tab"); return accept; }
+                            if e.text == Key.Return && e.modifiers.alt { root.menu-chosen("properties"); return accept; }
+                            if e.modifiers.control && !e.modifiers.alt {
+                                if e.text == "c" || e.text == "C" { root.clip-files(false); return accept; }
+                                if e.text == "x" || e.text == "X" { root.clip-files(true); return accept; }
+                                if e.text == "v" || e.text == "V" { root.paste(); return accept; }
+                                if !e.modifiers.shift && (e.text == "z" || e.text == "Z") { root.menu-chosen("undo"); return accept; }
+                                if !e.modifiers.shift && (e.text == "b" || e.text == "B") { root.menu-chosen("bookmark"); return accept; }
+                                if e.modifiers.shift && (e.text == "n" || e.text == "N") { root.new-folder(); return accept; }
+                                if e.modifiers.shift && (e.text == "p" || e.text == "P") { root.menu-chosen("palette"); return accept; }
+                            }
+                            if e.text == Key.Delete { root.delete(e.modifiers.shift); return accept; }
+                            if e.text == Key.F2 { root.rename-start(); return accept; }
+                            if e.modifiers.alt && e.text == Key.LeftArrow { root.back(); return accept; }
+                            if e.modifiers.alt && e.text == Key.RightArrow { root.forward(); return accept; }
+                            if e.modifiers.alt && e.text == Key.UpArrow { root.up(); return accept; }
+                            if e.text == Key.UpArrow { move-to(current - 1, e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.DownArrow { move-to(current + 1, e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.Home { move-to(0, e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.End { move-to(rows.length - 1, e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
+                            if root.big-shown && (e.text == Key.Escape || e.text == " ") { root.big-toggle(); return accept; }
+                            if e.text == " " && !e.modifiers.control && !e.modifiers.alt && root.filter == "" { root.big-toggle(); return accept; }
+                            if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } else { root.cancel-cut(); } return accept; }
+                            if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
+                            if e.text == Key.F5 { root.refresh(); return accept; }
+                            if e.modifiers.control && (e.text == "h" || e.text == "H") { root.toggle-hidden(); return accept; }
+                            if e.modifiers.control && (e.text == "a" || e.text == "A") { root.select-all(); return accept; }
+                            if e.modifiers.control && e.text == " " { if current >= 0 { root.toggle(current); } return accept; }
+                            if e.text == Key.F4 || (e.modifiers.control && (e.text == "l" || e.text == "L")) || (e.modifiers.alt && (e.text == "d" || e.text == "D")) {
+                                root.start-address-edit();
+                                return accept;
+                            }
+                            if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.typed(e.text) { return accept; }
                             reject
                         }
-                        changed has-focus => {
-                            if !self.has-focus && root.edit-row >= 0 { root.finish-edit(true); }
+                        // columns view: the folders leading here, and the peek or preview after this one
+                        if in-columns: Rectangle {
+                            clip: true;
+                            for c[ci] in root.columns: ColumnList {
+                                x: ci * (col-w + 1px) - cols-hx;
+                                width: col-w;
+                                height: parent.height;
+                                rows: c.rows;
+                                chosen: c.selected;
+                                row-h: row-h;
+                                icon-px: icon-px;
+                                clicked(r, double) => { keys.focus(); root.column-clicked(ci, r, double); }
+                            }
+                            for c[ci] in root.columns: Rectangle {
+                                x: (ci + 1) * (col-w + 1px) - 1px - cols-hx;
+                                width: 1px;
+                                background: Theme.border;
+                            }
+                            Rectangle {
+                                x: main-x + col-w;
+                                width: 1px;
+                                background: Theme.border;
+                            }
+                            if root.peek-shown && !root.wide-column: ColumnList {
+                                x: main-x + col-w + 1px;
+                                width: col-w;
+                                height: parent.height;
+                                rows: root.peek-rows;
+                                chosen: -1;
+                                row-h: row-h;
+                                icon-px: icon-px;
+                                clicked(r, double) => { keys.focus(); root.column-clicked(-1, r, double); }
+                            }
+                            if root.preview-shown && !root.wide-column: PreviewCard {
+                                x: main-x + col-w + 1px;
+                                y: 0px;
+                                width: 280px;
+                                height: self.preferred-height;
+                                name: root.preview-name;
+                                kind: root.preview-kind;
+                                size: root.preview-size;
+                                date: root.preview-date;
+                                picture: root.preview-picture;
+                                has-picture: root.preview-has-picture; text: root.preview-text;
+                                playable: root.preview-playable; playing: root.preview-playing;
+                                play => { root.preview-play(); }
+                                play-area(x, y, w, h) => { root.preview-area(x, y, w, h); }
+                                open => { keys.focus(); if root.current >= 0 { root.activate(root.current); } }
+                            }
+                        }
+                        list := ListView {
+                            x: in-columns ? main-x : 0px;
+                            width: in-columns ? (root.wide-column ? max(col-w, parent.width - main-x) : col-w) : parent.width;
+                            visible: !root.loading && (root.view-mode == 0 || in-columns);
+                            for r[i] in rows: Rectangle {
+                                height: row-h;
+                                Rectangle {
+                                    x: 4px;
+                                    width: parent.width - 8px;
+                                    border-radius: 5px;
+                                    background: i == root.drop-row ? Theme.accent.with-alpha(0.22)
+                                        : r.selected ? (keys.has-focus ? Theme.select : Theme.select-inactive)
+                                        : i == root.hover-row ? Theme.hover : transparent;
+                                    border-width: i == root.drop-row ? 1px : i == root.current && !r.selected && keys.has-focus ? 1px : 0px;
+                                    border-color: Theme.accent.with-alpha(0.6);
+                                    HorizontalLayout {
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            Image {
+                                                source: r.icon;
+                                                width: icon-px;
+                                                height: icon-px;
+                                                y: (parent.height - icon-px) / 2;
+                                                image-fit: contain;
+                                            }
+                                            Text {
+                                                text: r.name;
+                                                color: r.selected ? Theme.seltext : r.dim ? Theme.dim : Theme.text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            // a search result's subfolder, after its name
+                                            if r.place != "": Text {
+                                                text: "·  " + r.place;
+                                                color: r.selected ? Theme.seltext : Theme.dim;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                        for c in root.list-cols: Cell {
+                                            width: c.w;
+                                            right: c.right;
+                                            icons: c.icons;
+                                            text: c.key == 1 ? r.size : c.key == 2 ? r.kind : c.key == 3 ? r.modified : c.key == 4 ? r.created
+                                                : c.key == 5 ? r.accessed : c.key == 6 ? r.ext : c.key == 7 ? r.attrs : r.status;
+                                        }
+                                        // columns view: a small size at the row's end
+                                        if in-columns && r.size != "": Text {
+                                            text: r.size;
+                                            font-size: 10px;
+                                            color: Theme.dim;
+                                            vertical-alignment: center;
+                                        }
+                                        if in-columns: Rectangle { width: 8px; }
+                                    }
+                                }
+                            }
+                        }
+                        grid := ScrollView {
+                            x: list.x;
+                            y: list.y;
+                            width: list.width;
+                            height: list.height;
+                            visible: !root.loading && root.tiled;
+                            content-width: self.visible-width;
+                            content-height: max(root.grid-h, self.visible-height);
+                            changed visible-width => { root.grid-changed(); }
+                            changed visible-height => { root.grid-changed(); }
+                            changed content-y => { root.grid-changed(); }
+                            for t in root.tiles: Tile {
+                                t: t;
+                                river: root.view-mode == 2;
+                                pic: root.pic-side;
+                                current: t.index == root.current;
+                                hovered: t.index == root.hover-row;
+                                lit: t.index == root.drop-row;
+                                focused: keys.has-focus;
+                            }
+                        }
+                        if rows.length == 0 || root.loading: Text {
+                            text: root.loading ? root.loading-text : root.filter != "" ? "No names contain “" + root.filter + "”" : root.empty-text;
+                            color: Theme.dim;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        // the drag box
+                        Rectangle {
+                            x: list.x;
+                            y: list.y;
+                            width: list.visible-width;
+                            height: list.visible-height;
+                            clip: true;
+                            if root.dragging: Rectangle {
+                                x: min(root.drag-x0, mouse.mouse-x);
+                                y: min(root.drag-y0, mouse.mouse-y - root.scroll-y) + root.scroll-y;
+                                width: abs(mouse.mouse-x - root.drag-x0);
+                                height: abs(mouse.mouse-y - root.scroll-y - root.drag-y0);
+                                background: Theme.accent.with-alpha(0.14);
+                                border-width: 1px;
+                                border-color: Theme.accent.with-alpha(0.7);
+                            }
+                        }
+                        // one layer takes the list's mouse input (the scroll bar stays free)
+                        mouse := TouchArea {
+                            x: list.x;
+                            y: list.y;
+                            width: root.tiled ? grid.visible-width : list.visible-width;
+                            height: root.tiled ? grid.visible-height : list.visible-height;
+                            enabled: !root.loading;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.nav(false); }
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.nav(true); }
+                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                                    let r = item-at(self.mouse-x, self.mouse-y);
+                                    if r >= 0 && rows[r].is-dir { root.open-row-in-tab(r); }
+                                }
+                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                                    keys.focus();
+                                    root.context-menu(item-at(self.mouse-x, self.mouse-y), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                                }
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                    keys.focus();
+                                    root.drag-started = false;
+                                    root.press-row = item-at(self.mouse-x, self.mouse-y);
+                                    root.press-on-name = root.press-row >= 0 && (root.tiled || self.mouse-x <= name-end(root.press-row));
+                                    root.press-ctrl = e.modifiers.control;
+                                    root.press-shift = e.modifiers.shift;
+                                    root.drag-x0 = self.mouse-x;
+                                    root.drag-y0 = self.mouse-y - root.scroll-y;
+                                    root.dragging = false;
+                                    root.press-deferred = false;
+                                    if root.press-on-name {
+                                        root.current = root.press-row;
+                                        if root.press-ctrl || root.press-shift || !rows[root.press-row].selected {
+                                            root.click(root.press-row, root.press-ctrl, root.press-shift);
+                                        } else {
+                                            root.press-deferred = true;
+                                        }
+                                    }
+                                }
+                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                    if root.drag-started {
+                                        root.drag-started = false;
+                                    } else if root.dragging {
+                                        root.dragging = false;
+                                    } else if root.press-on-name {
+                                        if root.press-deferred { root.click(root.press-row, false, false); }
+                                    } else if root.press-row >= 0 {
+                                        root.current = root.press-row;
+                                        root.click(root.press-row, root.press-ctrl, root.press-shift);
+                                    } else if !root.press-ctrl {
+                                        root.clear-selection();
+                                    }
+                                    root.press-deferred = false;
+                                }
+                            }
+                            moved => {
+                                if self.pressed && root.press-on-name && !root.drag-started
+                                    && (abs(self.mouse-x - root.drag-x0) > 6px || abs(self.mouse-y - root.scroll-y - root.drag-y0) > 6px) {
+                                    root.drag-started = true;
+                                    root.press-deferred = false;
+                                    root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                                if self.pressed && !root.press-on-name {
+                                    if !root.dragging && (abs(self.mouse-x - root.drag-x0) > 4px || abs(self.mouse-y - root.scroll-y - root.drag-y0) > 4px) {
+                                        root.dragging = true;
+                                        root.box-start(root.press-ctrl);
+                                    }
+                                    if root.dragging { update-box(); }
+                                }
+                            }
+                            double-clicked => {
+                                if root.press-row >= 0 && !root.dragging { root.activate(root.press-row); }
+                            }
+                            scroll-event(e) => {
+                                if e.modifiers.control {
+                                    if e.delta-y != 0 { root.icon-wheel(e.delta-y > 0 ? 1 : -1); }
+                                    return accept;
+                                }
+                                scroll-by(e.delta-y);
+                                if root.dragging { update-box(); }
+                                accept
+                            }
+                        }
+                        // renaming in place: a box over the row's name
+                        edit-box := Rectangle {
+                            property <TileRect> tr: root.tiled && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px };
+                            property <length> row-y: root.tiled ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.edit-row * row-h + (row-h - 28px) / 2;
+                            visible: root.edit-row >= 0 && row-y >= list.y - 2px && row-y < list.y + list.visible-height;
+                            x: root.tiled ? list.x + tr.x + 4px : list.x + 4px + 8px + icon-px + 8px - 6px;
+                            y: row-y + 2px;
+                            width: root.tiled ? max(40px, tr.w - 8px) : max(0px, min(max(180px, edit-input.preferred-width + 24px), name-col-w - 24px));
+                            height: 24px;
+                            background: Theme.base;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                            border-radius: 4px;
+                            clip: true;
+                            edit-input := TextInput {
+                                x: 5px;
+                                width: parent.width - 10px;
+                                height: parent.height;
+                                vertical-alignment: center;
+                                single-line: true;
+                                color: Theme.text;
+                                selection-background-color: Theme.select;
+                                selection-foreground-color: Theme.seltext;
+                                text <=> root.edit-text;
+                                accepted => { root.finish-edit(true); }
+                                key-pressed(e) => {
+                                    if e.text == Key.Escape { root.finish-edit(false); return accept; }
+                                    reject
+                                }
+                                changed has-focus => {
+                                    if !self.has-focus && root.edit-row >= 0 { root.finish-edit(true); }
+                                }
+                            }
+                        }
+                        // dragging the box against the top or bottom edge scrolls the list
+                        Timer {
+                            interval: 30ms;
+                            running: root.dragging && (mouse.mouse-y < 24px || mouse.mouse-y > mouse.height - 24px);
+                            triggered => {
+                                scroll-by(mouse.mouse-y < 24px ? 14px : -14px);
+                                update-box();
+                            }
+                        }
+                    }
+
+                    // type-to-filter bar
+                    if root.filter != "" || root.find-open: Rectangle {
+                        height: 32px;
+                        background: Theme.window;
+                        Rectangle { y: 0; height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            Text {
+                                text: "\u{E71C}";
+                                font-family: Theme.icons;
+                                font-size: 12px;
+                                color: Theme.accent;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.filter != "" ? root.filter : "Search (just start typing) — Esc clears";
+                                color: root.filter != "" ? Theme.text : Theme.dim;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if root.filter != "": Text {
+                                text: "Backspace removes a letter · Esc clears";
+                                color: Theme.dim;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }
-                // dragging the box against the top or bottom edge scrolls the list
-                Timer {
-                    interval: 30ms;
-                    running: root.dragging && (mouse.mouse-y < 24px || mouse.mouse-y > mouse.height - 24px);
-                    triggered => {
-                        scroll-by(mouse.mouse-y < 24px ? 14px : -14px);
-                        update-box();
-                    }
+                if root.split != 0: Rectangle {
+                    x: root.split == 1 ? split-area.half-w : 0;
+                    y: root.split == 2 ? split-area.half-h : 0;
+                    width: root.split == 1 ? 1px : split-area.width;
+                    height: root.split == 2 ? 1px : split-area.height;
+                    background: Theme.border;
                 }
-            }
-
-            // type-to-filter bar
-            if root.filter != "" || root.find-open: Rectangle {
-                height: 32px;
-                background: Theme.window;
-                Rectangle { y: 0; height: 1px; background: Theme.border; }
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 8px;
-                    Text {
-                        text: "\u{E71C}";
-                        font-family: Theme.icons;
-                        font-size: 12px;
-                        color: Theme.accent;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: root.filter != "" ? root.filter : "Search (just start typing) — Esc clears";
-                        color: root.filter != "" ? Theme.text : Theme.dim;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                    if root.filter != "": Text {
-                        text: "Backspace removes a letter · Esc clears";
-                        color: Theme.dim;
-                        vertical-alignment: center;
-                    }
+                other-box := OtherPane {
+                    x: root.split == 1 && root.live-pane == 0 ? split-area.half-w + 1px : 0;
+                    y: root.split == 2 && root.live-pane == 0 ? split-area.half-h + 1px : 0;
+                    width: root.split == 1 ? split-area.half-w : root.split == 2 ? split-area.width : 0;
+                    height: root.split == 2 ? split-area.half-h : root.split == 1 ? split-area.height : 0;
+                    visible: root.split != 0;
+                    tabs: root.other-tabs;
+                    active: root.other-active;
+                    rows: root.other-rows;
+                    folder: root.other-folder;
+                    status: root.other-status;
+                    drop: root.other-drop;
+                    select-tab(i) => { root.other-tab(i); }
+                    close-tab(i) => { root.other-close-tab(i); }
+                    tab-menu(i, x, y) => { root.tab-menu(true, i, x, y); }
+                    clicked(i) => { root.other-click(i); }
+                    opened(i) => { root.other-open(i); }
+                    menu(i, x, y) => { root.other-menu(i, x, y); }
                 }
             }
 
@@ -2058,6 +2342,9 @@ export component MainWindow inherits Window {
                 date: root.preview-date;
                 picture: root.preview-picture;
                 has-picture: root.preview-has-picture; text: root.preview-text;
+                playable: root.preview-playable; playing: root.preview-playing;
+                play => { root.preview-play(); }
+                play-area(x, y, w, h) => { root.preview-area(x, y, w, h); }
                 open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
             }
             if !root.preview-shown: Text {

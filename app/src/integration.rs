@@ -24,6 +24,9 @@ const WIN_E_KEY: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f
 pub const TEST_HIVE: &str = "BURROW_TEST_HIVE";
 /// What Win+E passes: a new tab at the usual place.
 pub const NEW_TAB_ARG: &str = "--new-tab";
+/// Ready in the background: Windows starts Burrow with this, hidden in the tray.
+pub const BACKGROUND_ARG: &str = "--background";
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// Where the entries go: your registry, or the tests' file.
 pub(crate) struct Base(HKEY, bool);
@@ -154,6 +157,25 @@ pub fn set_win_e(on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Does Burrow start with Windows (the Python app's Run entry, "Burrow")?
+pub fn starts_with_windows() -> bool {
+    Base::open().and_then(|b| b.get(RUN_KEY, "Burrow")).is_some_and(|c| c.to_lowercase().contains("burrow"))
+}
+
+/// Burrow starts with Windows, hidden (ready in the background), or not.
+pub fn set_start_with_windows(on: bool) -> Result<(), String> {
+    let b = Base::open().ok_or("Windows' registry couldn't be opened")?;
+    if on {
+        if temporary() {
+            return Err(TEMPORARY.into());
+        }
+        b.set(RUN_KEY, "Burrow", &format!("\"{}\" {BACKGROUND_ARG}", exe()))
+    } else {
+        b.delete_value(RUN_KEY, "Burrow");
+        Ok(())
+    }
+}
+
 /// The program a command starts ("C:\x\Burrow.exe" "%V" → C:\x\Burrow.exe).
 fn program(cmd: &str) -> &str {
     match cmd.strip_prefix('"') {
@@ -181,7 +203,8 @@ pub fn probe_lines() -> String {
     if std::env::var_os(TEST_HIVE).is_none() {
         return String::new();
     }
-    format!("open_folders={}\nwin_e={}\n", folders_command().unwrap_or("-".into()), win_e_command().unwrap_or("-".into()))
+    let run = Base::open().and_then(|b| b.get(RUN_KEY, "Burrow"));
+    format!("open_folders={}\nwin_e={}\nrun_at_start={}\n", folders_command().unwrap_or("-".into()), win_e_command().unwrap_or("-".into()), run.unwrap_or("-".into()))
 }
 
 #[cfg(test)]

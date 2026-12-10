@@ -27,6 +27,65 @@ pub struct Look {
     previewer: u8,
     /// the picture was made again for zooming in
     zoomed: bool,
+    /// the previewer plays in the preview pane (video or music), not in Space
+    in_pane: bool,
+    pane_area: crate::winprev::Area,
+}
+
+/// The types the preview pane plays (with Windows' player, when there's one).
+const MEDIA: &[&str] = &["mp4", "m4v", "mkv", "avi", "wmv", "mov", "webm", "mpg", "mpeg", "3gp", "mp3", "wav", "wma", "m4a", "flac", "aac", "ogg", "opus"];
+
+/// Can the preview pane play this file (a Play button shows)?
+pub fn playable(ext: &str, is_dir: bool) -> bool {
+    !is_dir && MEDIA.contains(&ext.to_ascii_lowercase().as_str()) && crate::winprev::handler_for(ext).is_some()
+}
+
+/// The preview pane's Play: Windows' player opens over its picture (nothing plays by itself,
+/// as in the Python app; the player has its own controls). Another file, Space, or the pane
+/// closing stops it, and the file is let go at once.
+pub fn play() {
+    with(|s, ui| {
+        let Some(&i) = usize::try_from(ui.get_current()).ok().and_then(|r| s.view.get(r)) else { return };
+        let e = &s.entries[i];
+        let Some(clsid) = (if playable(&e.ext, e.is_dir) { crate::winprev::handler_for(&e.ext) } else { None }) else { return };
+        let path = e.path(&s.folder);
+        no_previewer(s, ui);
+        s.look.token += 1;
+        s.look.in_pane = true;
+        s.look.previewer = 1;
+        s.look.waiting = Some((path, clsid));
+        s.look.pane_area = Default::default();
+        ui.set_preview_playing(true); // its place is told next (pane_area), then it opens
+        crate::probe(s, ui);
+    })
+}
+
+/// Where the pane's player goes (window points), told once it's laid out and when it moves.
+pub fn pane_area(x: f32, y: f32, w: f32, h: f32) {
+    with(|s, ui| {
+        if !s.look.in_pane {
+            return;
+        }
+        let k = slint::ComponentHandle::window(ui).scale_factor();
+        let a = crate::winprev::Area { x: (x * k).round() as i32, y: (y * k).round() as i32, w: (w * k).round() as i32, h: (h * k).round() as i32 };
+        if a == s.look.pane_area || a.w <= 0 || a.h <= 0 {
+            return;
+        }
+        s.look.pane_area = a;
+        if let (Some((path, clsid)), Some(h)) = (s.look.waiting.take(), crate::menu::hwnd(ui)) {
+            crate::winprev::show(h, s.look.token, &path, clsid, a);
+        } else {
+            crate::winprev::moved(a);
+        }
+    })
+}
+
+/// The pane's current item changed (or the pane closed): its player stops.
+pub fn stop_pane(s: &mut State, ui: &MainWindow) {
+    if s.look.in_pane {
+        no_previewer(s, ui);
+        crate::probe(s, ui);
+    }
 }
 
 /// Space: open on the current item, or close.
@@ -115,7 +174,10 @@ fn no_previewer(s: &mut State, ui: &MainWindow) {
     }
     s.look.previewer = 0;
     s.look.waiting = None;
-    let _ = ui;
+    if s.look.in_pane {
+        s.look.in_pane = false;
+        ui.set_preview_playing(false);
+    }
 }
 
 fn open_previewer(s: &mut State, ui: &MainWindow) {
@@ -144,7 +206,7 @@ pub fn area(x: f32, y: f32, w: f32, h: f32) {
 /// Windows' previewer opened, or couldn't: then the picture or text Burrow made shows instead.
 pub fn previewer_done(token: u64, ok: bool) {
     with(|s, ui| {
-        if s.look.token != token || !ui.get_big_shown() || s.look.previewer != 1 {
+        if s.look.token != token || !(ui.get_big_shown() || s.look.in_pane) || s.look.previewer != 1 {
             return;
         }
         if ok {
@@ -228,12 +290,14 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let px = if ui.get_big_shown() && ui.get_big_has_picture() { ui.get_big_picture().size().width } else { 0 };
     let first = |t: SharedString| t.lines().next().unwrap_or_default().to_string();
     format!(
-        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\nbig_previewer={}\n",
+        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\nbig_previewer={}\npreview_playable={}\npreview_playing={}\n",
         ui.get_big_shown() as u8,
         if ui.get_big_shown() { ui.get_big_name() } else { SharedString::new() },
         px,
         first(ui.get_big_text()),
         first(ui.get_preview_text()),
-        s.look.previewer
+        if s.look.in_pane { 0 } else { s.look.previewer },
+        ui.get_preview_playable() as u8,
+        if s.look.in_pane { s.look.previewer } else { 0 }
     )
 }

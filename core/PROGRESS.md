@@ -429,6 +429,28 @@ today's Python app use and test them meanwhile.
                it; deletes go to the Recycle Bin (Ctrl+Z). Left out: the Python windows'
                right-click menus (open, tick a folder's copies), Compare's filter box and its
                permanent-delete switch.
+               8.21: the last "before 9" gaps. Split panes (panes.rs; Ctrl+\ side by side,
+               Ctrl+Shift+\ stacked, Ctrl+Alt+\ turns them, F6 the other pane, Ctrl+Alt+M moves
+               a tab across; ☰ ▸ View, the palette and a tab's new right-click menu): two panes,
+               each with its own tabs. The live one is the app as before (address bar, files,
+               keys, menus are its; its tabs are State's), the other shows its folder as a
+               plain list, watched and kept fresh, and comes alive when clicked: the two swap
+               their tabs, so nothing else needed to change. Files dragged onto the other pane
+               go to its folder (or the folder row under the mouse). Kept in the Python app's
+               own `pane_layout` (its nested layouts read as their first two panes). Two panes
+               at most (Python allows more). Several windows (Ctrl+N, File ▸ New window, "Open
+               in new window" on folders and tabs): each another Burrow process, started with
+               --new-window, that neither hands its folders over nor listens, and leaves the
+               session and window place to the first window, as Python's extra windows do;
+               settings are merged key by key, so neither undoes the other's. Ready in the
+               background (tray.rs; the palette's switch, Python's `run_in_background`): a tray
+               icon (Open, New tab, Quit), closing the window hides it with its tabs saved and
+               the memory given back, later starts and Win+E bring it back, and Burrow starts
+               with Windows hidden (the same Run entry, "Burrow", with --background); Exit
+               (Ctrl+Q) still ends it. Video and music in the preview pane: a Play button (and
+               "Play in the preview pane" in the palette) opens Windows' player over the
+               picture; nothing plays by itself (as in Python), and another item, a tab, Space
+               or closing the pane stops it and lets go of the file.
        The About box carries the "made with Slint" credit (Slint's royalty-free license).
 9. [ ] **The core replaces the Python app** – the Rust app's core works day to day; only
        then is it released (with your OK).
