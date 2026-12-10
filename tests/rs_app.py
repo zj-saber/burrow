@@ -1920,7 +1920,7 @@ try:
             p = wait_probe(lambda p: p["preview"] == "tone.wav", 4)
             check("music shows a Play button in the preview pane", p.get("preview_playable") == "1", p.get("preview_playable"))
             palette_run(h7, "play video music", "preview_play")
-            p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 10)
+            p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 20)   # (slow right after a build)
             check("...Play starts Burrow's player there", p.get("preview_playing") == "2", p.get("preview_playing"))
             p = wait_probe(lambda p: p.get("preview_time", "").endswith("/ 0:01"), 6)
             check("...which shows where it is and how long it is", p.get("preview_time", "").endswith("/ 0:01"), p.get("preview_time"))

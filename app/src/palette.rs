@@ -26,6 +26,19 @@ pub const SETTINGS: [(&str, &str, bool); 10] = [
     ("run_in_background", "Ready in the background (tray icon, starts with Windows, closing hides)", false),
 ];
 
+/// Burrow Lite's own switch: drawing with the GPU (OpenGL), from the next start. Off at
+/// first: on the PC it was measured on, OpenGL's driver cost ~125 MB and slower starts.
+const LITE_SETTINGS: [(&str, &str, bool); 1] = [("lite_gpu", "Draw with the GPU (OpenGL), from the next start", false)];
+
+/// The switches this build has.
+fn switches() -> Vec<(&'static str, &'static str, bool)> {
+    let mut v = SETTINGS.to_vec();
+    if crate::LITE {
+        v.extend(LITE_SETTINGS);
+    }
+    v
+}
+
 /// Settings with a few choices: (key, name, the values, and how each is shown).
 const THEMES: [(&str, &str); 3] = [("system", "as Windows"), ("light", "light"), ("dark", "dark")];
 /// The Python app's date formats (strftime), shown as today's date in each.
@@ -85,7 +98,7 @@ fn entries(s: &State, ui: &MainWindow) -> Vec<MenuItem> {
         let here = crate::folder::display_name(&s.folder);
         v.push(setting("newtab:here".into(), format!("Settings: New tabs open {here} (this folder)"), !home && new_tab.eq_ignore_ascii_case(&s.folder)));
     }
-    for (key, name, default) in SETTINGS {
+    for (key, name, default) in switches() {
         v.push(setting(format!("set:{key}"), format!("Settings: {name}"), s.settings.bool(key, default)));
     }
     v
@@ -218,7 +231,7 @@ fn close_in(s: &mut State, ui: &MainWindow) {
 /// A setting from the palette, turned on or off.
 pub fn toggle_setting(key: &str) {
     with(|s, ui| {
-        let Some(&(_, name, default)) = SETTINGS.iter().find(|x| x.0 == key) else { return };
+        let Some((_, name, default)) = switches().into_iter().find(|x| x.0 == key) else { return };
         let on = !s.settings.bool(key, default);
         s.settings.set(key, on);
         crate::save_soon(s);
@@ -228,7 +241,7 @@ pub fn toggle_setting(key: &str) {
             "run_in_background" => crate::background_changed(s, on),
             _ => {}
         }
-        let later = if matches!(key, "single_instance" | "check_updates") { " (from the next start)" } else { "" };
+        let later = if matches!(key, "single_instance" | "check_updates" | "lite_gpu") { " (from the next start)" } else { "" };
         crate::message(s, ui, format!("{name}: {}{later}", if on { "on" } else { "off" }));
         crate::probe(s, ui);
     })
@@ -278,6 +291,10 @@ mod tests {
     }
 }
 
+thread_local! {
+    static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The color theme ("palette"), text size and spacing settings, put on the window; and the
 /// title bar dark or light to go with them.
 pub fn apply_theme(s: &State, ui: &MainWindow) {
@@ -295,8 +312,13 @@ pub fn apply_theme(s: &State, ui: &MainWindow) {
         select_inactive set_l_select_inactive set_d_select_inactive, hover set_l_hover set_d_hover, seltext set_l_seltext set_d_seltext);
     g.set_font(t.font.unwrap_or("Segoe UI Variable Text").into());
     let pct = s.settings.value("text_size").and_then(|v| v.as_i64()).unwrap_or(100).clamp(80, 200);
-    g.set_text_scale(pct as f32 / 100.0);
-    g.set_roomy(s.settings.string("spacing") == "roomy");
+    // Burrow Lite: standard text and spacing at start; picked here, they still apply
+    let lite_start = crate::LITE && !STARTED.get();
+    STARTED.set(true);
+    g.set_text_scale(if lite_start { 1.0 } else { pct as f32 / 100.0 });
+    g.set_roomy(!lite_start && s.settings.string("spacing") == "roomy");
+    g.set_shadows(!crate::LITE);
+    g.set_row_hover(!crate::LITE);
     // (the Theme setting's light or dark reaches the window a moment later)
     slint::Timer::single_shot(std::time::Duration::from_millis(60), || with(|_, ui| dark_title(ui, ui.global::<crate::Theme>().get_dark())));
 }
@@ -347,7 +369,7 @@ pub fn settings_rows(s: &State) -> Vec<crate::SettingRow> {
     }
     v.push(row(1, "new_tab", "New tabs open", tabs, (!home) as usize, false));
     v.push(row(0, "", "Behavior", vec![], 0, false));
-    for (key, name, default) in SETTINGS {
+    for (key, name, default) in switches() {
         v.push(row(2, key, name, vec![], 0, s.settings.bool(key, default)));
     }
     v
@@ -386,7 +408,7 @@ pub fn settings_choose(id: &str, index: i32) {
 
 /// A switch in the Settings window.
 pub fn settings_switch(key: &str, on: bool) {
-    let now = with(|s, _| SETTINGS.iter().find(|x| x.0 == key).map(|&(_, _, d)| s.settings.bool(key, d)));
+    let now = with(|s, _| switches().into_iter().find(|x| x.0 == key).map(|(_, _, d)| s.settings.bool(key, d)));
     if now.is_some_and(|n| n != on) {
         toggle_setting(key);
     }

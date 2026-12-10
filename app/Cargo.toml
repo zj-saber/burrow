@@ -24,6 +24,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm",
 ] }
 
+[features]
+# Burrow Lite (app\build.ps1 lite): the GPU renderer, no shadows or row hover, and none of the
+# background reads that can make the window wait (see LITE in main.rs)
+lite = ["slint/renderer-femtovg"]
+
 [build-dependencies]
 slint-build = "1.19"
 

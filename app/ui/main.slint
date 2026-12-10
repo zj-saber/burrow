@@ -145,6 +145,9 @@ export global Theme {
     in-out property <string> font: "Segoe UI Variable Text";
     in-out property <float> text-scale: 1;
     in-out property <bool> roomy;
+    // Burrow Lite: no blurred shadows, no row hover (less to draw)
+    in-out property <bool> shadows: true;
+    in-out property <bool> row-hover: true;
 }
 
 component NavButton inherits Rectangle {
@@ -457,8 +460,8 @@ component MenuPanel inherits Rectangle {
     border-radius: 8px;
     border-width: 1px;
     border-color: Theme.border;
-    drop-shadow-blur: 16px;
-    drop-shadow-color: #00000060;
+    drop-shadow-blur: Theme.shadows ? 16px : 0;
+    drop-shadow-color: Theme.shadows ? #00000060 : transparent;
     TouchArea { }                           // clicks between entries don't close it
     lay := VerticalLayout {
         padding: 4px;
@@ -1576,7 +1579,7 @@ export component MainWindow inherits Window {
 
     // ----- the mouse over the list
     property <length> name-col-w: list.visible-width - 8px - cols-w;
-    property <int> hover-row: mouse.has-hover && !dragging ? item-at(mouse.mouse-x, mouse.mouse-y) : -1;
+    property <int> hover-row: Theme.row-hover && mouse.has-hover && !dragging ? item-at(mouse.mouse-x, mouse.mouse-y) : -1;
     // how far the list (or the tiles) is scrolled: 0 or less
     property <length> scroll-y: tiled ? grid.content-y : list.content-y;
     property <bool> dragging;
@@ -2650,8 +2653,8 @@ export component MainWindow inherits Window {
             border-radius: 8px;
             border-width: 1px;
             border-color: Theme.border;
-            drop-shadow-blur: 16px;
-            drop-shadow-color: #00000060;
+            drop-shadow-blur: Theme.shadows ? 16px : 0;
+            drop-shadow-color: Theme.shadows ? #00000060 : transparent;
             TouchArea { }   // a click inside doesn't close it
             // the current entry stays in sight
             property <int> cur: root.palette-current;
@@ -2759,8 +2762,8 @@ export component MainWindow inherits Window {
         border-radius: 6px;
         border-width: 1px;
         border-color: Theme.border;
-        drop-shadow-blur: 12px;
-        drop-shadow-color: #00000050;
+        drop-shadow-blur: Theme.shadows ? 12px : 0;
+        drop-shadow-color: Theme.shadows ? #00000050 : transparent;
         comp-lay := VerticalLayout {
             padding: 4px;
             for c[i] in root.completions: Rectangle {
@@ -2860,8 +2863,8 @@ export component MainWindow inherits Window {
             border-radius: 8px;
             border-width: 1px;
             border-color: Theme.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000080;
+            drop-shadow-blur: Theme.shadows ? 24px : 0;
+            drop-shadow-color: Theme.shadows ? #00000080 : transparent;
             height: card-layout.preferred-height;
             card-layout := VerticalLayout {
                 alignment: start;
@@ -2954,8 +2957,8 @@ export component MainWindow inherits Window {
         border-radius: 4px;
         border-width: 1px;
         border-color: Theme.border;
-        drop-shadow-blur: 8px;
-        drop-shadow-color: #00000040;
+        drop-shadow-blur: Theme.shadows ? 8px : 0;
+        drop-shadow-color: Theme.shadows ? #00000040 : transparent;
         tip-label := Text {
             text: Tip.text;
             color: Theme.text;

@@ -13,7 +13,14 @@ fn main() {
     };
     let (date, hash) = (git(&["log", "-1", "--format=%cs"]), git(&["rev-parse", "--short", "HEAD"]));
     let stable = std::env::var("BURROW_CHANNEL").is_ok_and(|c| c == "stable");
-    let version = if stable { std::env::var("CARGO_PKG_VERSION").unwrap() } else { format!("nightly {date}").trim().to_string() };
+    let lite = std::env::var("CARGO_FEATURE_LITE").is_ok();
+    let version = if stable {
+        std::env::var("CARGO_PKG_VERSION").unwrap()
+    } else if lite {
+        format!("lite nightly {date}").trim().to_string()
+    } else {
+        format!("nightly {date}").trim().to_string()
+    };
     let build = if hash.is_empty() { version.clone() } else { format!("{version} ({hash})") };
     println!("cargo:rustc-env=BURROW_BUILD={build}");
     // Settings ▸ Apps shows this; a stable build follows stable releases only
