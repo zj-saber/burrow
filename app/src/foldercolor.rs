@@ -38,7 +38,9 @@ fn icon_path(i: usize) -> std::io::Result<PathBuf> {
 }
 
 thread_local! {
-    static KNOWN: RefCell<HashMap<String, Option<usize>>> = RefCell::new(HashMap::new());
+    /// each folder's color as last read, and the round (F5 starts a new one) it was read in
+    static KNOWN: RefCell<HashMap<String, (Option<usize>, u32)>> = RefCell::new(HashMap::new());
+    static ROUND: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// folders whose desktop.ini is still to be read (by `read_later`)
     static ASK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PICTURES: RefCell<HashMap<(usize, u32), Image>> = RefCell::new(HashMap::new());
@@ -57,10 +59,16 @@ pub fn color_of(folder: &str, attrs: u32) -> Option<usize> {
         return None;
     }
     let key = folder.to_lowercase();
-    if let Some(c) = KNOWN.with_borrow(|k| k.get(&key).copied()) {
-        return c;
+    let round = ROUND.get();
+    let known = KNOWN.with_borrow(|k| k.get(&key).copied());
+    if let Some((c, r)) = known {
+        if r == round {
+            return c;
+        }
     }
-    KNOWN.with_borrow_mut(|k| k.insert(key, None)); // asked once; the answer comes later
+    // read (again) on a thread; meanwhile what was known shows, so nothing flickers
+    let shown = known.and_then(|(c, _)| c);
+    KNOWN.with_borrow_mut(|k| k.insert(key, (shown, round)));
     let first = ASK.with_borrow_mut(|a| {
         a.push(folder.to_string());
         a.len() == 1
@@ -68,10 +76,10 @@ pub fn color_of(folder: &str, attrs: u32) -> Option<usize> {
     if first {
         slint::Timer::single_shot(std::time::Duration::ZERO, read_later);
     }
-    None
+    shown
 }
 
-/// The folders asked about are read on a thread; if any has a color, the rows are drawn again.
+/// The folders asked about are read on a thread; if any color changed, the rows are drawn again.
 fn read_later() {
     let folders = ASK.with_borrow_mut(std::mem::take);
     if folders.is_empty() {
@@ -79,13 +87,23 @@ fn read_later() {
     }
     std::thread::spawn(move || {
         let ours = icon_dir().to_string_lossy().into_owned();
-        let found: Vec<(String, usize)> = folders.into_iter().filter_map(|f| read_ini(&f).and_then(|t| paint::color_in(&t, &ours)).map(|c| (f.to_lowercase(), c))).collect();
-        if found.is_empty() {
-            return;
-        }
+        let found: Vec<(String, Option<usize>)> = folders.into_iter().map(|f| (f.to_lowercase(), read_ini(&f).and_then(|t| paint::color_in(&t, &ours)))).collect();
         let _ = slint::invoke_from_event_loop(move || {
-            KNOWN.with_borrow_mut(|k| k.extend(found.into_iter().map(|(f, c)| (f, Some(c)))));
-            crate::with(|s, ui| crate::redraw_rows(s, ui));
+            let round = ROUND.get();
+            let changed = KNOWN.with_borrow_mut(|k| {
+                let mut changed = false;
+                for (f, c) in found {
+                    let before = k.insert(f, (c, round)).and_then(|(c, _)| c);
+                    changed |= before != c;
+                }
+                changed
+            });
+            if changed {
+                crate::with(|s, ui| {
+                    crate::redraw_rows(s, ui);
+                    crate::probe(s, ui);
+                });
+            }
         });
     });
 }
@@ -195,13 +213,13 @@ pub fn set_color(folder: &str, color: Option<usize>) -> Result<(), String> {
     }
     notify(folder);
     let c = color.filter(|_| paint::has_content(&text));
-    KNOWN.with_borrow_mut(|k| k.insert(folder.to_lowercase(), c));
+    KNOWN.with_borrow_mut(|k| k.insert(folder.to_lowercase(), (c, ROUND.get())));
     Ok(())
 }
 
 /// The colors already known are read again (another app may have changed them).
 pub fn forget() {
-    KNOWN.with_borrow_mut(|k| k.clear());
+    ROUND.set(ROUND.get().wrapping_add(1)); // until read again, they show as they were
 }
 
 #[cfg(test)]

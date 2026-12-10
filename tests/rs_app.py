@@ -973,7 +973,7 @@ try:
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,|,integrate_folders,integrate_win_e,|,settings,about,update"), p.get("menu"))
-        for _ in range(8):
+        for _ in range(9):                                             # (Settings… comes before About)
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
@@ -1639,7 +1639,7 @@ try:
         key(h3, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...and Tools ▸ Update to it", p.get("menu", "").endswith(",about,update"), p.get("menu"))
-        for _ in range(9):
+        for _ in range(10):
             key(h3, 0x28)
         key(h3, 0x0D)
         check("...which closes this Burrow", k32.WaitForSingleObject(pi3.hProcess, 20000) == 0)

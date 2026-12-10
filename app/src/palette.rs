@@ -340,13 +340,13 @@ pub fn settings_rows(s: &State) -> Vec<crate::SettingRow> {
     let home = new_tab.is_empty() || new_tab.starts_with("::");
     let mut tabs = vec!["Home".to_string()];
     if !home {
-        tabs.push(crate::folder::display_name(&new_tab));
+        tabs.push(format!("The folder {}", crate::folder::display_name(&new_tab)));
     }
     if !s.folder.is_empty() && (home || !new_tab.eq_ignore_ascii_case(&s.folder)) {
-        tabs.push(format!("{} (this folder)", crate::folder::display_name(&s.folder)));
+        tabs.push(format!("This folder ({})", crate::folder::display_name(&s.folder)));
     }
     v.push(row(1, "new_tab", "New tabs open", tabs, (!home) as usize, false));
-    v.push(row(0, "", "Behaviour", vec![], 0, false));
+    v.push(row(0, "", "Behavior", vec![], 0, false));
     for (key, name, default) in SETTINGS {
         v.push(row(2, key, name, vec![], 0, s.settings.bool(key, default)));
     }
