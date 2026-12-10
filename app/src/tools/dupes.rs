@@ -3,6 +3,8 @@
 //! the SHA-256 of their first 64 KB, and only files that still match are read in full. Hard
 //! links to one file aren't counted as copies. Deleting goes to the Recycle Bin (Ctrl+Z in
 //! the main window brings them back) and always leaves at least one copy of each file.
+//! Several folders can be searched at once (separated by `;`), and names to skip (Thumbs.db,
+//! .git…) are left out, as in the Python app.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,7 +15,10 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{fileops, with, DupeRow, DupesWindow};
 
-const MIN_SIZES: [u64; 5] = [1, 1024, 100 * 1024, 1 << 20, 10 << 20];
+/// The Python app's choices: any size, 100 KB, 1 MB, 10 MB, 100 MB and up.
+const MIN_SIZES: [u64; 5] = [1, 100 * 1024, 1 << 20, 10 << 20, 100 << 20];
+/// What's skipped unless changed (the Python app's).
+pub const SKIP: &str = "Thumbs.db; desktop.ini; .git; node_modules";
 const HEAD: u64 = 64 * 1024;
 
 /// One file's copies: (path, modified).
@@ -41,6 +46,7 @@ pub fn open() {
     let Ok(win) = DupesWindow::new() else { return };
     win.set_theme_choice(theme);
     win.set_folder(folder.into());
+    win.set_skip(SKIP.into());
     win.set_status("Find looks through this folder and the ones in it.".into());
     win.on_find(find);
     win.on_stop(|| TOOL.with_borrow(|t| if let Some(t) = t { t.stop.store(true, Ordering::Relaxed) }));
@@ -92,8 +98,14 @@ pub struct Found {
     pub unreadable: u64,
 }
 
-/// The duplicates under `root` (files of at least `min` bytes).
-pub fn search(root: &str, min: u64, stop: &AtomicBool, doing: &Mutex<String>) -> Found {
+/// The folders typed ("C:\\a; D:\\b"), without quotes.
+pub fn folders(text: &str) -> Vec<String> {
+    text.split(';').map(|p| p.trim().trim_matches('"').trim().to_string()).filter(|p| !p.is_empty()).collect()
+}
+
+/// The duplicates under `roots` (files of at least `min` bytes, names matching `skip` left
+/// out). A file under two of the roots counts once.
+pub fn search(roots: &[String], min: u64, skip: &[String], stop: &AtomicBool, doing: &Mutex<String>) -> Found {
     let mut unreadable = 0;
     let say = |t: String| {
         if let Ok(mut d) = doing.lock() {
@@ -102,16 +114,19 @@ pub fn search(root: &str, min: u64, stop: &AtomicBool, doing: &Mutex<String>) ->
     };
     let mut by_size: HashMap<u64, Vec<(String, f64)>> = HashMap::new();
     let mut seen = 0u64;
-    let failed = super::walk(root, stop, |f, dir| {
-        if !dir && f.size >= min.max(1) {
-            by_size.entry(f.size).or_default().push((f.path, f.mtime));
-        }
-        seen += 1;
-        if seen % 2000 == 0 {
-            say(format!("Looking through the files… {seen}"));
-        }
-    });
-    unreadable += failed.len() as u64;
+    let mut listed = std::collections::HashSet::new();
+    for root in roots {
+        let failed = super::walk(root, skip, stop, |f, dir| {
+            if !dir && f.size >= min.max(1) && listed.insert(f.path.to_lowercase()) {
+                by_size.entry(f.size).or_default().push((f.path, f.mtime));
+            }
+            seen += 1;
+            if seen % 2000 == 0 {
+                say(format!("Looking through the files… {seen}"));
+            }
+        });
+        unreadable += failed.len() as u64;
+    }
     let mut out = vec![];
     let candidates: Vec<(u64, Vec<(String, f64)>)> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
     let total = candidates.iter().map(|(_, v)| v.len()).sum::<usize>();
@@ -179,7 +194,12 @@ pub fn by_rule(groups: &[Group], rule: i32) -> Vec<Vec<bool>> {
 fn find() {
     TOOL.with_borrow_mut(|t| {
         let Some(t) = t else { return };
-        let root = t.win.get_folder().to_string();
+        let roots = folders(&t.win.get_folder());
+        if roots.is_empty() || !roots.iter().all(|r| std::path::Path::new(r).is_dir()) {
+            t.win.set_status("Choose folders that are there (separate several with ;)".into());
+            return;
+        }
+        let skip = super::patterns(&t.win.get_skip());
         let min = MIN_SIZES[t.win.get_min_size().clamp(0, 4) as usize];
         t.stop.store(true, Ordering::Relaxed);
         t.stop = Arc::default();
@@ -199,7 +219,7 @@ fn find() {
             }
         });
         std::thread::spawn(move || {
-            let f = search(&root, min, &stop, &doing);
+            let f = search(&roots, min, &skip, &stop, &doing);
             let stopped = stop.load(Ordering::Relaxed);
             let _ = slint::invoke_from_event_loop(move || found(token, f, stopped));
         });
@@ -382,7 +402,16 @@ mod tests {
         std::fs::write(d.join("y.txt"), b"hello").unwrap();
         std::fs::write(d.join("z.txt"), b"hellp").unwrap();
         std::fs::hard_link(d.join("x.txt"), d.join("x-link.txt")).unwrap();
-        let groups = search(&d.to_string_lossy(), 1, &AtomicBool::new(false), &Mutex::default()).groups;
+        // skipped: a name, and a folder with all it holds
+        std::fs::write(d.join("Thumbs.db"), b"hello").unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".git").join("copy.bin"), &big).unwrap();
+        let root = d.to_string_lossy().to_string();
+        let skip = crate::tools::patterns(SKIP);
+        // the folder twice (and once inside itself): each file still counts once
+        let roots = folders(&format!("{root}; \"{root}\" ; {root}\\sub"));
+        assert_eq!(roots.len(), 3);
+        let groups = search(&roots, 1, &skip, &AtomicBool::new(false), &Mutex::default()).groups;
         let names: Vec<Vec<String>> = groups.iter().map(|(_, v)| v.iter().map(|(p, _)| fileops::file_name(p).to_string()).collect()).collect();
         assert_eq!(groups.len(), 2, "{names:?}");
         assert_eq!(names[0], ["a.bin", "b.bin"]);

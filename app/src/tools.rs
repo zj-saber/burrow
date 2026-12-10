@@ -60,9 +60,59 @@ pub(crate) struct Found {
     pub mtime: f64,
 }
 
-/// Every file and folder under `root` (folders with size 0), until `stop`. Returns the
-/// folders that couldn't be read, with why.
-pub(crate) fn walk(root: &str, stop: &std::sync::atomic::AtomicBool, mut each: impl FnMut(Found, bool)) -> Vec<String> {
+/// Names to leave out, as typed ("Thumbs.db; *.tmp, node_modules"): lower case, as the
+/// Python app's `parse_patterns`.
+pub(crate) fn patterns(text: &str) -> Vec<String> {
+    text.replace(',', ";").split(';').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).collect()
+}
+
+/// Whether a name matches one of `patterns` (`*`, `?`, `[abc]`, `[!abc]`; case ignored), as
+/// Python's fnmatch.
+pub(crate) fn excluded(name: &str, patterns: &[String]) -> bool {
+    if patterns.is_empty() {
+        return false;
+    }
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    patterns.iter().any(|p| glob(&p.chars().collect::<Vec<_>>(), &name))
+}
+
+fn glob(p: &[char], n: &[char]) -> bool {
+    match p.first() {
+        None => n.is_empty(),
+        Some('*') => (0..=n.len()).any(|i| glob(&p[1..], &n[i..])),
+        Some('?') => !n.is_empty() && glob(&p[1..], &n[1..]),
+        Some('[') if p[1..].iter().skip(1).any(|c| *c == ']') => {
+            let Some(c) = n.first() else { return false };
+            let mut i = 1;
+            let negate = p.get(1) == Some(&'!');
+            if negate {
+                i += 1;
+            }
+            let start = i;
+            let mut hit = false;
+            while i < p.len() && (p[i] != ']' || i == start) {
+                if i + 2 < p.len() && p[i + 1] == '-' && p[i + 2] != ']' {
+                    hit |= p[i] <= *c && *c <= p[i + 2];
+                    i += 3;
+                } else {
+                    hit |= p[i] == *c;
+                    i += 1;
+                }
+            }
+            if i >= p.len() {
+                // no closing bracket after all: a plain "["
+                return n.first() == Some(&'[') && glob(&p[1..], &n[1..]);
+            }
+            hit != negate && glob(&p[i + 1..], &n[1..])
+        }
+        Some(c) => n.first() == Some(c) && glob(&p[1..], &n[1..]),
+    }
+}
+
+/// Every file and folder under `root` (folders with size 0), until `stop`. Names matching
+/// `skip` are left out, and folders matching it aren't entered. Returns the folders that
+/// couldn't be read, with why.
+pub(crate) fn walk(root: &str, skip: &[String], stop: &std::sync::atomic::AtomicBool, mut each: impl FnMut(Found, bool)) -> Vec<String> {
     let mut failed = vec![];
     use std::os::windows::fs::MetadataExt;
     let mut todo = vec![root.trim_end_matches('\\').to_string() + "\\"];
@@ -78,6 +128,9 @@ pub(crate) fn walk(root: &str, stop: &std::sync::atomic::AtomicBool, mut each: i
             }
         };
         for e in rd.flatten() {
+            if excluded(&e.file_name().to_string_lossy(), skip) {
+                continue;
+            }
             let Ok(m) = e.metadata() else { continue };
             let path = e.path().to_string_lossy().into_owned();
             let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
@@ -141,6 +194,8 @@ pub(crate) fn picked(s: &State) -> Vec<(String, bool, f64)> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn walk_finds_everything() {
         let d = std::env::temp_dir().join(format!("burrow-walk-{}", std::process::id()));
@@ -151,7 +206,7 @@ mod tests {
         std::fs::write(d.join("sub").join("deeper").join("c.bin"), b"ccc").unwrap();
         let root = d.to_string_lossy().into_owned();
         let mut got = vec![];
-        let failed = super::walk(&root, &std::sync::atomic::AtomicBool::new(false), |f, dir| {
+        let failed = super::walk(&root, &[], &std::sync::atomic::AtomicBool::new(false), |f, dir| {
             got.push((f.path[root.len() + 1..].to_string(), dir, f.size));
         });
         got.sort();
@@ -160,8 +215,22 @@ mod tests {
         assert!(failed.is_empty(), "{failed:?}");
         // stopped before it starts: nothing
         let mut n = 0;
-        super::walk(&root, &std::sync::atomic::AtomicBool::new(true), |_, _| n += 1);
+        super::walk(&root, &[], &std::sync::atomic::AtomicBool::new(true), |_, _| n += 1);
         assert_eq!(n, 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn skipping() {
+        let p = patterns("Thumbs.db; *.TMP, node_modules;; [!a]x?");
+        assert_eq!(p, ["thumbs.db", "*.tmp", "node_modules", "[!a]x?"]);
+        assert!(excluded("thumbs.DB", &p));
+        assert!(excluded("work.tmp", &p));
+        assert!(!excluded("work.tmpl", &p));
+        assert!(excluded("Node_Modules", &p));
+        assert!(excluded("bxy", &p) && !excluded("axy", &p));
+        assert!(excluded("b3", &patterns("[a-c][0-9]")) && !excluded("d3", &patterns("[a-c][0-9]")));
+        assert!(!excluded("anything", &[]));
+        assert!(excluded("[!]", &patterns("[!]")) && !excluded("x", &patterns("[!]")));
     }
 }

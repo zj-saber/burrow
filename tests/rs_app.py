@@ -1344,8 +1344,12 @@ try:
             check("...shows what differs, and what Sync will do", p.get("cmp_rows") == "both.txt:left newer:→|new.txt:only left:→|old.txt:only right:", f"{p.get('cmp_rows')} / {p.get('cmp_status')}")
             time.sleep(0.2); snapshot(th, os.path.join(out, "rs_app_tool_compare.png"))
             ctrl_key(th, ord("S"))
+            p = wait_probe(lambda p: p["cmp_confirming"] == "1", 4)
+            check("...Ctrl+S first says what Sync will do, and changes nothing yet", p.get("cmp_confirming") == "1"
+                  and open(os.path.join(rgt, "both.txt")).read() != "new!", p.get("cmp_confirming"))
+            ctrl_key(th, ord("S"))
             p = wait_probe(lambda p: p["cmp_busy"] == "0" and p["cmp_rows"] == "old.txt:only right:", 8)
-            check("...Ctrl+S syncs: the right gets what's new or newer", open(os.path.join(rgt, "both.txt")).read() == "new!" and os.path.exists(os.path.join(rgt, "new.txt"))
+            check("...and Ctrl+S again syncs: the right gets what's new or newer", open(os.path.join(rgt, "both.txt")).read() == "new!" and os.path.exists(os.path.join(rgt, "new.txt"))
                   and os.path.exists(os.path.join(rgt, "old.txt")), p.get("cmp_rows"))
             key(th, 0x1B)
             wait_probe(lambda p: p["cmp_open"] == "0")

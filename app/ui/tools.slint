@@ -45,6 +45,7 @@ export component RenameWindow inherits Themed {
     in-out property <bool> regex;
     in-out property <bool> match-case;
     in-out property <int> start: 1;
+    in-out property <int> step: 1;
     in-out property <int> digits: 0;
     in-out property <int> case-index: 0;
     in-out property <int> ext-case: 0;
@@ -86,6 +87,8 @@ export component RenameWindow inherits Themed {
                     HorizontalLayout {
                         spacing: 8px;
                         SpinBox { value <=> root.start; minimum: 0; maximum: 999999; edited => { root.edited(); } }
+                        Label { text: "step"; }
+                        SpinBox { value <=> root.step; minimum: 1; maximum: 1000; edited => { root.edited(); } }
                         Label { text: "digits"; }
                         SpinBox { value <=> root.digits; minimum: 0; maximum: 9; edited => { root.edited(); } }
                     }
@@ -145,6 +148,7 @@ export component DupesWindow inherits Themed {
     min-width: 560px;
     min-height: 380px;
     in-out property <string> folder;
+    in-out property <string> skip;
     in-out property <int> min-size: 1;
     in-out property <int> rule: 0;
     in property <[DupeRow]> rows;
@@ -172,9 +176,11 @@ export component DupesWindow inherits Themed {
             HorizontalLayout {
                 spacing: 8px;
                 Label { text: "In"; }
-                folder-edit := LineEdit { text <=> root.folder; horizontal-stretch: 1; accepted => { if !root.busy { root.find(); } } }
-                Label { text: "and its subfolders, files of at least"; }
-                ComboBox { model: ["any size", "1 KB", "100 KB", "1 MB", "10 MB"]; current-index <=> root.min-size; }
+                folder-edit := LineEdit { text <=> root.folder; placeholder-text: "folders (separate several with ;)"; horizontal-stretch: 2; accepted => { if !root.busy { root.find(); } } }
+                Label { text: "files of"; }
+                ComboBox { model: ["any size", "100 KB and up", "1 MB and up", "10 MB and up", "100 MB and up"]; current-index <=> root.min-size; }
+                Label { text: "skip"; }
+                LineEdit { text <=> root.skip; placeholder-text: "names to skip"; horizontal-stretch: 1; accepted => { if !root.busy { root.find(); } } }
                 Button { text: root.busy ? "Stop" : "Find"; primary: !root.busy; clicked => { if root.busy { root.stop(); } else { root.find(); } } }
             }
             Label { text: root.status; overflow: elide; color: Palette.foreground.transparentize(0.3); }
@@ -239,6 +245,11 @@ export component CompareWindow inherits Themed {
     in-out property <bool> content;
     in-out property <int> mode: 0;
     in-out property <bool> show-same;
+    in-out property <string> skip;
+    // the folder pairs compared before ("C:\\a  ⇄  D:\\b"), newest first
+    in property <[string]> recent;
+    // Sync was pressed once: the summary says what it will do, the next press does it
+    in property <bool> confirming;
     in property <[CmpRow]> rows;
     in property <string> status;
     in property <string> summary;
@@ -248,6 +259,7 @@ export component CompareWindow inherits Themed {
     callback swap();
     callback mode-chosen(int);
     callback same-toggled();
+    callback recent-chosen(int);
     callback cycle(int);
     callback sync();
     callback cancel();
@@ -266,6 +278,12 @@ export component CompareWindow inherits Themed {
                 left-edit := LineEdit { text <=> root.left; placeholder-text: "left folder"; horizontal-stretch: 1; accepted => { if !root.busy { root.compare(); } } }
                 Button { text: "⇄"; clicked => { root.swap(); } }
                 LineEdit { text <=> root.right; placeholder-text: "right folder"; horizontal-stretch: 1; accepted => { if !root.busy { root.compare(); } } }
+                if root.recent.length > 0: ComboBox {
+                    width: 160px;
+                    model: root.recent;
+                    current-value: "Recent";
+                    selected => { root.recent-chosen(self.current-index); }
+                }
                 Button { text: "Compare"; primary: true; enabled: !root.busy; clicked => { root.compare(); } }
             }
             HorizontalLayout {
@@ -277,7 +295,8 @@ export component CompareWindow inherits Themed {
                 }
                 CheckBox { text: "Compare contents (slower)"; checked <=> root.content; }
                 CheckBox { text: "Show identical"; checked <=> root.show-same; toggled => { root.same-toggled(); } }
-                Rectangle { horizontal-stretch: 1; }
+                Label { text: "Skip"; }
+                LineEdit { text <=> root.skip; placeholder-text: "names to leave out, e.g. Thumbs.db; *.tmp; node_modules"; horizontal-stretch: 1; accepted => { if !root.busy { root.compare(); } } }
             }
             Label { text: root.status; overflow: elide; color: Palette.foreground.transparentize(0.3); }
             Box {
@@ -296,7 +315,7 @@ export component CompareWindow inherits Themed {
                             horizontal-stretch: 1;
                             border-radius: 3px;
                             background: act.has-hover ? Palette.control-background : transparent;
-                            Label { text: r.action == "" ? "skip" : r.action; color: r.action == "" ? Palette.foreground.transparentize(0.5) : r.action == "delete →" || r.action == "← delete" ? #d13438 : Palette.accent-background; }
+                            Label { text: r.action == "" ? (r.status == "same" ? "=" : "skip") : r.action; color: r.action == "" ? Palette.foreground.transparentize(0.5) : r.action == "delete →" || r.action == "← delete" ? #d13438 : Palette.accent-background; }
                             act := TouchArea { clicked => { root.cycle(i); } }
                         }
                     }
@@ -306,7 +325,7 @@ export component CompareWindow inherits Themed {
                 spacing: 8px;
                 Label { text: root.summary; horizontal-stretch: 1; overflow: elide; }
                 Button { text: "Close"; clicked => { root.cancel(); } }
-                Button { text: "Sync  (Ctrl+S)"; primary: true; enabled: root.can-sync && !root.busy; clicked => { root.sync(); } }
+                Button { text: root.confirming ? "Go ahead  (Ctrl+S)" : "Sync  (Ctrl+S)"; primary: true; enabled: root.can-sync && !root.busy; clicked => { root.sync(); } }
             }
         }
     }
