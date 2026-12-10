@@ -83,7 +83,6 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 
 | Python app | Why |
 |---|---|
-| A Settings *window* | the palette finds every setting by name, faster, with nothing to lay out or load |
 | Shortcut schemes (Explorer/macOS) | one scheme, Explorer's, plus the palette |
 | Win+E by keyboard hook | the registry entry does it without a hook running all the time |
 | Tints for copied items | a copy changes nothing where the items are |
