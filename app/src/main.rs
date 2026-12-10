@@ -36,6 +36,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod thumbs;
+mod tools;
 mod undo;
 mod update;
 mod watch;
@@ -512,6 +513,11 @@ fn leave_drive(root: &str) -> bool {
 }
 
 /// The folder read again (something in it changed), `name` selected.
+/// Goes to a folder with one item selected (the tools' "show it").
+fn go_selecting(folder: String, name: &str) {
+    request(folder, Keep::one(name), true, Undo::None, false);
+}
+
 fn refresh_selecting(folder: String, name: &str) {
     request(folder, Keep::one(name), false, Undo::None, true);
 }
@@ -713,7 +719,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui),
-        look::probe_lines(s, ui),
+        look::probe_lines(s, ui) + &tools::probe_lines(s),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
         drives::probe_lines(s),
@@ -1394,6 +1400,7 @@ fn main() {
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.window().on_close_requested(|| {
+        tools::close_all();
         with(remember_window);
         slint::CloseRequestResponse::HideWindow
     });

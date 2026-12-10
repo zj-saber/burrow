@@ -1,0 +1,313 @@
+// The tools (☰ ▸ Tools): each its own window, made only when opened. Slint's standard widgets,
+// in the window's light or dark (theme-choice: 0 as Windows, 1 light, 2 dark).
+// Enter in a field does the main thing (preview is live; Find; Compare); the button that
+// changes files has its shortcut written on it.
+
+import { Button, CheckBox, ComboBox, LineEdit, ListView, SpinBox, Palette } from "std-widgets.slint";
+
+component Themed inherits Window {
+    background: Palette.background;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+}
+
+component Label inherits Text {
+    vertical-alignment: center;
+    color: Palette.foreground;
+}
+
+component Box inherits Rectangle {
+    border-width: 1px;
+    border-color: Palette.border;
+    border-radius: 4px;
+    background: Palette.alternate-background;
+    clip: true;
+}
+
+// ----- Bulk rename
+export struct RenameRow {
+    old: string,
+    new: string,
+    problem: string,
+}
+
+export component RenameWindow inherits Themed {
+    in property <int> theme-choice;
+    changed theme-choice => { Palette.color-scheme = self.theme-choice == 1 ? ColorScheme.light : self.theme-choice == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    title: "Bulk rename";
+    preferred-width: 780px;
+    preferred-height: 540px;
+    min-width: 560px;
+    min-height: 380px;
+    in-out property <string> find;
+    in-out property <string> replace;
+    in-out property <string> pattern: "{name}";
+    in-out property <bool> regex;
+    in-out property <bool> match-case;
+    in-out property <int> start: 1;
+    in-out property <int> digits: 0;
+    in-out property <int> case-index: 0;
+    in-out property <int> ext-case: 0;
+    in property <[RenameRow]> rows;
+    in property <string> summary;
+    in property <bool> can-rename;
+    callback edited();
+    callback rename();
+    callback cancel();
+    function enter() { root.edited(); if root.can-rename { root.rename(); } }
+    forward-focus: find-edit;
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancel(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            GridLayout {
+                spacing: 8px;
+                Row {
+                    Label { text: "Find"; }
+                    find-edit := LineEdit { text <=> root.find; placeholder-text: "text in the names (empty: none)"; edited => { root.edited(); } accepted => { root.enter(); } }
+                    CheckBox { text: "Regular expression"; checked <=> root.regex; toggled => { root.edited(); } }
+                    CheckBox { text: "Match case"; checked <=> root.match-case; toggled => { root.edited(); } }
+                }
+                Row {
+                    Label { text: "Replace with"; }
+                    LineEdit { text <=> root.replace; edited => { root.edited(); } accepted => { root.enter(); } }
+                }
+                Row {
+                    Label { text: "New name"; }
+                    LineEdit { text <=> root.pattern; placeholder-text: "{name}  {n}  {date}  {parent}"; edited => { root.edited(); } accepted => { root.enter(); } }
+                    Label { text: "{name} the name, {n} a number, {date} its date, {parent} its folder"; colspan: 2; color: Palette.foreground.transparentize(0.4); font-size: 11px; wrap: word-wrap; }
+                }
+                Row {
+                    Label { text: "Numbers from"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SpinBox { value <=> root.start; minimum: 0; maximum: 999999; edited => { root.edited(); } }
+                        Label { text: "digits"; }
+                        SpinBox { value <=> root.digits; minimum: 0; maximum: 9; edited => { root.edited(); } }
+                    }
+                    Label { text: "Case"; horizontal-alignment: right; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ComboBox { model: ["Keep", "lower case", "UPPER CASE", "Title Case"]; current-index <=> root.case-index; selected => { root.edited(); } }
+                        Label { text: "Extension"; }
+                        ComboBox { model: ["Keep", "lower case", "UPPER CASE"]; current-index <=> root.ext-case; selected => { root.edited(); } }
+                    }
+                }
+            }
+            Box {
+                vertical-stretch: 1;
+                ListView {
+                    for r in root.rows: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        height: 26px;
+                        spacing: 10px;
+                        Label { text: r.old; width: 40%; overflow: elide; }
+                        Label { text: "→"; color: Palette.foreground.transparentize(0.5); }
+                        Label {
+                            text: r.problem == "" ? r.new : r.new + "   (" + r.problem + ")";
+                            color: r.problem != "" ? #d13438 : r.new != r.old ? Palette.accent-background : Palette.foreground;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.summary; horizontal-stretch: 1; overflow: elide; }
+                Button { text: "Cancel"; clicked => { root.cancel(); } }
+                Button { text: "Rename  (Enter)"; primary: true; enabled: root.can-rename; clicked => { root.rename(); } }
+            }
+        }
+    }
+}
+
+// ----- Find duplicates
+export struct DupeRow {
+    // a group's heading ("3 copies · 1.2 MB each") or one copy in it
+    header: bool,
+    text: string,
+    path: string,
+    date: string,
+    ticked: bool,
+}
+
+export component DupesWindow inherits Themed {
+    in property <int> theme-choice;
+    changed theme-choice => { Palette.color-scheme = self.theme-choice == 1 ? ColorScheme.light : self.theme-choice == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    title: "Find duplicates";
+    preferred-width: 820px;
+    preferred-height: 560px;
+    min-width: 560px;
+    min-height: 380px;
+    in-out property <string> folder;
+    in-out property <int> min-size: 1;
+    in-out property <int> rule: 0;
+    in property <[DupeRow]> rows;
+    in property <string> status;
+    in property <string> summary;
+    in property <bool> busy;
+    in property <bool> can-delete;
+    callback find();
+    callback stop();
+    callback tick(int, bool);
+    callback rule-chosen(int);
+    callback delete-ticked();
+    callback show(int);
+    callback cancel();
+    forward-focus: folder-edit;
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { if root.busy { root.stop(); } else { root.cancel(); } return accept; }
+            if e.modifiers.control && (e.text == "d" || e.text == "D") && root.can-delete { root.delete-ticked(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "In"; }
+                folder-edit := LineEdit { text <=> root.folder; horizontal-stretch: 1; accepted => { if !root.busy { root.find(); } } }
+                Label { text: "and its subfolders, files of at least"; }
+                ComboBox { model: ["any size", "1 KB", "100 KB", "1 MB", "10 MB"]; current-index <=> root.min-size; }
+                Button { text: root.busy ? "Stop" : "Find"; primary: !root.busy; clicked => { if root.busy { root.stop(); } else { root.find(); } } }
+            }
+            Label { text: root.status; overflow: elide; color: Palette.foreground.transparentize(0.3); }
+            Box {
+                vertical-stretch: 1;
+                ListView {
+                    for r[i] in root.rows: Rectangle {
+                        height: r.header ? 30px : 26px;
+                        background: r.header ? Palette.control-background : transparent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            if r.header: Label { text: r.text; font-weight: 600; }
+                            if !r.header: CheckBox { checked: r.ticked; toggled => { root.tick(i, self.checked); } }
+                            if !r.header: Label { text: r.path; horizontal-stretch: 1; overflow: elide; }
+                            if !r.header: Label { text: r.date; color: Palette.foreground.transparentize(0.4); }
+                        }
+                        TouchArea {
+                            x: 40px;
+                            width: parent.width - 40px;
+                            double-clicked => { root.show(i); }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                ComboBox {
+                    model: ["Tick all but the oldest", "Tick all but the newest", "Tick all but the shortest path", "Untick all"];
+                    current-index <=> root.rule;
+                    selected => { root.rule-chosen(self.current-index); }
+                }
+                Label { text: root.summary; horizontal-stretch: 1; overflow: elide; }
+                Button { text: "Close"; clicked => { root.cancel(); } }
+                Button { text: "Delete ticked  (Ctrl+D)"; primary: true; enabled: root.can-delete; clicked => { root.delete-ticked(); } }
+            }
+        }
+    }
+}
+
+// ----- Compare & sync
+export struct CmpRow {
+    rel: string,
+    left: string,
+    right: string,
+    // what differs (only left, newer, …) and what Sync does with it ("→", "←", "delete →", "")
+    status: string,
+    action: string,
+}
+
+export component CompareWindow inherits Themed {
+    in property <int> theme-choice;
+    changed theme-choice => { Palette.color-scheme = self.theme-choice == 1 ? ColorScheme.light : self.theme-choice == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    title: "Compare & sync";
+    preferred-width: 900px;
+    preferred-height: 580px;
+    min-width: 620px;
+    min-height: 380px;
+    in-out property <string> left;
+    in-out property <string> right;
+    in-out property <bool> content;
+    in-out property <int> mode: 0;
+    in-out property <bool> show-same;
+    in property <[CmpRow]> rows;
+    in property <string> status;
+    in property <string> summary;
+    in property <bool> busy;
+    in property <bool> can-sync;
+    callback compare();
+    callback swap();
+    callback mode-chosen(int);
+    callback same-toggled();
+    callback cycle(int);
+    callback sync();
+    callback cancel();
+    forward-focus: left-edit;
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancel(); return accept; }
+            if e.modifiers.control && (e.text == "s" || e.text == "S") && root.can-sync { root.sync(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                left-edit := LineEdit { text <=> root.left; placeholder-text: "left folder"; horizontal-stretch: 1; accepted => { if !root.busy { root.compare(); } } }
+                Button { text: "⇄"; clicked => { root.swap(); } }
+                LineEdit { text <=> root.right; placeholder-text: "right folder"; horizontal-stretch: 1; accepted => { if !root.busy { root.compare(); } } }
+                Button { text: "Compare"; primary: true; enabled: !root.busy; clicked => { root.compare(); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                ComboBox {
+                    model: ["Update the right: copy what's new or newer", "Mirror: the right becomes like the left", "Two-way: newer wins, both ways"];
+                    current-index <=> root.mode;
+                    selected => { root.mode-chosen(self.current-index); }
+                }
+                CheckBox { text: "Compare contents (slower)"; checked <=> root.content; }
+                CheckBox { text: "Show identical"; checked <=> root.show-same; toggled => { root.same-toggled(); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Label { text: root.status; overflow: elide; color: Palette.foreground.transparentize(0.3); }
+            Box {
+                vertical-stretch: 1;
+                ListView {
+                    for r[i] in root.rows: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        height: 26px;
+                        spacing: 10px;
+                        Label { text: r.rel; width: 34%; overflow: elide; }
+                        Label { text: r.left; width: 18%; overflow: elide; color: Palette.foreground.transparentize(0.3); }
+                        Label { text: r.status; width: 14%; overflow: elide; }
+                        Label { text: r.right; width: 18%; overflow: elide; color: Palette.foreground.transparentize(0.3); }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 3px;
+                            background: act.has-hover ? Palette.control-background : transparent;
+                            Label { text: r.action == "" ? "skip" : r.action; color: r.action == "" ? Palette.foreground.transparentize(0.5) : r.action == "delete →" || r.action == "← delete" ? #d13438 : Palette.accent-background; }
+                            act := TouchArea { clicked => { root.cycle(i); } }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.summary; horizontal-stretch: 1; overflow: elide; }
+                Button { text: "Close"; clicked => { root.cancel(); } }
+                Button { text: "Sync  (Ctrl+S)"; primary: true; enabled: root.can-sync && !root.busy; clicked => { root.sync(); } }
+            }
+        }
+    }
+}

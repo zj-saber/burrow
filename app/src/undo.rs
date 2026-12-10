@@ -17,6 +17,8 @@ const MOST: usize = 100;
 
 pub enum Action {
     Rename { folder: String, old: String, new: String },
+    /// Bulk rename: (old path, new path)
+    Renames(Vec<(String, String)>),
     /// (where it was, where it went)
     Move(Vec<(String, String)>),
     /// the copies made
@@ -52,6 +54,7 @@ pub fn record_job(s: &mut State, moving: bool, done: Vec<Step>) {
 pub fn label(s: &State) -> Option<String> {
     Some(match s.undos.done.last()? {
         Action::Rename { .. } => "Undo rename".into(),
+        Action::Renames(v) => format!("Undo rename ({})", files::items(v.len())),
         Action::Move(v) => format!("Undo move ({})", files::items(v.len())),
         Action::Copy(v) => format!("Undo copy ({})", files::items(v.len())),
         Action::Recycle { paths, .. } => format!("Undo delete ({})", files::items(paths.len())),
@@ -109,6 +112,19 @@ pub fn undo_last() {
                     Err(why) => done(format!("Not undone: {why}")),
                 });
             });
+        }
+        Action::Renames(pairs) => {
+            let back: Vec<(String, String)> = pairs.iter().filter(|(o, n)| fileops::exists(n) && (!fileops::exists(o) || o.eq_ignore_ascii_case(n))).map(|(o, n)| (n.clone(), o.clone())).collect();
+            let errors = fileops::rename_all(&back);
+            let first = back.first().map(|(_, o)| o.clone());
+            if errors.is_empty() && back.len() == pairs.len() {
+                done(format!("Undone: {} have their old names again", files::items(back.len())));
+            } else {
+                done(format!("Undone for {}; {} not", files::items(back.len() - errors.len()), files::items(pairs.len() - back.len() + errors.len())));
+            }
+            if let Some(p) = first {
+                reload_if_here(fileops::parent_of(&p), fileops::file_name(&p));
+            }
         }
         Action::Recycle { paths, since } => {
             std::thread::spawn(move || {

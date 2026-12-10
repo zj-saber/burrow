@@ -928,8 +928,8 @@ try:
             key(hwnd, 0x28)
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
-        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,integrate_folders,integrate_win_e,|,about,update"), p.get("menu"))
-        for _ in range(5):
+        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,|,integrate_folders,integrate_win_e,|,about,update"), p.get("menu"))
+        for _ in range(8):
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
@@ -1255,6 +1255,104 @@ try:
                 time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_big_docx.png"))
         key(hwnd, 0x1B)
         wait_probe(lambda p: p["big"] == "0")
+
+        # the tools (☰ ▸ Tools; here by the palette): each in a window of its own
+        tl = os.path.join(out, "rs_app_tools"); shutil.rmtree(tl, ignore_errors=True)
+        ren, dup, lft, rgt = (os.path.join(tl, d) for d in ("ren", "dup", "L", "R"))
+        for d in (ren, os.path.join(dup, "sub"), lft, rgt):
+            os.makedirs(d)
+        for n in ("IMG_001.jpg", "IMG_002.jpg", "notes.txt"):
+            open(os.path.join(ren, n), "w").write(n)
+        data = b"same" * 50000
+        open(os.path.join(dup, "a.bin"), "wb").write(data); open(os.path.join(dup, "sub", "b.bin"), "wb").write(data)
+        open(os.path.join(dup, "c.bin"), "wb").write(data[:-1] + b"x")
+        open(os.path.join(rgt, "both.txt"), "w").write("old"); os.utime(os.path.join(rgt, "both.txt"), (time.time() - 3600, time.time() - 3600))
+        open(os.path.join(lft, "both.txt"), "w").write("new!"); open(os.path.join(lft, "new.txt"), "w").write("n"); open(os.path.join(rgt, "old.txt"), "w").write("o")
+        def tool_window(words, name):
+            ctrl_shift_key(hwnd, ord("P"))
+            wait_probe(lambda p: p["palette"] == "1")
+            type_text(hwnd, words)
+            wait_probe(lambda p: p["palette_items"].count("|") == 0 and p["palette_items"] != "")
+            key(hwnd, 0x0D)
+            for _ in range(60):
+                hs = []
+                u32.EnumDesktopWindows(desk, ENUMPROC(lambda h, _: hs.append(h) or True), 0)
+                for h in hs:
+                    pid = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                    if pid.value == pi.dwProcessId and u32.IsWindowVisible(h) and title(h) == name:
+                        return h
+                time.sleep(0.05)
+            return None
+        # bulk rename: the selected items, "IMG_" taken out, Enter; Ctrl+Z undoes it
+        go(hwnd, ren)
+        p = wait_probe(lambda p: p["folder"] == ren)
+        ctrl_key(hwnd, ord("A")); wait_probe(lambda p: p["selected"].count("|") == 2)
+        th = tool_window("bulk rename", "Bulk rename")
+        p = wait_probe(lambda p: p["rename_open"] == "1")
+        check("Bulk rename opens its window, with the folder's items", th is not None and p.get("rename_rows", "").count(">") == 3, p.get("rename_rows"))
+        if th:
+            for _ in range(3):                                         # (keys lost under load: again)
+                time.sleep(0.3)
+                type_text(th, "IMG_")
+                p = wait_probe(lambda p: "IMG_001.jpg>001.jpg" in p["rename_rows"], 4)
+                if "IMG_001.jpg>001.jpg" in p.get("rename_rows", ""):
+                    break
+                ctrl_key(th, ord("A")); key(th, 0x08)                  # what got through, cleared
+            check("...shows the new names as they're typed", "IMG_001.jpg>001.jpg" in p.get("rename_rows", "") and p.get("rename_ok") == "1", p.get("rename_rows"))
+            time.sleep(0.2); snapshot(th, os.path.join(out, "rs_app_tool_rename.png"))
+            key(th, 0x0D)                                              # Enter
+            p = wait_probe(lambda p: p["rename_open"] == "0" and "001.jpg" in p["names"], 5)
+            check("...Enter renames, and the window closes", sorted(os.listdir(ren)) == ["001.jpg", "002.jpg", "notes.txt"], str(sorted(os.listdir(ren))))
+            ctrl_key(hwnd, ord("Z"))
+            p = wait_probe(lambda p: "IMG_001.jpg" in p["names"], 5)
+            check("...and Ctrl+Z gives the old names back", sorted(os.listdir(ren)) == ["IMG_001.jpg", "IMG_002.jpg", "notes.txt"], str(sorted(os.listdir(ren))))
+        # find duplicates: Enter finds; the copy that isn't the oldest is ticked; Ctrl+D to the Recycle Bin
+        for _ in range(3):                                             # (a key lost under load: again)
+            go(hwnd, dup)
+            if wait_probe(lambda p: p["folder"] == dup).get("folder") == dup:
+                break
+        th = tool_window("find duplicates", "Find duplicates")
+        p = wait_probe(lambda p: p["dupes_open"] == "1")
+        # (on this folder: were it still on ren, its 3 items would hold no copies)
+        check("Find duplicates opens its window, on the folder that's open", th is not None and p.get("dupes_open") == "1" and p.get("dupes_folder") == dup,
+              f"on {p.get('dupes_folder')}, the list on {p.get('folder')}")
+        if th:
+            time.sleep(0.3)
+            key(th, 0x0D)
+            p = wait_probe(lambda p: p["dupes_busy"] == "0" and p["dupes_groups"] != "0", 8)
+            check("...finds the one file with a copy (not the one that only starts the same)", p.get("dupes_groups") == "1" and p.get("dupes_ticked") == "1",
+                  f"{p.get('dupes_groups')} groups, {p.get('dupes_ticked')} ticked: {p.get('dupes_status')} (in {p.get('dupes_folder')})")
+            time.sleep(0.2); snapshot(th, os.path.join(out, "rs_app_tool_dupes.png"))
+            ctrl_key(th, ord("D"))
+            p = wait_probe(lambda p: p["dupes_groups"] == "0", 6)
+            left = [os.path.exists(os.path.join(dup, "a.bin")), os.path.exists(os.path.join(dup, "sub", "b.bin"))]
+            check("...Ctrl+D sends the extra copy to the Recycle Bin, one stays", left.count(True) == 1 and os.path.exists(os.path.join(dup, "c.bin")), str(left))
+            key(th, 0x1B)
+            p = wait_probe(lambda p: p["dupes_open"] == "0")
+            check("...and Esc closes it", p.get("dupes_open") == "0", p.get("dupes_status"))
+        # compare & sync: this tab's folder against the next tab's; update the right; Ctrl+S
+        ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "1")
+        go(hwnd, rgt); wait_probe(lambda p: p["folder"] == rgt)
+        ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "0")
+        go(hwnd, lft); wait_probe(lambda p: p["folder"] == lft)
+        th = tool_window("compare", "Compare & sync")
+        check("Compare & sync opens its window", th is not None and wait_probe(lambda p: p["cmp_open"] == "1").get("cmp_open") == "1")
+        if th:
+            time.sleep(0.3)
+            key(th, 0x0D)
+            p = wait_probe(lambda p: p["cmp_busy"] == "0" and p["cmp_rows"] != "", 6)
+            check("...shows what differs, and what Sync will do", p.get("cmp_rows") == "both.txt:left newer:→|new.txt:only left:→|old.txt:only right:", f"{p.get('cmp_rows')} / {p.get('cmp_status')}")
+            time.sleep(0.2); snapshot(th, os.path.join(out, "rs_app_tool_compare.png"))
+            ctrl_key(th, ord("S"))
+            p = wait_probe(lambda p: p["cmp_busy"] == "0" and p["cmp_rows"] == "old.txt:only right:", 8)
+            check("...Ctrl+S syncs: the right gets what's new or newer", open(os.path.join(rgt, "both.txt")).read() == "new!" and os.path.exists(os.path.join(rgt, "new.txt"))
+                  and os.path.exists(os.path.join(rgt, "old.txt")), p.get("cmp_rows"))
+            key(th, 0x1B)
+            wait_probe(lambda p: p["cmp_open"] == "0")
+        ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "1")
+        go(hwnd, alpha); wait_probe(lambda p: p["folder"] == alpha)
+        ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "0")
+
         go(hwnd, pics)
         p = wait_probe(lambda p: p["folder"] == pics)
         ctrl_shift_key(hwnd, ord("7"))                                 # Ctrl+Shift+7
@@ -1436,7 +1534,7 @@ try:
         key(h3, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...and Tools ▸ Update to it", p.get("menu", "").endswith(",about,update"), p.get("menu"))
-        for _ in range(6):
+        for _ in range(9):
             key(h3, 0x28)
         key(h3, 0x0D)
         check("...which closes this Burrow", k32.WaitForSingleObject(pi3.hProcess, 20000) == 0)
