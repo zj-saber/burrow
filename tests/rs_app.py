@@ -329,7 +329,14 @@ if not os.path.isfile(EXE):
     print("SKIP no Burrow.exe (run app\\build.ps1)"); sys.exit(0)
 
 sandbox = os.path.join(out, "rs_app_sandbox")
-shutil.rmtree(sandbox, ignore_errors=True)
+def _writable_again(fn, path, _exc):
+    os.chmod(path, 0o777)        # a colored folder is Read-only (desktop.ini needs it); clear it, try again
+    fn(path)
+if os.path.isdir(sandbox):
+    for root, dirs, _files in os.walk(sandbox):
+        for d in dirs:
+            os.chmod(os.path.join(root, d), 0o777)
+shutil.rmtree(sandbox, onerror=_writable_again)
 for d in ("alpha", "beta", "Gamma 10", "Gamma 9"):
     os.makedirs(os.path.join(sandbox, d))
 os.makedirs(os.path.join(sandbox, "alpha", "inner"))
