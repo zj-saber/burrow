@@ -65,7 +65,7 @@ const LOADING_AFTER: Duration = Duration::from_millis(200);
 /// Changes in the open folder are gathered for this long, then it's read once.
 const REFRESH_EVERY: Duration = Duration::from_millis(if LITE { 1000 } else { 250 });
 
-/// Burrow Lite (build.ps1 lite): drawn by the GPU (OpenGL, the CPU renderer if that fails), no
+/// Burrow Lite (build.ps1 lite): optionally drawn by the GPU (its lite_gpu switch), no
 /// shadows or row hover, no folder sizes from Everything, folder colors, Cloud or Network in
 /// the sidebar or update check at start, the folder watched at most once a second, and the
 /// preview pane off, standard spacing and 100% text at start. It shares the settings file
@@ -1215,18 +1215,23 @@ fn is_filter_text(text: &str, filter_empty: bool) -> bool {
     !c.is_control() && !special && !(c == ' ' && filter_empty)
 }
 
-/// Burrow Lite draws with the GPU (OpenGL); where that can't start, with the CPU as always.
-fn pick_renderer() {
-    if LITE && slint::BackendSelector::new().renderer_name("femtovg".into()).select().is_err() {
+/// Burrow Lite draws with the CPU like Burrow, or with its switch on (lite_gpu) with the GPU
+/// (OpenGL), the CPU again where that can't start.
+fn pick_renderer(settings: &Settings) {
+    if !LITE {
+        return;
+    }
+    let gpu = settings.bool("lite_gpu", false) && slint::BackendSelector::new().renderer_name("femtovg".into()).select().is_ok();
+    if !gpu {
         let _ = slint::BackendSelector::new().renderer_name("software".into()).select();
     }
 }
 
 fn main() {
     crash::watch();
-    pick_renderer();
     shell::init_com();
     let settings = Settings::load();
+    pick_renderer(&settings);
     // another window of this Burrow (Ctrl+N): its folders, and where it goes
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let extra = raw.iter().any(|a| a == instance::NEW_WINDOW_ARG);
@@ -1375,7 +1380,9 @@ fn main() {
     });
     std::thread::spawn(move || {
         shell::init_com();
-        integration::repair();
+        if !LITE {
+            integration::repair(); // (Lite never takes over Explorer's entries)
+        }
         // ready in the background: Burrow starts with Windows (put back if it went missing;
         // taken away only by turning the switch off, never by a Burrow that just has it off)
         if background && !LITE && !integration::starts_with_windows() {
