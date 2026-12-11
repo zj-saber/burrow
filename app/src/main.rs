@@ -36,6 +36,7 @@ mod palette;
 mod panes;
 mod peektext;
 mod selection;
+mod setpanel;
 mod settings;
 mod shell;
 mod sidebar;
@@ -775,7 +776,7 @@ fn probe(s: &State, ui: &MainWindow) {
         sidebar::probe_lines(ui),
         files::cut_lines(s),
         update::probe_lines(ui),
-        palette::probe_lines(s, ui),
+        palette::probe_lines(s, ui) + &setpanel::probe_lines(ui),
         look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s)),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
@@ -1619,6 +1620,11 @@ fn main() {
     ui.on_palette_edited(palette::edited);
     ui.on_palette_run(palette::run);
     ui.on_palette_close(palette::close);
+    ui.on_sets_edited(setpanel::edited);
+    ui.on_sets_step(setpanel::step);
+    ui.on_sets_key(setpanel::key);
+    ui.on_sets_choices(setpanel::choices_menu);
+    ui.on_sets_close(setpanel::close);
     ui.on_open_row_in_tab(|row| {
         let path = with(|s, _| {
             let &i = s.view.get(row.max(0) as usize)?;

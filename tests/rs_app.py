@@ -1399,17 +1399,45 @@ try:
                         return h
                 time.sleep(0.05)
             return None
-        # Settings: a window with the settings the palette finds (Ctrl+, or ☰ ▸ Tools ▸ Settings…)
-        sh = tool_window("tools settings", "Settings")
+        # Settings: a drop-down over the top right (the gear, Ctrl+, or ☰ ▸ Tools ▸ Settings…)
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        type_text(hwnd, "tools settings")
+        wait_probe(lambda p: p["palette_items"].count("|") == 0 and p["palette_items"] != "")
+        key(hwnd, 0x0D)
         p = wait_probe(lambda p: p.get("settings_open") == "1")
         rows = p.get("settings_rows", "").split("|")
-        check("Settings opens its window, showing what's set", sh is not None and "theme=2" in rows and "palette=0" in rows and "spacing=0" in rows
-              and "text_size=1" in rows and "run_in_background=0" in rows, p.get("settings_rows"))
-        if sh:
-            time.sleep(0.3); snapshot(sh, os.path.join(out, "rs_app_settings.png"))
-            key(sh, 0x1B)
-            p = wait_probe(lambda p: p.get("settings_open") == "0")
-            check("...Esc closes it", p.get("settings_open") == "0", p.get("settings_open"))
+        check("Settings opens as a drop-down, showing what's set", "theme=2" in rows and "palette=0" in rows and "spacing=0" in rows
+              and "text_size=1" in rows and "run_in_background=0" in rows and p.get("settings_current") == "theme", f"{p.get('settings_rows')} at {p.get('settings_current')}")
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_settings.png"))
+        type_text(hwnd, "teracopy close")
+        p = wait_probe(lambda p: p.get("settings_rows") == "teracopy_close=0")
+        check("...typing narrows it to the settings that match", p.get("settings_rows") == "teracopy_close=0", p.get("settings_rows"))
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p.get("settings_rows") == "teracopy_close=1")
+        check("...Enter flips a switch at once", p.get("settings_rows") == "teracopy_close=1", p.get("settings_rows"))
+        for _ in range(30):
+            sv = json.load(open(settings_file, encoding="utf-8"))
+            if sv.get("teracopy_close") is True:
+                break
+            time.sleep(0.1)
+        check("...and it's saved", sv.get("teracopy_close") is True, str(sv.get("teracopy_close")))
+        key(hwnd, 0x0D)
+        wait_probe(lambda p: p.get("settings_rows") == "teracopy_close=0")
+        ctrl_key(hwnd, ord("A")); key(hwnd, 0x08)                      # the search cleared: every setting
+        p = wait_probe(lambda p: p.get("settings_rows", "").startswith("theme=2|"))
+        key(hwnd, 0x28)                                                # Down: Colors
+        p = wait_probe(lambda p: p.get("settings_current") == "palette")
+        check("...Down moves to the next setting", p.get("settings_current") == "palette", p.get("settings_current"))
+        key(hwnd, 0x27)                                                # Right: the next palette
+        p = wait_probe(lambda p: "palette=1" in p.get("settings_rows", "").split("|"))
+        check("...Right moves a choice on", "palette=1" in p.get("settings_rows", "").split("|"), p.get("settings_rows"))
+        key(hwnd, 0x25)                                                # Left: back
+        p = wait_probe(lambda p: "palette=0" in p.get("settings_rows", "").split("|"))
+        check("...Left moves it back", "palette=0" in p.get("settings_rows", "").split("|"), p.get("settings_rows"))
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p.get("settings_open") == "0")
+        check("...Esc closes it", p.get("settings_open") == "0", p.get("settings_open"))
         # bulk rename: the selected items, "IMG_" taken out, Enter; Ctrl+Z undoes it
         go(hwnd, ren)
         p = wait_probe(lambda p: p["folder"] == ren)

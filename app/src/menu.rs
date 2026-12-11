@@ -30,7 +30,7 @@ fn first_enabled(items: &[MenuItem]) -> i32 {
 }
 
 /// Shows a menu at window point (x, y).
-fn show_menu(s: &State, ui: &MainWindow, items: Vec<MenuItem>, x: f32, y: f32, keyboard: bool) {
+pub(crate) fn show_menu(s: &State, ui: &MainWindow, items: Vec<MenuItem>, x: f32, y: f32, keyboard: bool) {
     let first = first_enabled(&items);
     ui.set_menu_items(ModelRc::new(VecModel::from(items)));
     ui.set_menu_x(x);
@@ -424,7 +424,9 @@ pub fn chosen(id: SharedString) {
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
         "preview_pane" => with(crate::columns::toggle_pane),
         "update" => crate::update::chosen(),
-        "tool_rename" | "tool_dupes" | "tool_compare" | "settings" => crate::tools::chosen(id.as_str()),
+        "tool_rename" | "tool_dupes" | "tool_compare" => crate::tools::chosen(id.as_str()),
+        "settings" => crate::setpanel::toggle(),
+        opt if opt.starts_with("setopt:") => crate::setpanel::pick_choice(opt),
         "bookmark" => with(|s, ui| {
             crate::sidebar::toggle(s, ui);
             probe(s, ui);
@@ -452,8 +454,14 @@ pub fn chosen(id: SharedString) {
             }
             probe(s, ui);
         }),
-        set if set.starts_with("set:") => crate::palette::toggle_setting(&set[4..]),
-        pick if pick.starts_with("pick:") || pick.starts_with("newtab:") => crate::palette::pick(pick),
+        set if set.starts_with("set:") => {
+            crate::palette::toggle_setting(&set[4..]);
+            crate::setpanel::changed();
+        }
+        pick if pick.starts_with("pick:") || pick.starts_with("newtab:") => {
+            crate::palette::pick(pick);
+            crate::setpanel::changed();
+        }
         other => {
             if let Some(c) = other.strip_prefix("col_").and_then(Column::from_key) {
                 crate::layout::toggle_column(c);

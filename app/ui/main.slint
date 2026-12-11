@@ -1,7 +1,17 @@
 // Burrow's main window. Colors are the "Burrow" theme of the Python app; light or dark
 // follows Windows.
 import { LineEdit, ListView, ScrollView, Palette, Slider, AboutSlint } from "std-widgets.slint";
-export { RenameWindow, RenameRow, DupesWindow, DupeRow, CompareWindow, CmpRow, SettingsWindow, SettingRow } from "tools.slint";
+export { RenameWindow, RenameRow, DupesWindow, DupeRow, CompareWindow, CmpRow } from "tools.slint";
+
+// A line of the Settings drop-down.
+export struct SettingRow {
+    kind: int,          // 0 a heading, 1 a choice (options), 2 a switch
+    id: string,
+    label: string,
+    options: [string],
+    index: int,
+    on: bool,
+}
 
 export struct RowData {
     name: string,
@@ -1403,7 +1413,7 @@ export component MainWindow inherits Window {
     callback big-area(length, length, length, length);   // where Windows' previewer goes
     callback big-zoomed();                  // the picture was zoomed in: a sharper one is wanted
     callback big-cover(bool);               // a menu, dialog or the palette is over Space
-    out property <bool> big-covered: root.big-shown && (root.menu-shown || root.dialog-shown || root.palette-open);
+    out property <bool> big-covered: root.big-shown && (root.menu-shown || root.dialog-shown || root.palette-open || root.sets-open);
     changed big-covered => { root.big-cover(self.big-covered); }
     // video or music in the preview pane, played by Windows' player (laid over the picture)
     in property <bool> preview-playable;
@@ -1415,10 +1425,21 @@ export component MainWindow inherits Window {
     callback preview-toggle();
     callback preview-seek(float);
     callback preview-area(length, length, length, length);
-    out property <bool> preview-covered: root.preview-playing && (root.menu-shown || root.dialog-shown || root.palette-open);
+    out property <bool> preview-covered: root.preview-playing && (root.menu-shown || root.dialog-shown || root.palette-open || root.sets-open);
     changed preview-covered => { root.big-cover(self.preview-covered); }
     // the command palette (Ctrl+Shift+P)
     in property <bool> palette-open;
+    // the Settings drop-down (setpanel.rs)
+    in property <bool> sets-open;
+    in property <[SettingRow]> sets-rows;
+    in-out property <int> sets-current: -1;
+    in-out property <string> sets-text;
+    in-out property <length> sets-y: 92px;
+    callback sets-edited(string);
+    callback sets-step(int, int);           // row, +1/-1: a choice moves on (or back), a switch flips
+    callback sets-key(string) -> bool;      // up, down, left, right, enter, space: used?
+    callback sets-choices(int, length, length);   // right-click on a choice: its list, at a window point
+    callback sets-close();
     in-out property <string> palette-text;
     in property <[MenuItem]> palette-items;
     in-out property <int> palette-current;
@@ -1588,6 +1609,9 @@ export component MainWindow inherits Window {
 
     public function focus-palette() {
         pal-input.focus();
+    }
+    public function focus-sets() {
+        sets-input.focus();
     }
     public function focus-list() {
         keys.focus();
@@ -2047,6 +2071,14 @@ export component MainWindow inherits Window {
                         upd-touch := TouchArea {
                             enabled: !root.update-busy;
                             clicked => { root.menu-chosen("update"); }
+                        }
+                    }
+                    NavButton {
+                        glyph: "\u{E713}";
+                        tip: "Settings (Ctrl+,)";
+                        clicked => {
+                            root.sets-y = self.absolute-position.y + self.height + 4px;
+                            root.menu-chosen("settings");
                         }
                     }
                     NavButton {
@@ -2954,6 +2986,166 @@ export component MainWindow inherits Window {
                     clicked => { root.completions-hide(); root.go-typed(c); }
                 }
             }
+        }
+    }
+
+    // ----- Settings (the gear, ☰ ▸ Tools ▸ Settings…, Ctrl+,): every setting on one line,
+    // over the top right; it stays open while you work (setpanel.rs)
+    sets-card := Rectangle {
+        visible: root.sets-open;
+        property <length> row-h: 30px * max(1, Theme.text-scale);
+        x: root.width - self.width - 10px;
+        y: min(root.sets-y, root.height - self.height - 10px);
+        width: min(340px, root.width - 20px);
+        height: sets-lay.preferred-height;
+        background: Theme.base;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: Theme.shadows ? 16px : 0;
+        drop-shadow-color: Theme.shadows ? #00000060 : transparent;
+        TouchArea { clicked => { sets-input.focus(); } }   // a click inside stays inside
+        // the current row stays in sight
+        property <int> cur: root.sets-current;
+        changed cur => {
+            if cur * self.row-h < -sets-list.content-y {
+                sets-list.content-y = -cur * self.row-h;
+            } else if (cur + 1) * self.row-h > -sets-list.content-y + sets-list.visible-height {
+                sets-list.content-y = -((cur + 1) * self.row-h - sets-list.visible-height);
+            }
+        }
+        sets-lay := VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            Rectangle {
+                height: 32px;
+                border-radius: 6px;
+                background: Theme.window;
+                border-width: 1px;
+                border-color: sets-input.has-focus ? Theme.accent : Theme.border;
+                Text {
+                    x: 10px;
+                    text: "\u{E721}";   // Search
+                    font-family: Theme.icons;
+                    font-size: 11px * Theme.text-scale;
+                    color: Theme.dim;
+                    height: parent.height;
+                    vertical-alignment: center;
+                }
+                if root.sets-text == "": Text {
+                    x: 30px;
+                    height: parent.height;
+                    text: "Search settings";
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+                sets-input := TextInput {
+                    x: 30px;
+                    width: parent.width - 40px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    single-line: true;
+                    color: Theme.text;
+                    selection-background-color: Theme.select;
+                    selection-foreground-color: Theme.seltext;
+                    text <=> root.sets-text;
+                    edited => { root.sets-edited(self.text); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape { root.sets-close(); return accept; }
+                        if e.modifiers.control && e.text == "," { root.sets-close(); return accept; }
+                        if e.text == Key.UpArrow { return root.sets-key("up") ? accept : reject; }
+                        if e.text == Key.DownArrow { return root.sets-key("down") ? accept : reject; }
+                        if e.text == Key.LeftArrow { return root.sets-key("left") ? accept : reject; }
+                        if e.text == Key.RightArrow { return root.sets-key("right") ? accept : reject; }
+                        if e.text == Key.Return { return root.sets-key("enter") ? accept : reject; }
+                        if e.text == " " { return root.sets-key("space") ? accept : reject; }
+                        reject
+                    }
+                }
+            }
+            sets-list := ListView {
+                height: min(14, max(1, root.sets-rows.length)) * sets-card.row-h;
+                for r[i] in root.sets-rows: Rectangle {
+                    height: sets-card.row-h;
+                    border-radius: 4px;
+                    background: r.kind != 0 && i == root.sets-current ? Theme.select : r.kind != 0 && st.has-hover ? Theme.hover : transparent;
+                    if r.kind == 0: Text {
+                        x: 10px;
+                        y: 0;
+                        height: parent.height - 3px;
+                        text: r.label;
+                        color: Theme.dim;
+                        font-size: 11px * Theme.text-scale;
+                        font-weight: 600;
+                        vertical-alignment: bottom;
+                    }
+                    if r.kind != 0: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        Text {
+                            text: r.label;
+                            horizontal-stretch: 1;
+                            color: i == root.sets-current ? Theme.seltext : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if r.kind == 1: Text {
+                            text: r.options[r.index];
+                            max-width: 170px;
+                            color: i == root.sets-current ? Theme.seltext : Theme.accent;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if r.kind == 1: Text {
+                            text: "\u{E76C}";   // ChevronRight: a click moves on
+                            font-family: Theme.icons;
+                            font-size: 8px * Theme.text-scale;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                        }
+                        if r.kind == 2: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 16px;
+                                border-radius: 8px;
+                                background: r.on ? Theme.accent : Theme.border;
+                                Rectangle {
+                                    x: r.on ? parent.width - 14px : 2px;
+                                    y: 2px;
+                                    width: 12px;
+                                    height: 12px;
+                                    border-radius: 6px;
+                                    background: #ffffff;
+                                    animate x { duration: 100ms; }
+                                }
+                            }
+                        }
+                    }
+                    st := TouchArea {
+                        enabled: r.kind != 0;
+                        clicked => {
+                            sets-input.focus();
+                            root.sets-step(i, 1);
+                        }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && r.kind == 1 {
+                                root.sets-choices(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.sets-rows.length == 0: Text {
+            x: 16px;
+            y: 44px;
+            height: sets-card.row-h;
+            text: "No setting by that name";
+            color: Theme.dim;
+            vertical-alignment: center;
         }
     }
 

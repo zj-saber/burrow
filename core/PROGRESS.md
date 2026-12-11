@@ -466,6 +466,8 @@ today's Python app use and test them meanwhile.
        1.0.3: Home (the sidebar's first entry, Alt+Home, Up from a drive, or typing This
        PC): your folders, then every drive with a bar of how full it is and "X free of Y".
        It is the Python app's This PC place ("::drives"), so sessions carry over.
+       1.0.4: Settings became a drop-down (the gear by ☰, Ctrl+,): one line per setting, a
+       search box, ↑ ↓ ← → Enter, changes at once; it stays open while you work.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

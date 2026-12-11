@@ -10,7 +10,6 @@ use crate::{MainWindow, State};
 pub mod compare;
 pub mod dupes;
 pub mod rename;
-pub mod settings;
 
 /// A menu entry: opens that tool.
 pub fn chosen(id: &str) {
@@ -18,7 +17,6 @@ pub fn chosen(id: &str) {
         "tool_rename" => rename::open(),
         "tool_dupes" => dupes::open(),
         "tool_compare" => compare::open(),
-        "settings" => settings::open(),
         _ => {}
     }
 }
@@ -42,13 +40,12 @@ pub fn close_all() {
     rename::close();
     dupes::close();
     compare::close();
-    settings::close();
 }
 
 /// For the probe.
 pub fn probe_lines(s: &State) -> String {
     let _ = s;
-    rename::probe_lines() + &dupes::probe_lines() + &compare::probe_lines() + &settings::probe_lines()
+    rename::probe_lines() + &dupes::probe_lines() + &compare::probe_lines()
 }
 
 /// "1.2 MB", for the tools' lists.
