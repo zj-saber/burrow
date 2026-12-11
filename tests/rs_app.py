@@ -1079,8 +1079,8 @@ try:
         go(hwnd, "This PC")
         p = wait_probe(lambda p: p["folder"] == "::drives")
         check("typing This PC goes Home too", p.get("folder") == "::drives", p.get("folder"))
-        go(hwnd, sandbox)
-        wait_probe(lambda p: p["folder"] == sandbox)
+        go(hwnd, alpha_dir)                                            # where the bookmarks left it
+        wait_probe(lambda p: p["folder"] == alpha_dir)
 
         # a folder seen before shows as it was left
         key(hwnd, 0x08)
@@ -1399,17 +1399,45 @@ try:
                         return h
                 time.sleep(0.05)
             return None
-        # Settings: a window with the settings the palette finds (Ctrl+, or ☰ ▸ Tools ▸ Settings…)
-        sh = tool_window("tools settings", "Settings")
+        # Settings: a drop-down over the top right (the gear, Ctrl+, or ☰ ▸ Tools ▸ Settings…)
+        ctrl_shift_key(hwnd, ord("P"))
+        wait_probe(lambda p: p["palette"] == "1")
+        type_text(hwnd, "tools settings")
+        wait_probe(lambda p: p["palette_items"].count("|") == 0 and p["palette_items"] != "")
+        key(hwnd, 0x0D)
         p = wait_probe(lambda p: p.get("settings_open") == "1")
         rows = p.get("settings_rows", "").split("|")
-        check("Settings opens its window, showing what's set", sh is not None and "theme=2" in rows and "palette=0" in rows and "spacing=0" in rows
-              and "text_size=1" in rows and "run_in_background=0" in rows, p.get("settings_rows"))
-        if sh:
-            time.sleep(0.3); snapshot(sh, os.path.join(out, "rs_app_settings.png"))
-            key(sh, 0x1B)
-            p = wait_probe(lambda p: p.get("settings_open") == "0")
-            check("...Esc closes it", p.get("settings_open") == "0", p.get("settings_open"))
+        check("Settings opens as a drop-down, showing what's set", "theme=2" in rows and "palette=0" in rows and "spacing=0" in rows
+              and "text_size=1" in rows and "run_in_background=0" in rows and p.get("settings_current") == "theme", f"{p.get('settings_rows')} at {p.get('settings_current')}")
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_settings.png"))
+        type_text(hwnd, "teracopy close")
+        p = wait_probe(lambda p: p.get("settings_rows") == "teracopy_close=0")
+        check("...typing narrows it to the settings that match", p.get("settings_rows") == "teracopy_close=0", p.get("settings_rows"))
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p.get("settings_rows") == "teracopy_close=1")
+        check("...Enter flips a switch at once", p.get("settings_rows") == "teracopy_close=1", p.get("settings_rows"))
+        for _ in range(30):
+            sv = json.load(open(settings_file, encoding="utf-8"))
+            if sv.get("teracopy_close") is True:
+                break
+            time.sleep(0.1)
+        check("...and it's saved", sv.get("teracopy_close") is True, str(sv.get("teracopy_close")))
+        key(hwnd, 0x0D)
+        wait_probe(lambda p: p.get("settings_rows") == "teracopy_close=0")
+        ctrl_key(hwnd, ord("A")); key(hwnd, 0x08)                      # the search cleared: every setting
+        p = wait_probe(lambda p: p.get("settings_rows", "").startswith("theme=2|"))
+        key(hwnd, 0x28)                                                # Down: Colors
+        p = wait_probe(lambda p: p.get("settings_current") == "palette")
+        check("...Down moves to the next setting", p.get("settings_current") == "palette", p.get("settings_current"))
+        key(hwnd, 0x27)                                                # Right: the next palette
+        p = wait_probe(lambda p: "palette=1" in p.get("settings_rows", "").split("|"))
+        check("...Right moves a choice on", "palette=1" in p.get("settings_rows", "").split("|"), p.get("settings_rows"))
+        key(hwnd, 0x25)                                                # Left: back
+        p = wait_probe(lambda p: "palette=0" in p.get("settings_rows", "").split("|"))
+        check("...Left moves it back", "palette=0" in p.get("settings_rows", "").split("|"), p.get("settings_rows"))
+        key(hwnd, 0x1B)
+        p = wait_probe(lambda p: p.get("settings_open") == "0")
+        check("...Esc closes it", p.get("settings_open") == "0", p.get("settings_open"))
         # bulk rename: the selected items, "IMG_" taken out, Enter; Ctrl+Z undoes it
         go(hwnd, ren)
         p = wait_probe(lambda p: p["folder"] == ren)
@@ -1430,8 +1458,11 @@ try:
             key(th, 0x0D)                                              # Enter
             p = wait_probe(lambda p: p["rename_open"] == "0" and "001.jpg" in p["names"], 5)
             check("...Enter renames, and the window closes", sorted(os.listdir(ren)) == ["001.jpg", "002.jpg", "notes.txt"], str(sorted(os.listdir(ren))))
-            ctrl_key(hwnd, ord("Z"))
-            p = wait_probe(lambda p: "IMG_001.jpg" in p["names"], 5)
+            for _ in range(2):                                         # (a key posted as the tool closes can go missing)
+                ctrl_key(hwnd, ord("Z"))
+                p = wait_probe(lambda p: "IMG_001.jpg" in p["names"], 5)
+                if "IMG_001.jpg" in p.get("names", ""):
+                    break
             check("...and Ctrl+Z gives the old names back", sorted(os.listdir(ren)) == ["IMG_001.jpg", "IMG_002.jpg", "notes.txt"], str(sorted(os.listdir(ren))))
         # find duplicates: Enter finds; the copy that isn't the oldest is ticked; Ctrl+D to the Recycle Bin
         for _ in range(3):                                             # (a key lost under load: again)
@@ -1946,7 +1977,7 @@ try:
             p = wait_probe(lambda p: p["preview"] == "tone.wav", 4)
             check("music shows a Play button in the preview pane", p.get("preview_playable") == "1", p.get("preview_playable"))
             palette_run(h7, "play video music", "preview_play")
-            p = wait_probe(lambda p: p["preview_playing"] in ("0", "2") and p["preview_playing"] != "1", 20)   # (slow right after a build)
+            p = wait_probe(lambda p: p["preview_playing"] == "2", 20)            # playing (slow right after a build)
             check("...Play starts Burrow's player there", p.get("preview_playing") == "2", p.get("preview_playing"))
             p = wait_probe(lambda p: p.get("preview_time", "").endswith("/ 0:01"), 6)
             check("...which shows where it is and how long it is", p.get("preview_time", "").endswith("/ 0:01"), p.get("preview_time"))
