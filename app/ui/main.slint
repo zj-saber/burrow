@@ -1434,7 +1434,6 @@ export component MainWindow inherits Window {
     in property <[SettingRow]> sets-rows;
     in-out property <int> sets-current: -1;
     in-out property <string> sets-text;
-    in-out property <length> sets-y: 92px;
     callback sets-edited(string);
     callback sets-step(int, int);           // row, +1/-1: a choice moves on (or back), a switch flips
     callback sets-key(string) -> bool;      // up, down, left, right, enter, space: used?
@@ -2043,13 +2042,11 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { width: 4px; }
-                    NavButton {
+                    gear := NavButton {
                         glyph: "\u{E713}";
                         tip: "Settings (Ctrl+,)";
-                        clicked => {
-                            root.sets-y = self.absolute-position.y + self.height + 4px;
-                            root.menu-chosen("settings");
-                        }
+                        checked: root.sets-open;
+                        clicked => { root.menu-chosen("settings"); }
                     }
                     NavButton {
                         glyph: "\u{E8A1}";
@@ -2995,7 +2992,8 @@ export component MainWindow inherits Window {
         visible: root.sets-open;
         property <length> row-h: 30px * max(1, Theme.text-scale);
         x: root.width - self.width - 10px;
-        y: min(root.sets-y, root.height - self.height - 10px);
+        // just under the address row (the gear stays in sight, a click on it closes)
+        y: max(0, min(gear.absolute-position.y + gear.height + 6px, root.height - self.height - 10px));
         width: min(340px, root.width - 20px);
         height: sets-lay.preferred-height;
         background: Theme.base;
