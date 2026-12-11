@@ -5,12 +5,18 @@
 //! when that folder is plainly the Python app's (base_library.zip and python3*.dll in it),
 //! and keeps Settings ▸ Apps' entry (install.ps1's) up to date: version and size. The
 //! uninstaller (uninstall.ps1) and the shortcuts point at the folder and Burrow.exe, so they
-//! go on working. Settings were always shared (%APPDATA%\Burrow).
+//! go on working. Settings were always shared (%APPDATA%\Burrow). The setup
+//! (installer\burrow.iss) installs to the same folder with an entry of its own, kept up to date
+//! the same way.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-const APPS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Burrow";
+/// install.ps1's entry, and the setup's (Inno Setup names it after its AppId)
+const APPS_KEYS: [&str; 2] = [
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Burrow",
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Burrow_is1",
+];
 
 /// What the start found: 1 the Python app's files removed, 2 Settings ▸ Apps brought up to
 /// date (both: 3). For the probe.
@@ -41,13 +47,15 @@ pub fn tidy() {
         done |= 1;
     }
     if let Some(b) = crate::integration::Base::open() {
-        if b.get(APPS_KEY, "InstallLocation").is_some_and(|loc| same_folder(&loc, &dir)) {
-            let version = env!("BURROW_VERSION");
-            if b.get(APPS_KEY, "DisplayVersion").as_deref() != Some(version) || done & 1 != 0 {
-                let _ = b.set(APPS_KEY, "DisplayVersion", version);
-                let kb = std::fs::read_dir(&dir).map(|d| d.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>() / 1024).unwrap_or(0);
-                let _ = b.set_dword(APPS_KEY, "EstimatedSize", kb as u32);
-                done |= 2;
+        for key in APPS_KEYS {
+            if b.get(key, "InstallLocation").is_some_and(|loc| same_folder(&loc, &dir)) {
+                let version = env!("BURROW_VERSION");
+                if b.get(key, "DisplayVersion").as_deref() != Some(version) || done & 1 != 0 {
+                    let _ = b.set(key, "DisplayVersion", version);
+                    let kb = std::fs::read_dir(&dir).map(|d| d.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>() / 1024).unwrap_or(0);
+                    let _ = b.set_dword(key, "EstimatedSize", kb as u32);
+                    done |= 2;
+                }
             }
         }
     }
