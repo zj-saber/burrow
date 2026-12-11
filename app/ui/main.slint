@@ -2044,6 +2044,14 @@ export component MainWindow inherits Window {
                     }
                     Rectangle { width: 4px; }
                     NavButton {
+                        glyph: "\u{E713}";
+                        tip: "Settings (Ctrl+,)";
+                        clicked => {
+                            root.sets-y = self.absolute-position.y + self.height + 4px;
+                            root.menu-chosen("settings");
+                        }
+                    }
+                    NavButton {
                         glyph: "\u{E8A1}";
                         tip: "Preview pane (Alt+P)";
                         checked: root.pane-shown && !in-columns;
@@ -2071,14 +2079,6 @@ export component MainWindow inherits Window {
                         upd-touch := TouchArea {
                             enabled: !root.update-busy;
                             clicked => { root.menu-chosen("update"); }
-                        }
-                    }
-                    NavButton {
-                        glyph: "\u{E713}";
-                        tip: "Settings (Ctrl+,)";
-                        clicked => {
-                            root.sets-y = self.absolute-position.y + self.height + 4px;
-                            root.menu-chosen("settings");
                         }
                     }
                     NavButton {
