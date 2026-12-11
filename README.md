@@ -107,6 +107,19 @@ Burrow finds these on its own when they're installed, and works without any of t
 
 ## Install (Windows .exe)
 
+The easy way: download `Burrow-<version>-setup.exe` from the [latest release](https://github.com/zj-saber/burrow/releases/latest) and run it. It installs for your user only (no admin rights) to `%LOCALAPPDATA%\Programs\Burrow`, adds a Start menu shortcut (a desktop one if you tick it), and an uninstaller in *Settings ▸ Apps*. Burrow then updates itself from inside the app. The setup installs over an earlier Burrow in that folder, and your settings are kept.
+
+To make the setup for the Rust app (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install --id JRSoftware.InnoSetup -e --scope user`):
+
+```
+.\installer\build_setup.ps1                                     # builds a stable Burrow, then the zip and the setup in dist\
+.\installer\build_setup.ps1 -Zip dist\Burrow-1.0.4-windows-x64.zip   # the setup for a release zip that exists
+```
+
+Release both files: the in-app updater downloads the zip, people installing for the first time take the setup.
+
+The Python app, from source:
+
 ```
 .\build.ps1
 .\install.ps1            # add -Desktop for a desktop shortcut
