@@ -34,10 +34,28 @@ impl Watcher {
 impl Drop for Watcher {
     fn drop(&mut self) {
         unsafe { SetEvent(self.stop as HANDLE) };
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+        let stop = self.stop;
+        let Some(t) = self.thread.take() else {
+            unsafe { CloseHandle(stop as HANDLE) };
+            return;
+        };
+        // a moment for it to let go of the folder (so it can be renamed or ejected right away);
+        // a share that stopped answering can keep it for half a minute: then it's left to end
+        // on a thread of its own, never holding up the window
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while !t.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        unsafe { CloseHandle(self.stop as HANDLE) };
+        let finished = t.is_finished();
+        let done = move || {
+            let _ = t.join();
+            unsafe { CloseHandle(stop as HANDLE) };
+        };
+        if finished {
+            done();
+        } else {
+            std::thread::spawn(done);
+        }
     }
 }
 
@@ -53,6 +71,10 @@ unsafe fn watch(path: &str, stop: HANDLE, changed: impl Fn()) {
             null_mut(),
         );
         if dir == INVALID_HANDLE_VALUE {
+            return;
+        }
+        if WaitForSingleObject(stop, 0) == WAIT_OBJECT_0 {
+            CloseHandle(dir); // left while the share was slow to answer
             return;
         }
         let done = CreateEventW(null(), 1, 0, null());

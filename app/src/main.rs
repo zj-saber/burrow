@@ -31,6 +31,7 @@ mod layout;
 mod rows;
 mod imgsize;
 mod menu;
+mod network;
 mod officedoc;
 mod palette;
 mod panes;
@@ -235,6 +236,14 @@ fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
             }
             Err(e) => Loaded::Error(e),
         };
+    }
+    // a network drive Windows remembers but isn't connected to: connected again first, as
+    // Explorer does (with the saved sign-in, or Windows' sign-in box)
+    if let Some(m) = network::disconnected(path) {
+        if let Err(why) = network::reconnect(&m) {
+            return Loaded::Error(why);
+        }
+        let _ = slint::invoke_from_event_loop(drives::reread); // the sidebar shows it connected
     }
     match listing::list_dir(path, show_hidden) {
         Ok(items) => folder_of(items, shell::disk_space(path), how),
@@ -1419,6 +1428,7 @@ fn main() {
         }
         let (places, drives) = (shell::places(true), shell::drives(true));
         let cloud = if LITE { vec![] } else { shell::cloud_folders(true) };
+        let net_places = if LITE { vec![] } else { shell::network_places(true) };
         let server = shell::network_icon();
         let home_icon = shell::home_icon();
         let _ = slint::invoke_from_event_loop(move || {
@@ -1432,6 +1442,7 @@ fn main() {
                 ui.set_places(places_model(places));
                 sidebar::set_drives(s, ui, drives);
                 sidebar::set_cloud(s, ui, cloud);
+                sidebar::set_net_places(s, ui, net_places);
                 sidebar::set_server_icon(s, ui, server);
             })
         });

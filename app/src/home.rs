@@ -48,19 +48,29 @@ pub struct Data {
     drives: Vec<Card>,
 }
 
-/// Reads what Home shows (on a thread: drives can be slow to answer).
+/// Reads what Home shows (on a thread: drives can be slow to answer). Your folders, then your
+/// cloud folders; your drives, mapped network drives (connected or not) and network
+/// locations. Nothing here waits on the network: how full a share is comes later (`net_space`).
 pub fn read() -> Data {
     let me = shell::home();
-    let folders = shell::places(true)
+    let mut places = shell::places(true);
+    if !crate::LITE {
+        let cloud = shell::cloud_folders(true);
+        places.extend(cloud.into_iter().filter(|c| !places.iter().any(|p| p.path.eq_ignore_ascii_case(&c.path))).collect::<Vec<_>>());
+    }
+    let folders = places
         .into_iter()
         .filter(|p| !p.path.eq_ignore_ascii_case(&me)) // your user folder: Home's own place
         .map(|p| Card { icon: shell::folder_big_icon(&p.path), label: p.label, path: p.path, space: None, detail: String::new() })
         .collect();
-    let drives = shell::drives(true)
+    let mut drives: Vec<Card> = shell::drives(true)
         .into_iter()
         .map(|d| {
+            if d.offline {
+                return Card { icon: shell::offline_drive_big_icon(), label: d.label, path: d.path, space: None, detail: "Not connected".into() };
+            }
             // how full: drives whose space the sidebar reads (local ones); a network drive
-            // could take a while to answer
+            // could take a while to answer (its bar comes later)
             let space = d.used.and_then(|_| shell::disk_space(&d.path)).filter(|&(_, t)| t > 0);
             let detail = match space {
                 Some((free, total)) => space_text(free, total),
@@ -70,7 +80,51 @@ pub fn read() -> Data {
             Card { icon: shell::drive_big_icon(&d.path), label: d.label, path: d.path, space, detail }
         })
         .collect();
+    if !crate::LITE {
+        for p in shell::network_places(false) {
+            drives.push(Card { icon: shell::share_big_icon(), detail: p.path.clone(), label: p.label, path: p.path, space: None });
+        }
+    }
     Data { folders, drives }
+}
+
+/// The network drives and shares Home shows, connected ones only: their space is asked next.
+pub fn network_paths(ui: &MainWindow) -> Vec<String> {
+    ui.get_home_drives()
+        .iter()
+        .filter(|d| !d.has_space && d.detail != "Not connected" && shell::is_remote(&d.path))
+        .map(|d| d.path.to_string())
+        .collect()
+}
+
+/// How full Home's network drives and shares are: each asked on a thread of its own, the
+/// ones that answer within a few seconds get their bar (a computer that's off just doesn't).
+pub fn net_space(paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let wait = std::time::Duration::from_secs(4);
+        let asks: Vec<_> = paths.into_iter().map(|p| (p.clone(), std::thread::spawn(move || crate::network::space_within(&p, wait)))).collect();
+        for (path, ask) in asks {
+            let Some(space) = ask.join().ok().flatten().filter(|&(_, t)| t > 0) else { continue };
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with(|s, ui| {
+                    let cards = ui.get_home_drives();
+                    for i in 0..cards.row_count() {
+                        let Some(mut c) = cards.row_data(i) else { continue };
+                        if c.path.as_str() == path && !c.has_space {
+                            c.has_space = true;
+                            c.used = shell::used_of(space).unwrap_or(0.0);
+                            c.detail = space_text(space.0, space.1).into();
+                            cards.set_row_data(i, c);
+                        }
+                    }
+                    crate::probe(s, ui);
+                })
+            });
+        }
+    });
 }
 
 fn model(cards: Vec<Card>) -> ModelRc<HomeCard> {
@@ -92,6 +146,7 @@ fn model(cards: Vec<Card>) -> ModelRc<HomeCard> {
 pub fn show(ui: &MainWindow, data: Data) {
     ui.set_home_folders(model(data.folders));
     ui.set_home_drives(model(data.drives));
+    net_space(network_paths(ui));
 }
 
 /// The status bar's words on Home.

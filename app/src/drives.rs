@@ -42,6 +42,7 @@ pub fn watch() {
     let done = with(|s, ui| {
         if let Some(h) = crate::menu::hwnd(ui) {
             s.drives.watching = unsafe { SetWindowSubclass(h, Some(on_message), 0xB0B0, 0) } != 0;
+            crate::network::OWNER.store(h as isize, std::sync::atomic::Ordering::Relaxed);
         }
         s.drives.watching
     });
@@ -60,15 +61,19 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, 
     unsafe { DefSubclassProc(h, msg, wp, lp) }
 }
 
-/// The drive list read again (on a thread: a drive can be slow to answer).
+/// The drive list read again (on a thread: a drive can be slow to answer), with the cloud
+/// folders and network locations (a drive mapped or a cloud service's drive came or went).
 pub fn reread() {
     std::thread::spawn(|| {
         shell::init_com();
         let drives = shell::drives(true);
+        let (cloud, places) = if crate::LITE { (vec![], vec![]) } else { (shell::cloud_folders(true), shell::network_places(true)) };
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {
                 s.drives.reads += 1;
                 crate::sidebar::set_drives(s, ui, drives);
+                crate::sidebar::set_cloud(s, ui, cloud);
+                crate::sidebar::set_net_places(s, ui, places);
                 crate::probe(s, ui);
             });
             // a drive came or went: Home shows it

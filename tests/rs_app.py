@@ -355,6 +355,27 @@ json.dump({"theme": "dark", "new_tab_path": beta, "use_teracopy": False, "sessio
 # folder sizes Everything gave last time (as the Python app keeps them): shown at once
 json.dump({sandbox.lower(): {alpha.lower(): 123456}}, open(os.path.join(appdata, "Burrow", "sizes.json"), "w"))
 
+# a network location (as Explorer's "Add a network location" makes it: a folder holding
+# target.lnk) pointing at a share that doesn't exist: listed, never waited on
+def share_link(share):
+    name = share.encode() + b"\0"
+    net = struct.pack("<5I", 0x14 + len(name), 0, 0x14, 0, 0x20000) + name
+    head = 0x1C
+    info = struct.pack("<7I", head + len(net) + 1, head, 2, 0, 0, head, head + len(net)) + net + b"\0"
+    hdr = bytearray(0x4C); hdr[0] = 0x4C; hdr[0x14] = 2
+    return bytes(hdr) + info
+NET_LOC, NET_SHARE = "Test NAS media", "\\\\burrow-test-nas\\media"
+loc_dir = os.path.join(appdata, "Microsoft", "Windows", "Network Shortcuts", NET_LOC)
+os.makedirs(loc_dir, exist_ok=True)
+open(os.path.join(loc_dir, "target.lnk"), "wb").write(share_link(NET_SHARE))
+# the drives you map, as Windows remembers them (yours: read, never changed)
+import winreg
+try:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Network") as nk:
+        MAPPED = [winreg.EnumKey(nk, i).upper() for i in range(winreg.QueryInfoKey(nk)[0])]
+except OSError:
+    MAPPED = []
+
 desk_name = f"burrow-rs-{os.getpid()}"
 desk = u32.CreateDesktopW(desk_name, None, None, 0, 0x10000000, None)
 check("hidden desktop created", bool(desk))
@@ -1000,6 +1021,10 @@ try:
         check("no bookmarks yet", p.get("bookmarks") == "", p.get("bookmarks"))
         check("Network lists the computers opened lately", p.get("network", "").endswith("testpc"), p.get("network"))
         check("...and no network drive under This PC", all(":" in d for d in p.get("side_drives", "").split("|")), p.get("side_drives"))
+        net = p.get("network", "").split("|")
+        check("...network locations under Network", NET_LOC in net, p.get("network"))
+        check("...and every drive you mapped, named after its share", all(any(n.endswith(f"({l}:)") and "\\\\" in n for n in net) for l in MAPPED),
+              f"{MAPPED} / {p.get('network')}")
         print("     (cloud folders here:", p.get("cloud") or "none", ")")
         ctrl_key(hwnd, 0x42)                                           # Ctrl+B
         p = wait_probe(lambda p: p["bookmarks"] != "")
@@ -1067,6 +1092,16 @@ try:
         check("...lists the system drive with how full it is and its free space",
               len(mine) == 1 and mine[0].split(":")[2] != "-" and " free of " in mine[0], p.get("home_drives"))
         check("...and your folders (Documents, Downloads…)", "Documents" in p.get("home_folders", "").split("|"), p.get("home_folders"))
+        cloud = [c for c in probe().get("cloud", "").split("|") if c]
+        check("...with your cloud folders among them", all(c in p.get("home_folders", "").split("|") for c in cloud), f"{cloud} / {p.get('home_folders')}")
+        check("...the network location, with its share", any(d.startswith(NET_SHARE + ":-:" + NET_SHARE) for d in drives), p.get("home_drives"))
+        for l in MAPPED:
+            p = wait_probe(lambda p: any(d.upper().startswith(f"{l}:\\:") and (" free of " in d or "Not connected" in d)
+                                         for d in p.get("home_drives", "").split("|")), 6.0)
+            mine = [d for d in p.get("home_drives", "").split("|") if d.upper().startswith(f"{l}:\\:")]
+            check(f"...and the mapped drive {l}: with how full it is (or not connected)", len(mine) == 1 and (" free of " in mine[0] or "Not connected" in mine[0]), mine)
+        check("...and stays responsive meanwhile", responsive(hwnd), "")
+        p = probe()
         check("...in the address bar by name", p.get("address") == "Home", p.get("address"))
         check("...with the drive count below", p.get("status", "").endswith("drive") or p.get("status", "").endswith("drives"), p.get("status"))
         time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_home.png"))

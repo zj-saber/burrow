@@ -468,6 +468,16 @@ today's Python app use and test them meanwhile.
        It is the Python app's This PC place ("::drives"), so sessions carry over.
        1.0.4: Settings became a drop-down (the gear by ☰, Ctrl+,): one line per setting, a
        search box, ↑ ↓ ← → Enter, changes at once; it stays open while you work.
+       1.0.5: network and cloud for anyone's PC (network.rs). Mapped drives are named after
+       their share ("media (\\nas) (Z:)"), and the ones Windows remembers but can't reach
+       are listed too, greyed; opening one reconnects it (the saved sign-in, or Windows'
+       sign-in box). Network locations (Explorer's Network Shortcuts, read from their
+       target.lnk, never from the network) go under Network and on Home. Cloud folders come
+       also from what services pin to Explorer's navigation pane, Google Drive's own drive,
+       Dropbox's info.json and OneDrive's known folder, and show on Home with your folders.
+       Home asks a share how full it is on a thread of its own, after the page is up (4 s at
+       most). Leaving a folder on a share that stopped answering no longer waits on its
+       watcher (it ends on its own thread).
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:
