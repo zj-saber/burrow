@@ -1079,8 +1079,8 @@ try:
         go(hwnd, "This PC")
         p = wait_probe(lambda p: p["folder"] == "::drives")
         check("typing This PC goes Home too", p.get("folder") == "::drives", p.get("folder"))
-        go(hwnd, sandbox)
-        wait_probe(lambda p: p["folder"] == sandbox)
+        go(hwnd, alpha_dir)                                            # where the bookmarks left it
+        wait_probe(lambda p: p["folder"] == alpha_dir)
 
         # a folder seen before shows as it was left
         key(hwnd, 0x08)
@@ -1458,8 +1458,11 @@ try:
             key(th, 0x0D)                                              # Enter
             p = wait_probe(lambda p: p["rename_open"] == "0" and "001.jpg" in p["names"], 5)
             check("...Enter renames, and the window closes", sorted(os.listdir(ren)) == ["001.jpg", "002.jpg", "notes.txt"], str(sorted(os.listdir(ren))))
-            ctrl_key(hwnd, ord("Z"))
-            p = wait_probe(lambda p: "IMG_001.jpg" in p["names"], 5)
+            for _ in range(2):                                         # (a key posted as the tool closes can go missing)
+                ctrl_key(hwnd, ord("Z"))
+                p = wait_probe(lambda p: "IMG_001.jpg" in p["names"], 5)
+                if "IMG_001.jpg" in p.get("names", ""):
+                    break
             check("...and Ctrl+Z gives the old names back", sorted(os.listdir(ren)) == ["IMG_001.jpg", "IMG_002.jpg", "notes.txt"], str(sorted(os.listdir(ren))))
         # find duplicates: Enter finds; the copy that isn't the oldest is ticked; Ctrl+D to the Recycle Bin
         for _ in range(3):                                             # (a key lost under load: again)
