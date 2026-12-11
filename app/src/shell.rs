@@ -329,6 +329,19 @@ pub fn drive_big_icon(root: &str) -> Option<RawIcon> {
         DRIVE_RAMDISK => SIID_DRIVERAM,
         _ => SIID_DRIVEFIXED,
     };
+    stock_big(id)
+}
+
+/// Home's 48 px icons for what's on the network: a drive that isn't connected, a share.
+pub fn offline_drive_big_icon() -> Option<RawIcon> {
+    stock_big(SIID_DRIVENETDISABLED)
+}
+
+pub fn share_big_icon() -> Option<RawIcon> {
+    stock_big(SIID_SERVERSHARE)
+}
+
+fn stock_big(id: SHSTOCKICONID) -> Option<RawIcon> {
     let mut info: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
     if unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX, &mut info) } != 0 {
@@ -374,6 +387,14 @@ pub struct Place {
     pub used: Option<f32>,
     /// a USB stick, card, outside disk or DVD: it can be ejected
     pub eject: bool,
+    /// a network drive Windows remembers but isn't connected to (opening it connects it)
+    pub offline: bool,
+}
+
+impl Place {
+    fn folder(label: String, path: String, full: bool) -> Place {
+        Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false, offline: false }
+    }
 }
 
 /// What kind of drive "E:\" is (Windows' DRIVE_ numbers: 2 removable, 3 fixed, 4 network, 5 DVD).
@@ -404,7 +425,7 @@ pub fn places(full: bool) -> Vec<Place> {
         .filter(|(_, path)| !full || std::path::Path::new(path).is_dir())
         // your user folder by its name ("Home" is the Home page now, as in Explorer)
         .map(|(label, path)| (if *label == "Home" { crate::folder::display_name(&path) } else { label.to_string() }, path))
-        .map(|(label, path)| Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false })
+        .map(|(label, path)| Place::folder(label, path, full))
         .collect()
 }
 
@@ -417,17 +438,34 @@ const DRIVE_RAMDISK: u32 = 6;
 
 /// The drives, as "Local Disk (C:)". `full` reads their names and icons: a sleeping disk can
 /// take seconds to answer, so that's for a background thread. Names are never asked of
-/// network or CD drives (those can take far longer).
+/// network or CD drives (those can take far longer). With `full`, a mapped network drive is
+/// named after its share ("media (\\nas) (Z:)"), and the ones Windows remembers but can't
+/// reach right now are there too, marked offline (Windows' own lists: the network isn't asked).
 pub fn drives(full: bool) -> Vec<Place> {
     let mask = unsafe { GetLogicalDrives() };
     let mut v = vec![];
+    let remembered = if full { crate::network::remembered() } else { vec![] };
     for i in 0..26u32 {
-        if mask & (1 << i) == 0 {
-            continue;
-        }
         let letter = (b'A' + i as u8) as char;
         let root = format!("{letter}:\\");
+        if mask & (1 << i) == 0 {
+            // a mapping Windows keeps for when the share is back (Explorer shows it with a red cross)
+            if let Some(m) = remembered.iter().find(|m| m.letter == letter) {
+                let icon = if full { stock_icon(SIID_DRIVENETDISABLED) } else { None };
+                v.push(Place { label: crate::network::drive_label(letter, &m.remote), path: root, icon, used: None, eject: false, offline: true });
+            }
+            continue;
+        }
         let kind = unsafe { GetDriveTypeW(wide(&root).as_ptr()) };
+        if kind == DRIVE_REMOTE && full {
+            let (label, offline) = match crate::network::connection(letter) {
+                Some((remote, on)) => (crate::network::drive_label(letter, &remote), !on),
+                None => (format!("Network Drive ({letter}:)"), false),
+            };
+            let icon = stock_icon(if offline { SIID_DRIVENETDISABLED } else { SIID_DRIVENET });
+            v.push(Place { label, path: root, icon, used: None, eject: false, offline });
+            continue;
+        }
         let (fallback, icon) = match kind {
             DRIVE_REMOVABLE => ("USB Drive", SIID_DRIVEREMOVE),
             DRIVE_REMOTE => ("Network Drive", SIID_DRIVENET),
@@ -451,9 +489,28 @@ pub fn drives(full: bool) -> Vec<Place> {
         // how full: local drives only (a network drive could take a while to answer)
         let used = if full && (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) { disk_space(&root).and_then(used_of) } else { None };
         let eject = full && kind != DRIVE_REMOTE && crate::drives::can_eject(&root, kind);
-        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None }, used, eject });
+        v.push(Place { label: format!("{label} ({letter}:)"), path: root, icon: if full { stock_icon(icon) } else { None }, used, eject, offline: false });
     }
     v
+}
+
+/// Your Network Shortcuts folder (where Explorer keeps network locations): in your roaming
+/// app data (where Burrow keeps its settings too), else wherever Windows says.
+pub fn net_hood() -> Option<String> {
+    std::env::var("APPDATA")
+        .ok()
+        .map(|a| format!("{a}\\Microsoft\\Windows\\Network Shortcuts"))
+        .filter(|p| std::path::Path::new(p).is_dir())
+        .or_else(|| known_folder(&FOLDERID_NetHood))
+}
+
+/// Your network locations (Explorer's "Add a network location"), with the share icon.
+/// Reads only small files on your disk: the shares themselves aren't asked.
+pub fn network_places(full: bool) -> Vec<Place> {
+    crate::network::locations()
+        .into_iter()
+        .map(|(label, path)| Place { label, path, icon: if full { stock_icon(SIID_SERVERSHARE) } else { None }, used: None, eject: false, offline: false })
+        .collect()
 }
 
 // folders cloud services make in your home when Windows doesn't list them as sync roots
@@ -462,15 +519,22 @@ const COMMON_CLOUD: [(&str, &str); 9] = [
     ("Box", "Box"), ("MEGA", "MEGA"), ("pCloud", "pCloud Drive"), ("Nextcloud", "Nextcloud"), ("Sync", "Sync"),
 ];
 
-/// Folders a cloud service keeps in sync (OneDrive, iCloud, Dropbox, Google Drive…): Windows'
-/// sync roots, OneDrive's environment variables, then the usual folder names in your home, as
-/// the Python app finds them. Only yours, only folders that are there; `full` reads icons.
+/// Folders a cloud service keeps in sync (OneDrive, iCloud, Dropbox, Google Drive, Box…):
+/// Windows' sync roots, the cloud folders services pin to Explorer's navigation pane, Google
+/// Drive's own drive, Dropbox's saved place, OneDrive's environment variables, then the usual
+/// folder names in your home. Only yours, only folders that are there; `full` reads icons.
 pub fn cloud_folders(full: bool) -> Vec<Place> {
     let home = home();
     let home_l = home.to_lowercase();
     let users_l = home_l.rsplit_once('\\').map(|(u, _)| u.to_string()).unwrap_or_default();
     let mut roots = sync_roots();
+    roots.extend(pinned_folders());
     roots.sort_by_key(|(name, _)| name.to_lowercase());
+    roots.extend(google_drive());
+    roots.extend(dropbox());
+    if let Some(p) = known_folder(&FOLDERID_SkyDrive) {
+        roots.push(("OneDrive".into(), p));
+    }
     for (var, name) in [("OneDriveCommercial", "OneDrive - Work"), ("OneDriveConsumer", "OneDrive"), ("OneDrive", "OneDrive")] {
         if let Ok(p) = std::env::var(var) {
             roots.push((name.into(), p));
@@ -492,9 +556,103 @@ pub fn cloud_folders(full: bool) -> Vec<Place> {
             continue;
         }
         seen.insert(key);
-        out.push(Place { label, icon: if full { path_icon(&path) } else { None }, path, used: None, eject: false });
+        out.push(Place::folder(label, path, full));
     }
     out
+}
+
+/// The folders cloud services pin to Explorer's navigation pane (iCloud, Dropbox, Box, Google
+/// Drive and others register one there): (name, folder), yours only.
+fn pinned_folders() -> Vec<(String, String)> {
+    use windows_sys::Win32::System::Registry::*;
+    let mut out = vec![];
+    let open = |parent: HKEY, name: &str| -> Option<HKEY> {
+        let mut k: HKEY = null_mut();
+        (unsafe { RegOpenKeyExW(parent, wide(name).as_ptr(), 0, KEY_READ, &mut k) } == 0).then_some(k)
+    };
+    let Some(ns) = open(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace") else { return out };
+    for i in 0.. {
+        let mut buf = [0u16; 256];
+        let mut n = buf.len() as u32;
+        if unsafe { RegEnumKeyExW(ns, i, buf.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut()) } != 0 {
+            break;
+        }
+        let clsid = String::from_utf16_lossy(&buf[..n as usize]);
+        let Some(ck) = open(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{clsid}")) else { continue };
+        // shown in Explorer's navigation pane (left out when a service turned it off)
+        let pinned = reg_dword(ck, "System.IsPinnedToNameSpaceTree").is_none_or(|v| v != 0);
+        let name = reg_text(ck, "").map(|s| indirect(&s)).unwrap_or_default();
+        let path = open(ck, r"Instance\InitPropertyBag").and_then(|bag| {
+            let p = reg_text(bag, "TargetFolderPath").map(|p| expand(&p)).or_else(|| {
+                reg_text(bag, "TargetKnownFolder").and_then(|g| guid_of(&g)).and_then(|g| known_folder(&g))
+            });
+            unsafe { RegCloseKey(bag) };
+            p
+        });
+        unsafe { RegCloseKey(ck) };
+        if let (true, Some(path)) = (pinned && !name.is_empty(), path) {
+            out.push((name, path));
+        }
+    }
+    unsafe { RegCloseKey(ns) };
+    out
+}
+
+/// Google Drive for desktop's own drive (a drive named "Google Drive"): its My Drive folder.
+fn google_drive() -> Vec<(String, String)> {
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = vec![];
+    for i in 2..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let root = format!("{}:\\", (b'A' + i as u8) as char);
+        if drive_type(&root) != DRIVE_FIXED {
+            continue;
+        }
+        let mut buf = [0u16; 261];
+        let ok = unsafe { GetVolumeInformationW(wide(&root).as_ptr(), buf.as_mut_ptr(), buf.len() as u32, null_mut(), null_mut(), null_mut(), null_mut(), 0) };
+        if ok != 0 && from_buf(&buf).eq_ignore_ascii_case("Google Drive") {
+            let mine = format!("{root}My Drive");
+            out.push(("Google Drive".into(), if std::path::Path::new(&mine).is_dir() { mine } else { root }));
+        }
+    }
+    out
+}
+
+/// Dropbox's folders, wherever you put them (its info.json: personal, then business).
+fn dropbox() -> Vec<(String, String)> {
+    let mut out = vec![];
+    for var in ["LOCALAPPDATA", "APPDATA"] {
+        let Ok(base) = std::env::var(var) else { continue };
+        let Ok(text) = std::fs::read_to_string(format!("{base}\\Dropbox\\info.json")) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        for (key, name) in [("personal", "Dropbox"), ("business", "Dropbox (Business)")] {
+            if let Some(p) = v.get(key).and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
+                out.push((name.to_string(), p.to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn reg_dword(key: windows_sys::Win32::System::Registry::HKEY, value: &str) -> Option<u32> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_DWORD};
+    let mut v = 0u32;
+    let mut len = 4u32;
+    let r = unsafe { RegGetValueW(key, null(), wide(value).as_ptr(), RRF_RT_REG_DWORD, null_mut(), &mut v as *mut u32 as *mut _, &mut len) };
+    (r == 0).then_some(v)
+}
+
+/// "%USERPROFILE%\x" with the variables filled in.
+fn expand(s: &str) -> String {
+    crate::folder::expand_vars(s, |n| std::env::var(n).ok())
+}
+
+/// "{a52bba46-e9e1-435f-b3d9-28daa648c0f6}" as a GUID.
+fn guid_of(s: &str) -> Option<GUID> {
+    let h: String = s.trim().trim_start_matches('{').trim_end_matches('}').split('-').collect();
+    (h.len() == 32).then(|| u128::from_str_radix(&h, 16).ok().map(GUID::from_u128)).flatten()
 }
 
 /// Windows' cloud sync roots: (the service's name, the folder).

@@ -11,8 +11,9 @@ use crate::{folder, MainWindow, PlaceData, State};
 /// What the sidebar keeps between updates.
 #[derive(Default)]
 pub struct Sidebar {
-    /// mapped network drives (from the drive list) and the network icon, once read
+    /// mapped network drives (from the drive list), network locations, and the network icon
     net_drives: Vec<PlaceData>,
+    net_places: Vec<PlaceData>,
     server_icon: slint::Image,
     /// the cloud folders, kept while the section is hidden
     cloud: Vec<PlaceData>,
@@ -146,7 +147,7 @@ pub fn drive_space(ui: &MainWindow, path: &str, space: Option<(u64, u64)>) {
 
 /// The drives arrived: the local ones go under This PC, mapped network drives under Network.
 pub fn set_drives(s: &mut State, ui: &MainWindow, drives: Vec<Place>) {
-    let (net, local): (Vec<Place>, Vec<Place>) = drives.into_iter().partition(|d| shell::is_remote(&d.path));
+    let (net, local): (Vec<Place>, Vec<Place>) = drives.into_iter().partition(|d| d.offline || shell::is_remote(&d.path));
     ui.set_drives(model(local.into_iter().map(data).collect()));
     s.sidebar.net_drives = net.into_iter().map(data).collect();
     show_network(s, ui);
@@ -154,6 +155,12 @@ pub fn set_drives(s: &mut State, ui: &MainWindow, drives: Vec<Place>) {
 
 pub fn set_server_icon(s: &mut State, ui: &MainWindow, icon: Option<shell::RawIcon>) {
     s.sidebar.server_icon = icon.map(|i| i.image()).unwrap_or_default();
+    show_network(s, ui);
+}
+
+/// Your network locations (Explorer's "Add a network location"): under Network, after the drives.
+pub fn set_net_places(s: &mut State, ui: &MainWindow, places: Vec<Place>) {
+    s.sidebar.net_places = places.into_iter().map(data).collect();
     show_network(s, ui);
 }
 
@@ -179,6 +186,7 @@ pub fn show_network(s: &State, ui: &MainWindow) {
         return;
     }
     let mut v = s.sidebar.net_drives.clone();
+    v.extend(s.sidebar.net_places.iter().cloned());
     for server in s.settings.strings("recent_servers").into_iter().filter(|p| folder::is_server(p)).take(8) {
         v.push(PlaceData { label: server[2..].into(), path: server.into(), icon: s.sidebar.server_icon.clone(), ..Default::default() });
     }
