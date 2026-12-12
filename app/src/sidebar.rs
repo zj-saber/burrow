@@ -57,7 +57,7 @@ pub fn show_bookmarks(s: &mut State, ui: &MainWindow) {
 
 /// The sections a click on their heading folds (the Python app's keys, kept in the same
 /// setting, so both apps fold the same ones).
-pub const SECTIONS: &[&str] = &["bookmarks", "places", "cloud", "pc", "network"];
+pub const SECTIONS: &[&str] = &["bookmarks", "places", "cloud", "tags", "pc", "network"];
 
 pub fn folded(s: &State) -> Vec<String> {
     s.settings.value("sidebar_collapsed").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default()
@@ -69,6 +69,7 @@ pub fn show_folded(s: &State, ui: &MainWindow) {
     ui.set_fold_bookmarks(on("bookmarks"));
     ui.set_fold_places(on("places"));
     ui.set_fold_cloud(on("cloud"));
+    ui.set_fold_tags(on("tags"));
     ui.set_fold_pc(on("pc"));
     ui.set_fold_network(on("network"));
 }
@@ -213,13 +214,52 @@ pub fn visited(s: &mut State, ui: &MainWindow) {
     show_network(s, ui);
 }
 
+/// A round dot of a tag's color, for the sidebar and menus.
+pub fn dot_image(c: slint::Color) -> slint::Image {
+    const N: u32 = 32;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(N, N);
+    let (r, g, b) = (c.red(), c.green(), c.blue());
+    for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % N) as f32 + 0.5, (i as u32 / N) as f32 + 0.5);
+        let d = ((x - 16.0).powi(2) + (y - 16.0).powi(2)).sqrt();
+        let a = (11.5 - d + 0.5).clamp(0.0, 1.0); // a circle 23 px across, smooth edge
+        *px = slint::Rgba8Pixel { r, g, b, a: (a * 255.0) as u8 };
+    }
+    slint::Image::from_rgba8(buf)
+}
+
+/// The Tags section: each tag in use, with how many items have it (a click lists them).
+pub fn show_tags(s: &State, ui: &MainWindow) {
+    let on = s.settings.bool("sidebar_tags", true) && s.settings.bool("show_tags", true);
+    ui.set_tags_on(on);
+    let rows: Vec<PlaceData> = if on {
+        let store = crate::tags::store();
+        crate::tags::TAGS
+            .iter()
+            .filter_map(|(id, name, _)| {
+                let n = store.count(id);
+                (n > 0).then(|| PlaceData {
+                    label: format!("{name}  ·  {n}").into(),
+                    path: format!("{}{id}", crate::tags::PREFIX).into(),
+                    icon: dot_image(crate::tags::color(id)),
+                    ..Default::default()
+                })
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    ui.set_tags(model(rows));
+}
+
 /// For the probe: each section's labels.
 pub fn probe_lines(ui: &MainWindow) -> String {
     use slint::Model;
     let names = |m: ModelRc<PlaceData>| m.iter().map(|p| p.label.to_string()).collect::<Vec<_>>().join("|");
     format!(
-        "bookmarks={}\ncloud={}\nnetwork={}\nside_drives={}\n",
+        "bookmarks={}\ntags_side={}\ncloud={}\nnetwork={}\nside_drives={}\n",
         names(ui.get_bookmarks()),
+        names(ui.get_tags()),
         names(ui.get_cloud()),
         names(ui.get_network()),
         names(ui.get_drives())
@@ -227,7 +267,7 @@ pub fn probe_lines(ui: &MainWindow) -> String {
         "drive_used={}\ndrive_eject={}\nfolded={}\n",
         ui.get_drives().iter().filter(|d| d.has_space).map(|d| format!("{}{:.3}", d.path, d.used)).collect::<Vec<_>>().join("|"),
         ui.get_drives().iter().filter(|d| d.can_eject).map(|d| d.path.to_string()).collect::<Vec<_>>().join("|"),
-        [("bookmarks", ui.get_fold_bookmarks()), ("places", ui.get_fold_places()), ("cloud", ui.get_fold_cloud()), ("pc", ui.get_fold_pc()), ("network", ui.get_fold_network())]
+        [("bookmarks", ui.get_fold_bookmarks()), ("places", ui.get_fold_places()), ("cloud", ui.get_fold_cloud()), ("tags", ui.get_fold_tags()), ("pc", ui.get_fold_pc()), ("network", ui.get_fold_network())]
             .into_iter()
             .filter(|(_, on)| *on)
             .map(|(k, _)| k)

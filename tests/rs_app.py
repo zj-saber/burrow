@@ -750,7 +750,7 @@ try:
         p = wait_probe(lambda p: p["menu"] != "")
         check("right-click on another row selects just that row", p.get("selected") == "beta" and p.get("current") == "beta", p.get("selected"))
         check("...and a folder's menu has Open in new tab and new window, not Open with", p.get("menu", "").startswith("open,open_tab,open_window,|,cut,"), p.get("menu"))
-        check("...and Folder color", ",|,folder_color,|,explorer,properties" in p.get("menu", ""), p.get("menu"))
+        check("...and Tags and Folder color", ",|,tags,folder_color,|,explorer,properties" in p.get("menu", ""), p.get("menu"))
 
         # Folder color (keyboard: down to it, Right, the first color, Enter): Explorer's too
         def color_menu(pick_keys):
@@ -780,6 +780,48 @@ try:
         check("...the menu ticks the folder's color", sub_line.startswith("color_0*,"), sub_line)
         p = wait_probe(lambda p: p.get("colored") == "" and "default" in p.get("status", ""), 6)
         check("Default takes the color away again", p.get("colored") == "" and not os.path.exists(ini), f"{p.get('colored')} ini {os.path.exists(ini)}")
+
+        # color tags (as the Python app's, in tags.json): right-click ▸ Tags ▸ Red
+        def sub_menu(which, pick_keys):
+            p = probe()
+            if p.get("menu", "") == "":
+                right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index("beta")))
+                p = wait_probe(lambda p: p["menu"] != "")
+            shown = [m for m in p.get("menu", "").split(",") if m != "|" and not m.startswith("!")]
+            for _ in range(shown.index(which) + 1):
+                key(hwnd, 0x28)
+            key(hwnd, 0x27)
+            p = wait_probe(lambda p: " > " in p["menu"])
+            line = p.get("menu", "").split(" > ")[1]
+            for vk in pick_keys:
+                key(hwnd, vk)
+            return line
+        sub_line = sub_menu("tags", [0x0D])                            # Red
+        check("Tags: the seven tags, then Remove all tags", sub_line.startswith("tag_red,tag_orange,") and sub_line.endswith("tag_gray,|,!tag_clear"), sub_line)
+        p = wait_probe(lambda p: p.get("tagged") == "beta:red", 6)
+        check("...Red puts a red dot on the folder", p.get("tagged") == "beta:red", p.get("tagged"))
+        check("...and the sidebar's Tags lists Red, with how many", p.get("tags_side") == "Red  ·  1", p.get("tags_side"))
+        tags_file = os.path.join(appdata, "Burrow", "tags.json")
+        for _ in range(30):
+            try:
+                tj = json.load(open(tags_file, encoding="utf-8"))
+                if tj.get("items"):
+                    break
+            except (OSError, ValueError):
+                tj = {}
+            time.sleep(0.1)
+        check("...kept in tags.json, as the Python app keeps them", tj.get("items") == {beta_dir: ["red"]}, str(tj))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_tags.png"))
+        go(hwnd, "::tag:red")
+        p = wait_probe(lambda p: p["folder"] == "::tag:red" and p["names"] == "beta", 6)
+        check("a tag's place lists everything with that tag", p.get("folder") == "::tag:red" and p.get("names") == "beta", f"{p.get('folder')}: {p.get('names')}")
+        check("...titled with the tag", wait_title(hwnd, "Tag: Red — Burrow"), repr(title(hwnd)))
+        go(hwnd, sandbox)
+        p = wait_probe(lambda p: p["folder"] == sandbox)
+        sub_line = sub_menu("tags", [0x26, 0x0D])                      # Up (wraps to Remove all tags), Enter
+        check("...the menu ticks the tags it has", sub_line.startswith("tag_red*,"), sub_line)
+        p = wait_probe(lambda p: p.get("tagged") == "" and p["folder"] == sandbox and "beta" in p["names"].split("|"), 6)
+        check("Remove all tags takes them off", p.get("tagged") == "" and p.get("tags_side") == "", f"{p.get('tagged')} / {p.get('tags_side')}")
         right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index("beta")))
         p = wait_probe(lambda p: p["menu"] != "")
         key(hwnd, 0x1B)
@@ -1118,8 +1160,8 @@ try:
         wait_probe(lambda p: p["folder"] == alpha_dir)
 
         # a folder seen before shows as it was left
-        key(hwnd, 0x08)
-        p = wait_probe(lambda p: p["folder"] == sandbox)
+        go(hwnd, sandbox)                                              # (a Backspace here raced the address bar)
+        p = wait_probe(lambda p: p["folder"] == sandbox and "delta" in p["names"].split("|"), 5)
         select(hwnd, "delta")
         go(hwnd, alpha_dir)
         wait_probe(lambda p: p["folder"] == alpha_dir)
@@ -1291,20 +1333,25 @@ try:
         wait_probe(lambda p: p["dialog"] == "")
 
         # Windows integration, in the tests' own registry file
+        def integrate(words, field, done):
+            for _ in range(3):                                         # (a posted key can go missing: again)
+                if probe().get("palette") == "1":
+                    key(hwnd, 0x1B); wait_probe(lambda p: p["palette"] == "0")
+                ctrl_shift_key(hwnd, ord("P"))
+                if wait_probe(lambda p: p["palette"] == "1").get("palette") != "1":
+                    continue
+                type_text(hwnd, words)
+                if wait_probe(lambda p: p["palette_items"].count("integrate_") == 1).get("palette_items", "").count("integrate_") != 1:
+                    continue
+                key(hwnd, 0x0D)
+                p = wait_probe(lambda p: done(p[field]), 4)
+                if done(p.get(field, "")):
+                    return p
+            return probe()
         for words, field, want in (("open folders in burrow", "open_folders", '" "%V"'), ("win+e opens", "win_e", '" --new-tab')):
-            ctrl_shift_key(hwnd, ord("P"))
-            wait_probe(lambda p: p["palette"] == "1")
-            type_text(hwnd, words)
-            wait_probe(lambda p: p["palette_items"].count("integrate_") == 1)
-            key(hwnd, 0x0D)
-            p = wait_probe(lambda p: p[field] != "-", 4)
+            p = integrate(words, field, lambda v: v != "-")
             check(f"Tools ▸ {words}: Windows gets Burrow's command", p.get(field, "").lower() == f'"{EXE.lower()}{want.lower()}', p.get(field))
-            ctrl_shift_key(hwnd, ord("P"))
-            wait_probe(lambda p: p["palette"] == "1")
-            type_text(hwnd, words)
-            wait_probe(lambda p: p["palette_items"].count("integrate_") == 1)
-            key(hwnd, 0x0D)
-            p = wait_probe(lambda p: p[field] == "-", 4)
+            p = integrate(words, field, lambda v: v == "-")
             check("...and again takes it away", p.get(field) == "-", p.get(field))
         wait_probe(lambda p: not p["status"].startswith(("Folders", "Win+E")), 8)
         wait_probe(lambda p: not p["status"].startswith("Bookmark"), 8)   # the message gone

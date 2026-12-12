@@ -69,12 +69,53 @@ fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
         }
         v.push(item("compress", "Add to archive…", ""));
     }
-    // folders on this PC can be colored (Explorer shows it too)
-    if !crate::LITE && sel.iter().any(|(p, d)| *d && !p.starts_with(r"\\") && p.len() > 3) {
-        v.extend([sep(), sub("folder_color", "Folder color")]);
+    // color tags (any file or folder); folders on this PC can be colored (Explorer shows it too)
+    let tags = s.settings.bool("show_tags", true);
+    let color = !crate::LITE && sel.iter().any(|(p, d)| *d && !p.starts_with(r"\\") && p.len() > 3);
+    if tags || color {
+        v.push(sep());
+    }
+    if tags {
+        v.push(sub("tags", "Tags"));
+    }
+    if color {
+        v.push(sub("folder_color", "Folder color"));
     }
     v.extend([sep(), item("explorer", "Show in Explorer", ""), item("properties", "Properties", "Alt+Enter")]);
     v
+}
+
+/// Tags' entries: the seven tags (ticked when every selected item has it), then Remove all.
+pub(crate) fn tag_items(s: &State) -> Vec<MenuItem> {
+    let paths: Vec<String> = selected(s).into_iter().map(|(p, _)| p).collect();
+    let store = crate::tags::store();
+    let mut v: Vec<MenuItem> = crate::tags::TAGS
+        .iter()
+        .map(|(id, name, _)| MenuItem {
+            checked: !paths.is_empty() && paths.iter().all(|p| store.get(p).iter().any(|t| t == id)),
+            swatch: crate::tags::color(id),
+            ..item(&format!("tag_{id}"), name, "")
+        })
+        .collect();
+    let any = paths.iter().any(|p| !store.get(p).is_empty());
+    v.extend([sep(), MenuItem { enabled: any, ..item("tag_clear", "Remove all tags", "") }]);
+    v
+}
+
+/// A tag picked: every selected item gets it (or, when all had it, loses it).
+fn toggle_tag(id: &str) {
+    let (paths, on) = with(|s, _| {
+        let paths: Vec<String> = selected(s).into_iter().map(|(p, _)| p).collect();
+        let store = crate::tags::store();
+        let all = paths.iter().all(|p| store.get(p).iter().any(|t| t == id));
+        (paths, !all)
+    });
+    if paths.is_empty() {
+        return;
+    }
+    crate::tags::set(&paths, id, on);
+    let name = crate::tags::name(id).unwrap_or(id);
+    with(|s, ui| crate::message(s, ui, if on { format!("Tagged {} {name}", files::items(paths.len())) } else { format!("{name} tag taken off {}", files::items(paths.len())) }));
 }
 
 /// The folders "Folder color" colors: the selected ones on this PC (not drives).
@@ -132,7 +173,7 @@ fn background_items(s: &State) -> Vec<MenuItem> {
 /// (`keyboard`: the selection stays as it is, and the first entry has the focus).
 pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
     let shown = with(|s, ui| {
-        if ui.get_dialog_shown() || s.folder.is_empty() || crate::home::is_virtual(&s.folder) {
+        if ui.get_dialog_shown() || s.folder.is_empty() || s.folder == crate::home::HOME {
             return false;
         }
         if !keyboard {
@@ -150,6 +191,9 @@ pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
             sync_selection(s, ui);
         }
         let sel = selected(s);
+        if sel.is_empty() && crate::home::is_virtual(&s.folder) {
+            return false; // a tag's list: nothing to paste or make there
+        }
         let items = if sel.is_empty() { background_items(s) } else { file_items(s, &sel) };
         show_menu(s, ui, items, x, y, keyboard);
         true
@@ -367,6 +411,11 @@ pub fn chosen(id: SharedString) {
         "new_file" => files::create(false),
         "refresh" => refresh(),
         "color_default" => set_folder_color(None),
+        "tag_clear" => {
+            let paths: Vec<String> = with(|s, _| selected(s).into_iter().map(|(p, _)| p).collect());
+            crate::tags::clear(&paths);
+        }
+        t if t.starts_with("tag_") => toggle_tag(&t[4..]),
         c if c.starts_with("color_") => {
             if let Some(i) = c[6..].parse::<usize>().ok().filter(|&i| i < crate::folderpaint::COLORS.len()) {
                 set_folder_color(Some(i));

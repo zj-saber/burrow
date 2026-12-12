@@ -29,6 +29,10 @@ export struct RowData {
     selected: bool,
     name-w: length,
     place: string,
+    tag-n: int,             // color tags: dots after the name (up to 3)
+    tag1: color,
+    tag2: color,
+    tag3: color,
 }
 
 // A row of the other pane's list (split panes): a plain Details list.
@@ -1373,6 +1377,9 @@ export component MainWindow inherits Window {
     in property <bool> fold-bookmarks;
     in property <bool> fold-places;
     in property <bool> fold-cloud;
+    in property <bool> fold-tags;
+    in property <bool> tags-on;             // the Tags section (Settings: sidebar_tags, show_tags)
+    in property <[PlaceData]> tags;
     in property <bool> fold-pc;
     in property <bool> fold-network;
     property <[PlaceData]> no-places: [];
@@ -1881,6 +1888,25 @@ export component MainWindow inherits Window {
                         middle-clicked => { root.open-in-tab(c.path); }
                         mouse-nav(f) => { root.nav(f); }
                     }
+                    if root.tags-on: Rectangle { height: 10px; }
+                    if root.tags-on: SectionTitle { text: "TAGS"; folded: root.fold-tags; clicked => { root.fold-section("tags"); } }
+                    for t in root.fold-tags ? root.no-places : root.tags: SideItem {
+                        place: t;
+                        current: t.path == root.folder;
+                        clicked => { root.go(t.path); }
+                        middle-clicked => { root.open-in-tab(t.path); }
+                        mouse-nav(f) => { root.nav(f); }
+                    }
+                    if root.tags-on && !root.fold-tags && root.tags.length == 0: HorizontalLayout {
+                        padding-left: 10px;
+                        height: 26px;
+                        Text {
+                            text: "Right-click ▸ Tags to tag items";
+                            color: Theme.dim;
+                            font-size: 11.5px * Theme.text-scale;
+                            vertical-alignment: center;
+                        }
+                    }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "THIS PC"; folded: root.fold-pc; clicked => { root.fold-section("pc"); } }
                     for d in root.fold-pc ? root.no-places : drives: SideItem {
@@ -2298,6 +2324,22 @@ export component MainWindow inherits Window {
                                                 color: r.selected ? Theme.seltext : r.dim ? Theme.dim : Theme.text;
                                                 vertical-alignment: center;
                                                 overflow: elide;
+                                            }
+                                            // its color tags
+                                            if r.tag-n > 0: HorizontalLayout {
+                                                spacing: 3px;
+                                                alignment: start;
+                                                for t[k] in [r.tag1, r.tag2, r.tag3]: VerticalLayout {
+                                                    alignment: center;
+                                                    if k < r.tag-n: Rectangle {
+                                                        width: 8px;
+                                                        height: 8px;
+                                                        border-radius: 4px;
+                                                        background: t;
+                                                        border-width: r.selected ? 1px : 0;
+                                                        border-color: Theme.base;
+                                                    }
+                                                }
                                             }
                                             // a search result's subfolder, after its name
                                             if r.place != "": Text {

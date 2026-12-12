@@ -478,6 +478,9 @@ today's Python app use and test them meanwhile.
        Home asks a share how full it is on a thread of its own, after the page is up (4 s at
        most). Leaving a folder on a share that stopped answering no longer waits on its
        watcher (it ends on its own thread).
+       1.0.6: color tags (tags.rs), the Python app's seven in its tags.json: right-click ▸
+       Tags, dots after the name, the sidebar's Tags with counts, a tag's list (::tag:red).
+       Burrow's renames, moves, copies, deletes and their undos carry them along.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:
