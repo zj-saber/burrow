@@ -1489,6 +1489,7 @@ fn main() {
                     ..Default::default()
                 });
                 ui.set_places(places_model(places));
+                sidebar::paint(s, ui);
                 sidebar::set_drives(s, ui, drives);
                 sidebar::set_cloud(s, ui, cloud);
                 sidebar::set_net_places(s, ui, net_places);
@@ -1734,6 +1735,7 @@ fn main() {
     ui.on_col_drag(layout::drag);
     ui.on_col_drop(layout::dropped);
     ui.on_column_clicked(columns::clicked);
+    ui.on_column_drag(columns::drag);
     menu::warm_up();
     // the window exists once the event loop runs
     files::later(menu::accept_drops);

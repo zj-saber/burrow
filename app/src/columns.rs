@@ -334,6 +334,20 @@ pub fn arrived(s: &mut State, ui: &MainWindow) {
 
 /// A click in another column (`col`: one to the left; -1: the peek): that column's folder
 /// opens with what was clicked selected; a double-click on a folder goes into it.
+/// A row of a column (or the peek) dragged: Windows carries that file or folder wherever
+/// it's let go, as a name dragged from the list.
+pub fn drag(col: i32, row: i32, x: f32, y: f32) {
+    let path = with(|s, _| {
+        let folder = if col < 0 { s.columns.peeked.clone() } else { s.columns.chain.get(col as usize)?.clone() };
+        let items = s.columns.listings.get(&key(&folder)).cloned()?;
+        let it = items.get(row.max(0) as usize)?;
+        (!folder.is_empty()).then(|| burrow_core::walk::join(&folder, &it.name)) // not a drive
+    });
+    if let Some(p) = path {
+        crate::menu::drag_paths(vec![p], x, y);
+    }
+}
+
 pub fn clicked(col: i32, row: i32, double: bool) {
     let go = with(|s, _| {
         let (folder, items) = if col < 0 {
