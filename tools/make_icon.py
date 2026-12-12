@@ -1,19 +1,21 @@
 """Draw Burrow's app icon and write a multi-size .ico (PNG-compressed entries).
 
-The mark: a minimal folder (flat, two tones, no tile) wearing a ferret's mask: a dark band
-with two eyes across the front. Forest green for stable builds, dark blue with --nightly.
+The mark ("night tile"): a rounded dark green tile with a burrow slot across it, and two
+glowing half-moon eyes peering out. Deep green for stable builds, dark blue with --nightly.
 
 Usage: python tools/make_icon.py assets/burrow.ico [preview.png] [--nightly]
 """
 import struct
 import sys
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QRadialGradient
 
 SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
-BACK, FRONT, MASK = "#265c3a", "#367d4c", "#1a4228"     # forest green: back and tab, front, mask
-NIGHTLY = ("#1f3f78", "#2b5aa6", "#142a52")              # dark blue for nightly builds
+TILE = ("#1e4d34", "#0b2418")                          # the tile, top left to bottom right
+SLOT = "#04110a"
+EYES = ("#d9ffe9", "#5ff2a4", "#22c26e")                # the glow: centre, middle, edge
+NIGHTLY = (("#244a8a", "#0c1a38"), "#040a18")           # dark blue tile and slot for nightly builds
 
 
 def _rounded(x, y, w, h, r):
@@ -23,28 +25,35 @@ def _rounded(x, y, w, h, r):
 
 
 def draw(p: QPainter, size: int):
-    """A minimal forest green folder: flat, two tones (a darker back and tab, a lighter front),
-    no tile. Tiny sizes get a slightly bigger, bolder shape so they stay crisp in the taskbar."""
+    """The tile, the slot and two half-moon eyes. Tiny sizes fill more of the square and get a
+    taller slot and bigger eyes, so they stay readable in the taskbar."""
     small = size <= 24
     s = size / 256.0
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(Qt.PenStyle.NoPen)
-    fx, fw = (14, 228) if small else (22, 212)
-    back_y, front_y, bottom = (26, 70, 230) if small else (32, 74, 224)
-    tab_w = 92 if small else 86
-    back = _rounded(fx * s, (back_y + 14) * s, fw * s, (bottom - back_y - 14) * s, 22 * s).united(
-        _rounded(fx * s, back_y * s, tab_w * s, 40 * s, 16 * s))
-    p.fillPath(back, QColor(BACK))
-    p.fillPath(_rounded(fx * s, front_y * s, fw * s, (bottom - front_y) * s, 24 * s), QColor(FRONT))
-    # The mask: a rounded band across the middle of the front, with two eyes. Bolder when tiny.
-    mid = (front_y + bottom) / 2
-    band_h, inset, eye_r = (60, 22, 17) if small else (44, 22, 12)
-    p.fillPath(_rounded((fx + inset) * s, (mid - band_h / 2) * s, (fw - 2 * inset) * s, band_h * s,
-                        band_h / 2 * s), QColor(MASK))
-    eye = QPainterPath()
-    for ex in (fx + fw * 0.32, fx + fw * 0.68):
-        eye.addEllipse(QRectF((ex - eye_r) * s, (mid - eye_r) * s, 2 * eye_r * s, 2 * eye_r * s))
-    p.fillPath(eye, QColor("#ffffff"))
+    m, r = (8, 48) if small else (16, 56)               # margin and corner radius (of 256)
+    tile = _rounded(m * s, m * s, (256 - 2 * m) * s, (256 - 2 * m) * s, r * s)
+    g = QLinearGradient(QPointF(m * s, m * s), QPointF((256 - m) * s, (256 - m) * s))
+    g.setColorAt(0, QColor(TILE[0]))
+    g.setColorAt(1, QColor(TILE[1]))
+    p.fillPath(tile, g)
+    # the slot: a rounded band across the middle
+    sx, sh = (30, 84) if small else (48, 60)
+    sy = 128 - sh / 2 + 2
+    p.fillPath(_rounded(sx * s, sy * s, (256 - 2 * sx) * s, sh * s, sh / 2 * s), QColor(SLOT))
+    # the eyes: half-moons (flat side down) sitting in the slot, glowing
+    er = 26 if small else 18
+    base = sy + sh / 2 + (er * 0.35)
+    for cx in (100 if not small else 92, 156 if not small else 164):
+        eye = QPainterPath()
+        eye.moveTo((cx - er) * s, base * s)
+        eye.arcTo(QRectF((cx - er) * s, (base - er) * s, 2 * er * s, 2 * er * s), 180, -180)
+        eye.closeSubpath()
+        glow = QRadialGradient(QPointF(cx * s, (base - er * 0.35) * s), er * s)
+        glow.setColorAt(0, QColor(EYES[0]))
+        glow.setColorAt(0.55, QColor(EYES[1]))
+        glow.setColorAt(1, QColor(EYES[2]))
+        p.fillPath(eye, glow)
 
 
 def render(size: int) -> QImage:
@@ -107,7 +116,7 @@ if __name__ == "__main__":
     app = QGuiApplication(sys.argv[:1])  # noqa: F841 - needed for QPainter
     args = [a for a in sys.argv[1:] if a != "--nightly"]
     if "--nightly" in sys.argv:
-        BACK, FRONT, MASK = NIGHTLY
+        TILE, SLOT = NIGHTLY
     write_ico(args[0] if args else "assets/burrow.ico")
     if len(args) > 1:
         write_preview(args[1])
