@@ -396,6 +396,24 @@ for f in (HIVE, HIVE + ".LOG1", HIVE + ".LOG2"):
         os.remove(f)
 shutil.rmtree(BIN, ignore_errors=True)
 env["BURROW_TEST_HIVE"] = HIVE; env["BURROW_TEST_RECYCLE"] = BIN
+QA_LOG = os.path.join(out, "rs_app_qa.log")                       # Quick Access: what would be pinned (yours never is)
+if os.path.exists(QA_LOG):
+    os.remove(QA_LOG)
+env["BURROW_QA_LOG"] = QA_LOG
+
+
+def qa_lines(want, secs=6.0):
+    t0 = time.time()
+    lines = []
+    while time.time() - t0 < secs:
+        try:
+            lines = open(QA_LOG, encoding="utf-8").read().splitlines()
+        except OSError:
+            lines = []
+        if want in lines:
+            break
+        time.sleep(0.1)
+    return lines
 block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
 created = k32.CreateProcessW(EXE, f'"{EXE}" "{sandbox}"', None, None, False, 0x400, ctypes.create_unicode_buffer(block), os.path.dirname(EXE),
                              ctypes.byref(si), ctypes.byref(pi))
@@ -1103,6 +1121,8 @@ try:
         p = wait_probe(lambda p: p["bookmarks"] == f"alpha|{here}")
         check("a bookmark dragged above another goes there", p.get("bookmarks") == f"alpha|{here}" and p.get("folder") == alpha_dir,
               f"{p.get('bookmarks')} in {p.get('folder')}")
+        lines = qa_lines(f"pin {alpha_dir}|{sandbox}")
+        check("bookmarks are pinned in Explorer's Quick Access too, in their order", f"order {alpha_dir}|{sandbox}" in lines and f"pin {alpha_dir}|{sandbox}" in lines, str(lines[-3:]))
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_sidebar.png"))
 
         # a click on a sidebar heading folds its section away (remembered, as in the Python app)
@@ -1122,6 +1142,8 @@ try:
         check("...and another click brings it back", p.get("folded") == "", p.get("folded"))
         ctrl_key(hwnd, 0x42)                                           # only the sandbox's again
         wait_probe(lambda p: p["bookmarks"] == here)
+        lines = qa_lines(f"unpin {alpha_dir}")
+        check("...and a bookmark taken away is unpinned there", f"unpin {alpha_dir}" in lines, str(lines[-3:]))
 
         # Home (the sidebar's first entry): your folders, and your drives with their space
         click(hwnd, int(60 * k), int(22 * k))

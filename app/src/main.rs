@@ -35,6 +35,7 @@ mod network;
 mod officedoc;
 mod palette;
 mod panes;
+mod quickaccess;
 mod peektext;
 mod selection;
 mod setpanel;
@@ -1452,6 +1453,9 @@ fn main() {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
         sidebar::show_tags(s, ui);
+        if !s.extra {
+            quickaccess::at_start(s); // only if the bookmarks changed since it last ran
+        }
         sidebar::show_folded(s, ui);
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true) && !LITE);
