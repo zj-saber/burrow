@@ -383,7 +383,20 @@ pub fn lines(l: &Listing, human_size: &dyn Fn(u64) -> String) -> (String, Vec<Sp
         put(l.error.clone(), vec![]);
         return (text.join("\n"), paint);
     }
-    put(format!("{kind}  ·  {}, {}", plural(l.files, "file", "files"), plural(l.dirs, "folder", "folders")), vec![]);
+    // folders without an entry of their own (common in zips) count too
+    let mut folders = std::collections::BTreeSet::new();
+    for (name, _, is_dir) in &l.entries {
+        let low = name.to_lowercase();
+        let mut parts: Vec<&str> = low.split('/').filter(|p| !p.is_empty()).collect();
+        if !is_dir {
+            parts.pop();
+        }
+        for i in 1..=parts.len() {
+            folders.insert(parts[..i].join("/"));
+        }
+    }
+    let dirs = l.dirs.max(folders.len() as u64);
+    put(format!("{kind}  ·  {}, {}", plural(l.files, "file", "files"), plural(dirs, "folder", "folders")), vec![]);
     let mut second = format!("{} unpacked", human_size(l.size));
     if let Some(p) = l.packed.filter(|_| l.size > 0) {
         let smaller = 100.0 - p as f64 * 100.0 / l.size as f64;
@@ -436,8 +449,8 @@ pub fn lines(l: &Listing, human_size: &dyn Fn(u64) -> String) -> (String, Vec<Sp
     for (line, spans) in tree {
         put(line, spans);
     }
-    let all = (l.files + l.dirs) as usize;
-    if l.truncated || shown < l.entries.len() || all > l.entries.len() {
+    let all = (l.files + dirs) as usize;
+    if l.truncated || shown >= MAX_LINES {
         let more = format!("…and more ({} in all)", group(all as u64));
         let n = more.len();
         put(more, vec![(0..n, Paint::Dim)]);
@@ -490,15 +503,15 @@ mod tests {
 
     #[test]
     fn reads_a_zip() {
-        let z = zip(&[("docs/", b""), ("docs/readme.md", b"hello"), ("a.txt", b"12345678"), ("src/x/y.rs", b"fn")]);
+        let z = zip(&[("docs/readme.md", b"hello"), ("a.txt", b"12345678"), ("src/x/y.rs", b"fn")]);
         let mut c = std::io::Cursor::new(&z);
         let (off, sz) = zip_directory(&mut c, z.len() as u64).unwrap();
         let mut l = Listing::new("ZIP archive");
         zip_entries(&z[off as usize..(off + sz) as usize], &mut l);
-        assert_eq!((l.files, l.dirs, l.size), (3, 1, 15));
+        assert_eq!((l.files, l.dirs, l.size), (3, 0, 15));
         let (text, paint) = lines(&l, &size);
         let t: Vec<&str> = text.lines().collect();
-        assert_eq!(t[0], "ZIP archive  ·  3 files, 1 folder");
+        assert_eq!(t[0], "ZIP archive  ·  3 files, 3 folders");
         assert_eq!(&t[3..], ["docs/", "  readme.md    5 B", "src/", "  x/", "    y.rs    2 B", "a.txt    8 B"]);
         assert_eq!(paint.len(), t.len());
         assert!(zip_directory(&mut std::io::Cursor::new(b"not a zip at all, no".to_vec()), 20).is_none());
