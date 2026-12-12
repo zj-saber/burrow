@@ -483,6 +483,9 @@ today's Python app use and test them meanwhile.
        Burrow's renames, moves, copies, deletes and their undos carry them along.
        1.0.7: bookmarks mirrored in Explorer's Quick Access (quick_access_sync, on as in
        Python): pinned in order, unpinned when taken away, off the window's thread.
+       1.0.8: richer previews: code and config files in colors (highlight.rs, drawn with
+       Slint's StyledText), and an archive's contents as a tree with totals (peekarchive.rs).
+       Both read only for the file being previewed, on a thread.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

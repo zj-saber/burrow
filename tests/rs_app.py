@@ -1478,6 +1478,20 @@ try:
                 time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_big_docx.png"))
         key(hwnd, 0x1B)
         wait_probe(lambda p: p["big"] == "0")
+        # richer previews: an archive's contents, and code in colors
+        with zipfile.ZipFile(os.path.join(looks, "pack.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("docs/readme.md", "hello " * 200); z.writestr("a.txt", "x")
+        open(os.path.join(looks, "settings.json"), "w", encoding="utf-8").write('{\n  "name": "Burrow",\n  "size": 12\n}\n')
+        for name, want, colored in (("pack.zip", "ZIP archive  ·  2 files, 1 folder", "1"), ("settings.json", "{", "1")):
+            p = wait_probe(lambda p, n=name: n in p["names"].split("|"), 5)
+            select(hwnd, name)
+            key(hwnd, 0x20)
+            p = wait_probe(lambda p, n=name, w=want: p["big"] == "1" and p["big_name"] == n and p["big_text"] == w and p["big_colored"] == colored, 8)
+            check(f"Space: {name} shows {'what is inside' if name.endswith('.zip') else 'its text'}, in colors", p.get("big_text") == want and p.get("big_colored") == colored,
+                  f"{p.get('big_name')} {p.get('big_text')!r} colored {p.get('big_colored')}")
+            time.sleep(0.2); snapshot(hwnd, os.path.join(out, f"rs_app_big_{name.replace('.', '_')}.png"))
+            key(hwnd, 0x1B)
+            wait_probe(lambda p: p["big"] == "0")
 
         # the tools (☰ ▸ Tools; here by the palette): each in a window of its own
         tl = os.path.join(out, "rs_app_tools"); shutil.rmtree(tl, ignore_errors=True)

@@ -1029,6 +1029,9 @@ component PreviewCard inherits VerticalLayout {
     in property <image> picture;
     in property <bool> has-picture;
     in property <string> text;
+    in property <bool> colored;             // text drawn with colors (code-l / code-d)
+    in property <styled-text> code-l;
+    in property <styled-text> code-d;
     in property <bool> playable;            // video or music Burrow can play here
     in property <bool> playing;             // ...and it's playing: the player is over the picture
     in property <bool> paused;
@@ -1059,6 +1062,17 @@ component PreviewCard inherits VerticalLayout {
             font-size: 11px * Theme.text-scale;
             wrap: no-wrap;
             overflow: clip;
+            vertical-alignment: top;
+            visible: !root.colored;
+        }
+        if root.colored: StyledText {
+            x: 8px;
+            y: 6px;
+            width: 4000px;                  // never wraps: the card clips it, as the plain text
+            text: Theme.dark ? root.code-d : root.code-l;
+            default-color: Theme.text;
+            default-font-family: "Consolas";
+            default-font-size: 11px * Theme.text-scale;
             vertical-alignment: top;
         }
     }
@@ -1536,6 +1550,13 @@ export component MainWindow inherits Window {
     callback eject-drive(string);           // the sidebar's Eject button
     in property <string> preview-text;      // a text file's first lines (pane, Columns)
     in property <string> big-text;          // ...and in Space
+    // ...colored (code, an archive's listing: highlight.rs), for light and dark themes
+    in property <bool> preview-colored;
+    in property <styled-text> preview-code-l;
+    in property <styled-text> preview-code-d;
+    in property <bool> big-colored;
+    in property <styled-text> big-code-l;
+    in property <styled-text> big-code-d;
     // theme: 0 as Windows, 1 light, 2 dark
     in property <int> theme-choice;
     changed theme-choice => {
@@ -2282,6 +2303,7 @@ export component MainWindow inherits Window {
                                 date: root.preview-date;
                                 picture: root.preview-picture;
                                 has-picture: root.preview-has-picture; text: root.preview-text;
+                colored: root.preview-colored; code-l: root.preview-code-l; code-d: root.preview-code-d;
                                 playable: root.preview-playable; playing: root.preview-playing;
                                 paused: root.preview-paused; pos: root.preview-pos; time: root.preview-time;
                                 toggle => { root.preview-toggle(); }
@@ -2726,6 +2748,7 @@ export component MainWindow inherits Window {
                 date: root.preview-date;
                 picture: root.preview-picture;
                 has-picture: root.preview-has-picture; text: root.preview-text;
+                colored: root.preview-colored; code-l: root.preview-code-l; code-d: root.preview-code-d;
                 playable: root.preview-playable; playing: root.preview-playing;
                 paused: root.preview-paused; pos: root.preview-pos; time: root.preview-time;
                 toggle => { root.preview-toggle(); }
@@ -2842,10 +2865,21 @@ export component MainWindow inherits Window {
                             width: root.big-prose ? parent.width : self.preferred-width;
                             height: self.preferred-height;
                             text: root.big-text;
-                            color: Theme.text;
+                            // colored code is drawn over it (the plain text still sizes it)
+                            color: root.big-colored && !root.big-prose ? transparent : Theme.text;
                             font-family: root.big-prose ? "Segoe UI" : "Consolas";
                             font-size: root.big-prose ? 14px : 13px;
                             wrap: root.big-prose ? word-wrap : no-wrap;
+                            vertical-alignment: top;
+                        }
+                        if root.big-colored && !root.big-prose: StyledText {
+                            x: 0;
+                            y: 0;
+                            width: big-text.width + 64px;   // never wraps
+                            text: Theme.dark ? root.big-code-d : root.big-code-l;
+                            default-color: Theme.text;
+                            default-font-family: "Consolas";
+                            default-font-size: 13px;
                             vertical-alignment: top;
                         }
                     }
