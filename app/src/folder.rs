@@ -52,7 +52,13 @@ impl Entry {
     /// Where it is, inside the open folder `folder`.
     pub fn path(&self, folder: &str) -> String {
         use burrow_core::walk::join;
-        if self.place.is_empty() { join(folder, &self.name) } else { join(&join(folder, &self.place), &self.name) }
+        if self.place.is_empty() {
+            join(folder, &self.name)
+        } else if is_absolute(&self.place) {
+            join(&self.place, &self.name) // a tag's list: each item's own folder
+        } else {
+            join(&join(folder, &self.place), &self.name)
+        }
     }
 }
 
@@ -221,11 +227,19 @@ pub fn display_name(path: &str) -> String {
     if path == "::drives" {
         return "Home".into(); // the Home page (home.rs)
     }
+    if let Some(name) = path.strip_prefix("::tag:").and_then(crate::tags::name) {
+        return format!("Tag: {name}");
+    }
     let t = path.trim_end_matches('\\');
     match t.rfind('\\') {
         Some(i) if i + 1 < t.len() => t[i + 1..].to_string(),
         _ => t.to_string(),
     }
+}
+
+/// "C:\x" or "\\pc\share": not a subfolder's name.
+pub fn is_absolute(path: &str) -> bool {
+    path.starts_with("\\\\") || (path.len() >= 2 && path.as_bytes()[1] == b':')
 }
 
 /// Tidies a typed path: / becomes \, "c:" gets its backslash, surrounding quotes and

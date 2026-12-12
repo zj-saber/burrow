@@ -496,6 +496,7 @@ fn delete_with(paths: Vec<String>, permanent: bool, said: Option<String>) {
         let _ = slint::invoke_from_event_loop(move || {
             with(|s, ui| {
                 task_end(s, ui, id);
+                crate::tags::deleted(&gone); // their tags go with them
                 match said {
                     Some(text) => message(s, ui, text),
                     None if !permanent && !gone.is_empty() => crate::undo::record(s, crate::undo::Action::Recycle { paths: gone, since }),

@@ -222,6 +222,7 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
     let columns_view = s.grid.mode == crate::grid::Mode::Columns;
     match kind {
         "folder_color" => crate::menu::color_items(s),
+        "tags" => crate::menu::tag_items(s),
         "new" => vec![item("new_folder", "New folder", "Ctrl+Shift+N"), item("new_file", "New text file", "")],
         "sort" => {
             let mut v: Vec<MenuItem> = [(0, "Name"), (3, "Date modified"), (2, "Type"), (1, "Size")]

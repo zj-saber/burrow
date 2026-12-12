@@ -35,6 +35,14 @@ pub struct Undos {
 }
 
 pub fn record(s: &mut State, a: Action) {
+    // color tags follow what Burrow renamed or moved
+    match &a {
+        Action::Rename { folder, old, new } => {
+            crate::tags::moved(&[(burrow_core::walk::join(folder, old), burrow_core::walk::join(folder, new))]);
+        }
+        Action::Renames(v) | Action::Move(v) => crate::tags::moved(v),
+        _ => {}
+    }
     if s.undos.done.len() >= MOST {
         s.undos.done.remove(0);
     }
@@ -46,6 +54,9 @@ pub fn record_job(s: &mut State, moving: bool, done: Vec<Step>) {
     let made: Vec<(String, String)> = done.into_iter().filter(|st| st.mode == Mode::New).map(|st| (st.src, st.dst)).collect();
     if made.is_empty() {
         return;
+    }
+    if !moving {
+        crate::tags::copied(&made); // a copy keeps the tags (a move: record does it)
     }
     record(s, if moving { Action::Move(made) } else { Action::Copy(made.into_iter().map(|(_, d)| d).collect()) });
 }
@@ -95,6 +106,7 @@ pub fn undo_last() {
                 .filter(|(src, dst)| fileops::exists(dst) && !fileops::exists(src))
                 .map(|(src, dst)| Step { src: dst, dst: src, mode: Mode::New })
                 .collect();
+            crate::tags::moved(&steps.iter().map(|st| (st.src.clone(), st.dst.clone())).collect::<Vec<_>>());
             if steps.is_empty() {
                 done("Not undone: those items have moved on, or something took their place".into());
             } else {
@@ -106,6 +118,7 @@ pub fn undo_last() {
                 let r = fileops::rename(&folder, &new, &old);
                 let _ = slint::invoke_from_event_loop(move || match r {
                     Ok(()) => {
+                        crate::tags::moved(&[(burrow_core::walk::join(&folder, &new), burrow_core::walk::join(&folder, &old))]);
                         done(format!("Undone: “{new}” is “{old}” again"));
                         reload_if_here(&folder, &old);
                     }
@@ -116,6 +129,7 @@ pub fn undo_last() {
         Action::Renames(pairs) => {
             let back: Vec<(String, String)> = pairs.iter().filter(|(o, n)| fileops::exists(n) && (!fileops::exists(o) || o.eq_ignore_ascii_case(n))).map(|(o, n)| (n.clone(), o.clone())).collect();
             let errors = fileops::rename_all(&back);
+            crate::tags::moved(&back);
             let first = back.first().map(|(_, o)| o.clone());
             if errors.is_empty() && back.len() == pairs.len() {
                 done(format!("Undone: {} have their old names again", files::items(back.len())));

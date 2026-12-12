@@ -39,6 +39,7 @@ mod peektext;
 mod selection;
 mod setpanel;
 mod settings;
+mod tags;
 mod shell;
 mod sidebar;
 mod themes;
@@ -226,6 +227,21 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
 fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
     if path == home::HOME {
         return Loaded::Home(home::read());
+    }
+    // a tag's list: everything with that tag, each from its own folder
+    if let Some(tag) = tags::of_place(path) {
+        let kinds = &shell::KINDS;
+        let mut entries: Vec<Entry> = tags::items(tag)
+            .into_iter()
+            .map(|(parent, item)| {
+                let mut e = Entry::new(item, |ext, dir| kinds.type_name(ext, dir));
+                e.place = parent;
+                e
+            })
+            .collect();
+        prepare(&mut entries);
+        folder::sort(&mut entries, how);
+        return Loaded::Folder(entries, None);
     }
     // a computer on the network (\\name): its shared folders
     if folder::is_server(path) {
@@ -634,13 +650,22 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     let here = s.folder.clone();
     let mut kinds: HashMap<&str, SharedString> = HashMap::new();
     let mut meta = Vec::with_capacity(view.len());
+    let tag_store = tags::store();
+    let show_tags = s.settings.bool("show_tags", true);
     let rows: Vec<RowData> = view
         .iter()
         .enumerate()
         .map(|(row, &i)| {
             let e = &entries[i];
             meta.push(rows::Meta { mtime: e.mtime, ctime: e.ctime, atime: e.atime, attrs: e.attrs, is_dir: e.is_dir });
+            // its color tags: up to three dots after the name
+            let ids = if show_tags { tag_store.get(&e.path(&here)) } else { &[] };
+            let dot = |k: usize| ids.get(k).map(|t| tags::color(t)).unwrap_or_default();
             RowData {
+                tag_n: ids.len().min(3) as i32,
+                tag1: dot(0),
+                tag2: dot(1),
+                tag3: dot(2),
                 name: e.name.as_str().into(),
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 kind: kinds.entry(e.type_name.as_str()).or_insert_with(|| e.type_name.as_str().into()).clone(),
@@ -657,6 +682,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
         })
         .collect();
     drop(kinds);
+    drop(tag_store);
     s.view = view;
     s.entries = entries;
     s.rows.set(rows, meta, want);
@@ -789,12 +815,27 @@ fn probe(s: &State, ui: &MainWindow) {
         look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s)),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
-        drives::probe_lines(s) + &home::probe_lines(ui),
+        drives::probe_lines(s) + &home::probe_lines(ui) + &tagged_line(s),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
     // a reader it got all of it
     let _ = std::fs::write(&file, text);
+}
+
+/// For the probe: the rows with tags, as name:red+blue.
+fn tagged_line(s: &State) -> String {
+    let store = tags::store();
+    let v: Vec<String> = s
+        .view
+        .iter()
+        .filter_map(|&i| {
+            let e = &s.entries[i];
+            let t = store.get(&e.path(&s.folder));
+            (!t.is_empty()).then(|| format!("{}:{}", e.name, t.join("+")))
+        })
+        .collect();
+    format!("tagged={}\n", v.join("|"))
 }
 
 /// For the probe: the folders shown with a color, as name:Color.
@@ -1410,6 +1451,7 @@ fn main() {
     with(|s, ui| {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
+        sidebar::show_tags(s, ui);
         sidebar::show_folded(s, ui);
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true) && !LITE);
