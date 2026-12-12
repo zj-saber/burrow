@@ -2096,7 +2096,7 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            Rectangle {
+            navrow := Rectangle {
                 height: 44px;
                 background: Theme.window;
                 HorizontalLayout {
@@ -2826,39 +2826,44 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        // ----- preview pane (Alt+P): the current item, in every view but Columns (which has its own)
-        if root.pane-shown && !in-columns: Rectangle { width: 1px; background: Theme.border; }
-        if root.pane-shown && !in-columns: Rectangle {
-            width: 280px;
-            background: Theme.window;
-            if root.preview-shown: PreviewCard {
-                y: 0px;
-                height: self.preferred-height;
-                name: root.preview-name;
-                kind: root.preview-kind;
-                size: root.preview-size;
-                date: root.preview-date;
-                picture: root.preview-picture;
-                has-picture: root.preview-has-picture; text: root.preview-text;
-                colored: root.preview-colored; code-l: root.preview-code-l; code-d: root.preview-code-d;
-                playable: root.preview-playable; playing: root.preview-playing;
-                paused: root.preview-paused; pos: root.preview-pos; time: root.preview-time;
-                toggle => { root.preview-toggle(); }
-                seek(f) => { root.preview-seek(f); }
-                play => { root.preview-play(); }
-                play-area(x, y, w, h) => { root.preview-area(x, y, w, h); }
-                open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
-            }
-            if !root.preview-shown: Text {
-                y: 24px;
-                width: parent.width;
-                horizontal-alignment: center;
-                text: "Nothing selected";
-                color: Theme.dim;
-            }
-        }
     }
 
+    }
+    // ----- preview pane (Alt+P): a card over the list's top right, as tall as what it shows (every
+    // view but Columns, which has its own)
+    if root.pane-shown && !in-columns && root.preview-shown: Rectangle {
+        property <length> w: 270px;
+        x: navrow.absolute-position.x + navrow.width - w - 14px;
+        y: navrow.absolute-position.y + navrow.height + 8px;
+        width: w;
+        height: min(pcard.preferred-height, root.height - self.y - 40px);
+        background: Theme.window;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: Theme.shadows ? 14px : 0;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.shadows ? #00000050 : transparent;
+        clip: true;
+        pcard := PreviewCard {
+            y: 0px;
+            width: parent.width;
+            height: self.preferred-height;
+            name: root.preview-name;
+            kind: root.preview-kind;
+            size: root.preview-size;
+            date: root.preview-date;
+            picture: root.preview-picture;
+            has-picture: root.preview-has-picture; text: root.preview-text;
+            colored: root.preview-colored; code-l: root.preview-code-l; code-d: root.preview-code-d;
+            playable: root.preview-playable; playing: root.preview-playing;
+            paused: root.preview-paused; pos: root.preview-pos; time: root.preview-time;
+            toggle => { root.preview-toggle(); }
+            seek(f) => { root.preview-seek(f); }
+            play => { root.preview-play(); }
+            play-area(x, y, w, h) => { root.preview-area(x, y, w, h); }
+            open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
+        }
     }
     // ----- the window's buttons (no Windows title bar)
     if Frame.custom: HorizontalLayout {
