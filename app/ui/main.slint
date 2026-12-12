@@ -602,6 +602,7 @@ component SideItem inherits Rectangle {
                     color: current ? Theme.seltext : Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
+                    horizontal-stretch: 0;      // the dots right after the name
                 }
                 if place.tag-n > 0: HorizontalLayout {
                     spacing: 3px;
@@ -617,6 +618,7 @@ component SideItem inherits Rectangle {
                         }
                     }
                 }
+                Rectangle { horizontal-stretch: 1; }
             }
             if place.has-space: Rectangle {
                 height: 3px;
