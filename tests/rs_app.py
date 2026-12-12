@@ -820,7 +820,7 @@ try:
         p = wait_probe(lambda p: p["folder"] == sandbox)
         sub_line = sub_menu("tags", [0x26, 0x0D])                      # Up (wraps to Remove all tags), Enter
         check("...the menu ticks the tags it has", sub_line.startswith("tag_red*,"), sub_line)
-        p = wait_probe(lambda p: p.get("tagged") == "", 6)
+        p = wait_probe(lambda p: p.get("tagged") == "" and p["folder"] == sandbox and "beta" in p["names"].split("|"), 6)
         check("Remove all tags takes them off", p.get("tagged") == "" and p.get("tags_side") == "", f"{p.get('tagged')} / {p.get('tags_side')}")
         right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index("beta")))
         p = wait_probe(lambda p: p["menu"] != "")
@@ -1333,20 +1333,25 @@ try:
         wait_probe(lambda p: p["dialog"] == "")
 
         # Windows integration, in the tests' own registry file
+        def integrate(words, field, done):
+            for _ in range(3):                                         # (a posted key can go missing: again)
+                if probe().get("palette") == "1":
+                    key(hwnd, 0x1B); wait_probe(lambda p: p["palette"] == "0")
+                ctrl_shift_key(hwnd, ord("P"))
+                if wait_probe(lambda p: p["palette"] == "1").get("palette") != "1":
+                    continue
+                type_text(hwnd, words)
+                if wait_probe(lambda p: p["palette_items"].count("integrate_") == 1).get("palette_items", "").count("integrate_") != 1:
+                    continue
+                key(hwnd, 0x0D)
+                p = wait_probe(lambda p: done(p[field]), 4)
+                if done(p.get(field, "")):
+                    return p
+            return probe()
         for words, field, want in (("open folders in burrow", "open_folders", '" "%V"'), ("win+e opens", "win_e", '" --new-tab')):
-            ctrl_shift_key(hwnd, ord("P"))
-            wait_probe(lambda p: p["palette"] == "1")
-            type_text(hwnd, words)
-            wait_probe(lambda p: p["palette_items"].count("integrate_") == 1)
-            key(hwnd, 0x0D)
-            p = wait_probe(lambda p: p[field] != "-", 4)
+            p = integrate(words, field, lambda v: v != "-")
             check(f"Tools ▸ {words}: Windows gets Burrow's command", p.get(field, "").lower() == f'"{EXE.lower()}{want.lower()}', p.get(field))
-            ctrl_shift_key(hwnd, ord("P"))
-            wait_probe(lambda p: p["palette"] == "1")
-            type_text(hwnd, words)
-            wait_probe(lambda p: p["palette_items"].count("integrate_") == 1)
-            key(hwnd, 0x0D)
-            p = wait_probe(lambda p: p[field] == "-", 4)
+            p = integrate(words, field, lambda v: v == "-")
             check("...and again takes it away", p.get(field) == "-", p.get(field))
         wait_probe(lambda p: not p["status"].startswith(("Folders", "Win+E")), 8)
         wait_probe(lambda p: not p["status"].startswith("Bookmark"), 8)   # the message gone
