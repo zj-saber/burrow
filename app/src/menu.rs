@@ -428,6 +428,13 @@ pub fn chosen(id: SharedString) {
             }
         }
         "hidden" => toggle_hidden(),
+        "flat" => {
+            let to = with(|s, _| match crate::flat::of_place(&s.folder) {
+                Some(root) => root.to_string(),
+                None => crate::flat::place(&s.folder),
+            });
+            request(to, Keep::default(), true, Undo::None, false);
+        }
         "view_list" => crate::grid::set_mode(crate::grid::Mode::List),
         "view_thumbs" => crate::grid::set_mode(crate::grid::Mode::Thumbs),
         "view_river" => crate::grid::set_mode(crate::grid::Mode::River),

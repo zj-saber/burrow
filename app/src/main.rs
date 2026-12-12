@@ -19,6 +19,7 @@ mod fileops;
 mod files;
 mod find;
 mod folder;
+mod flat;
 mod foldercolor;
 mod frame;
 mod folderpaint;
@@ -233,10 +234,13 @@ fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
     if path == home::HOME {
         return Loaded::Home(home::read());
     }
-    // a tag's list: everything with that tag, each from its own folder
-    if let Some(tag) = tags::of_place(path) {
+    // a tag's list: everything with that tag, each from its own folder; flat view: every file
+    // under a folder
+    let tagged = tags::of_place(path).map(tags::items);
+    let flat = || flat::of_place(path).map(|root| flat::items(root, show_hidden));
+    if let Some(list) = tagged.or_else(flat) {
         let kinds = &shell::KINDS;
-        let mut entries: Vec<Entry> = tags::items(tag)
+        let mut entries: Vec<Entry> = list
             .into_iter()
             .map(|(parent, item)| {
                 let mut e = Entry::new(item, |ext, dir| kinds.type_name(ext, dir));
@@ -653,6 +657,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
     let here = s.folder.clone();
+    let flat_root = flat::of_place(&here);
     let mut kinds: HashMap<&str, SharedString> = HashMap::new();
     let mut meta = Vec::with_capacity(view.len());
     let tag_store = tags::store();
@@ -681,7 +686,10 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
                 dim: e.attrs & 0x2 != 0 || (!s.cut.is_empty() && s.cut.contains(&e.path(&s.folder).to_lowercase())),
                 selected: s.sel.is_selected(row),
                 name_w: e.name_w,
-                place: e.place.as_str().into(),
+                place: match flat_root {
+                    Some(root) => flat::shown_place(root, &e.place).into(),
+                    None => e.place.as_str().into(),
+                },
                 ..Default::default()
             }
         })

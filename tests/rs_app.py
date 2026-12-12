@@ -1511,6 +1511,22 @@ try:
             key(hwnd, 0x1B)
             wait_probe(lambda p: p["big"] == "0")
 
+        # flat view: every file under a folder in one list, each with its subfolder
+        flatdir = os.path.join(out, "rs_app_flat"); shutil.rmtree(flatdir, ignore_errors=True)
+        for rel in ("c.txt", os.path.join("a", "b.txt"), os.path.join("d", "e", "f.txt")):
+            os.makedirs(os.path.dirname(os.path.join(flatdir, rel)), exist_ok=True)
+            open(os.path.join(flatdir, rel), "w").write(rel)
+        go(hwnd, "::flat:" + flatdir)
+        p = wait_probe(lambda p: p["folder"] == "::flat:" + flatdir and p["names"] == "b.txt|c.txt|f.txt", 6)
+        check("flat view lists every file under the folder, no folders", p.get("names") == "b.txt|c.txt|f.txt", f"{p.get('folder')}: {p.get('names')}")
+        check("...titled with the folder", wait_title(hwnd, "All files in rs_app_flat — Burrow"), repr(title(hwnd)))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_flat.png"))
+        key(hwnd, 0x26, alt=True)                                      # Alt+Up: back to the folder
+        p = wait_probe(lambda p: p["folder"] == flatdir, 5)
+        check("...and Up goes back to the folder itself", p.get("folder") == flatdir and p.get("names") == "a|d|c.txt", f"{p.get('folder')}: {p.get('names')}")
+        go(hwnd, looks)
+        wait_probe(lambda p: p["folder"] == looks, 5)
+
         # the tools (☰ ▸ Tools; here by the palette): each in a window of its own
         tl = os.path.join(out, "rs_app_tools"); shutil.rmtree(tl, ignore_errors=True)
         ren, dup, lft, rgt = (os.path.join(tl, d) for d in ("ren", "dup", "L", "R"))

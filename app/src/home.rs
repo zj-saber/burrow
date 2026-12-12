@@ -27,6 +27,9 @@ pub fn is_drive_root(path: &str) -> bool {
 
 /// Where Up goes from `path`: its folder; from a drive, Home.
 pub fn up_of(path: &str) -> Option<String> {
+    if let Some(root) = crate::flat::of_place(path) {
+        return Some(root.to_string()); // flat view: back to its folder
+    }
     crate::folder::parent(path).or_else(|| is_drive_root(path).then(|| HOME.to_string()))
 }
 
