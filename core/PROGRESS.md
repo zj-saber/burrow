@@ -488,6 +488,9 @@ today's Python app use and test them meanwhile.
        Both read only for the file being previewed, on a thread.
        Also in 1.0.8: the sidebar's bookmarks and places show folder colors and tag dots,
        and rows of Columns view's columns and peek drag out to Explorer or other apps.
+       And: Burrow's own title bar (frame.rs; setting windows_title_bar brings Windows'
+       back), the menu bar hidden with Alt/F10 showing it, the preview pane as a card over
+       the list as tall as its content, and flat view (flat.rs, place ::flat:<folder>).
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

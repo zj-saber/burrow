@@ -1060,7 +1060,7 @@ try:
         key(hwnd, 0x28); key(hwnd, 0x28); key(hwnd, 0x27)              # View
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...View has the bars", "toolbar*,menubar,fullscreen" in p.get("menu", ""), p.get("menu"))
-        for _ in range(8):
+        for _ in range(9):
             key(hwnd, 0x28)                                            # Thumbnails, River, Columns, sidebar, preview pane, hidden files, Refresh, Toolbar
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["toolbar"] == "0")
