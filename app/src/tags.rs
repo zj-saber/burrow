@@ -190,6 +190,7 @@ fn changed() {
     crate::files::later(|| {
         let tag_view = crate::with(|s, ui| {
             crate::sidebar::show_tags(s, ui);
+            crate::sidebar::paint(s, ui);
             crate::redraw_rows(s, ui);
             crate::probe(s, ui);
             of_place(&s.folder).is_some()

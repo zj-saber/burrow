@@ -153,7 +153,10 @@ fn set_folder_color(color: Option<usize>) {
         format!("Couldn't change the color of: {}", errors.join(", "))
     };
     refresh();
-    with(|s, ui| crate::message(s, ui, text));
+    with(|s, ui| {
+        crate::sidebar::paint(s, ui);
+        crate::message(s, ui, text)
+    });
 }
 
 fn background_items(s: &State) -> Vec<MenuItem> {
@@ -627,6 +630,11 @@ pub(crate) fn hwnd(ui: &MainWindow) -> Option<HWND> {
 /// let go, Explorer or another Burrow tab or window.
 pub fn start_drag(x: f32, y: f32) {
     let paths = with(|s, _| files::selected_paths(s));
+    drag_paths(paths, x, y);
+}
+
+/// Windows carries these files (from one folder) wherever they're let go.
+pub fn drag_paths(paths: Vec<String>, x: f32, y: f32) {
     if paths.is_empty() {
         return;
     }

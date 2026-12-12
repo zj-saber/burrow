@@ -786,6 +786,22 @@ try:
                 key(hwnd, vk)
             return sub_line
         beta_dir = os.path.join(sandbox, "beta")
+        def bookmarked_beta(want, what):
+            """Bookmarks beta for a moment: the sidebar shows its color and tags as the list does."""
+            for _ in range(3):
+                go(hwnd, beta_dir)
+                if wait_probe(lambda p: p["folder"] == beta_dir, 4).get("folder") == beta_dir:
+                    break
+            ctrl_key(hwnd, 0x42)
+            p = wait_probe(lambda p: p["bookmarks"] == "beta" and p.get("side_marks") == want, 6)
+            check(what, p.get("side_marks") == want, f"{p.get('bookmarks')} {p.get('side_marks')}")
+            time.sleep(0.2); snapshot(hwnd, os.path.join(out, f"rs_app_side_{want.replace(':', '_')}.png"))
+            ctrl_key(hwnd, 0x42)
+            wait_probe(lambda p: p["bookmarks"] == "")
+            for _ in range(3):
+                go(hwnd, sandbox)
+                if wait_probe(lambda p: p["folder"] == sandbox and "beta" in p["names"].split("|"), 4).get("folder") == sandbox:
+                    break
         sub_line = color_menu([0x0D])                                  # Red
         check("...its submenu: the ten colors, then Default", sub_line.startswith("color_0,color_1,") and sub_line.endswith("color_9,|,color_default"), sub_line)
         p = wait_probe(lambda p: p.get("colored") == "beta:Red", 6)
@@ -794,6 +810,7 @@ try:
         ini_text = open(ini, "rb").read().decode("utf-16") if os.path.exists(ini) else ""
         check("...through its desktop.ini, as Explorer reads it", "IconResource=" in ini_text and "red.ico,0" in ini_text.lower()
               and os.path.exists(os.path.join(os.environ["LOCALAPPDATA"], "Burrow", "FolderIcons", "red.ico")), ini_text.strip())
+        bookmarked_beta("beta:c:0", "...and a bookmark of it shows its color in the sidebar")
         sub_line = color_menu([0x26, 0x0D])                            # Up (wraps to Default), Enter
         check("...the menu ticks the folder's color", sub_line.startswith("color_0*,"), sub_line)
         p = wait_probe(lambda p: p.get("colored") == "" and "default" in p.get("status", ""), 6)
@@ -819,6 +836,7 @@ try:
         p = wait_probe(lambda p: p.get("tagged") == "beta:red", 6)
         check("...Red puts a red dot on the folder", p.get("tagged") == "beta:red", p.get("tagged"))
         check("...and the sidebar's Tags lists Red, with how many", p.get("tags_side") == "Red  ·  1", p.get("tags_side"))
+        bookmarked_beta("beta:-:1", "...and a bookmark of it shows its tag's dot in the sidebar")
         tags_file = os.path.join(appdata, "Burrow", "tags.json")
         for _ in range(30):
             try:

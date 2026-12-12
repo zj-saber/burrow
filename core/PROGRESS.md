@@ -486,6 +486,8 @@ today's Python app use and test them meanwhile.
        1.0.8: richer previews: code and config files in colors (highlight.rs, drawn with
        Slint's StyledText), and an archive's contents as a tree with totals (peekarchive.rs).
        Both read only for the file being previewed, on a thread.
+       Also in 1.0.8: the sidebar's bookmarks and places show folder colors and tag dots,
+       and rows of Columns view's columns and peek drag out to Explorer or other apps.
 10. [ ] **Ideas, after the core**, in this order. Each is off until used (nothing loaded,
        nothing running), measured before and after (ready time, memory), and left out if
        it slows anything down:

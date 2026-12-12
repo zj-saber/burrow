@@ -27,6 +27,7 @@ fn data(p: Place) -> PlaceData {
         has_space: p.used.is_some(),
         used: p.used.unwrap_or_default(),
         can_eject: p.eject,
+        ..Default::default()
     }
 }
 
@@ -53,6 +54,62 @@ pub fn show_bookmarks(s: &mut State, ui: &MainWindow) {
     let icon = crate::image(s, "", true, IconSize::Small);
     let v = bookmarks(s).into_iter().map(|(name, path)| PlaceData { label: name.into(), path: path.into(), icon: icon.clone(), ..Default::default() }).collect();
     ui.set_bookmarks(model(v));
+    paint(s, ui);
+}
+
+/// Bookmarks and places show their folder's color and its color tags, as the list does.
+/// Tags are known at once; colors are read on a thread (a desktop.ini each) and drawn after.
+pub fn paint(s: &State, ui: &MainWindow) {
+    use slint::Model;
+    let show_tags = s.settings.bool("show_tags", true);
+    let store = crate::tags::store();
+    let mut ask = Vec::new();
+    for m in [ui.get_bookmarks(), ui.get_places()] {
+        for i in 0..m.row_count() {
+            let Some(mut p) = m.row_data(i) else { continue };
+            let ids = if show_tags { store.get(&p.path) } else { &[] };
+            let dot = |k: usize| ids.get(k).map(|t| crate::tags::color(t)).unwrap_or_default();
+            let (n, t1, t2, t3) = (ids.len().min(3) as i32, dot(0), dot(1), dot(2));
+            if (p.tag_n, p.tag1, p.tag2, p.tag3) != (n, t1, t2, t3) {
+                (p.tag_n, p.tag1, p.tag2, p.tag3) = (n, t1, t2, t3);
+                m.set_row_data(i, p.clone());
+            }
+            if !p.path.starts_with(r"\\") && !p.path.starts_with("::") && !p.path.is_empty() {
+                ask.push(p.path.to_string());
+            }
+        }
+    }
+    drop(store);
+    if crate::LITE || ask.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        const CLOUD: u32 = 0x1000 | 0x40000 | 0x400000;
+        const MARKED: u32 = 0x1 | 0x4; // read-only or system: it may have a desktop.ini
+        let found: Vec<(String, Option<usize>)> = ask
+            .into_iter()
+            .map(|p| {
+                let a = crate::foldercolor::attrs(&p);
+                let c = if a & MARKED != 0 && a & CLOUD == 0 { crate::foldercolor::color_now(&p) } else { None };
+                (p, c)
+            })
+            .collect();
+        let _ = slint::invoke_from_event_loop(move || {
+            crate::with(|_, ui| {
+                for m in [ui.get_bookmarks(), ui.get_places()] {
+                    for i in 0..m.row_count() {
+                        let Some(mut p) = m.row_data(i) else { continue };
+                        let Some(c) = found.iter().find(|(f, _)| same(f, &p.path)).map(|(_, c)| *c) else { continue };
+                        if p.colored != c.is_some() || c.is_some() {
+                            p.colored = c.is_some();
+                            p.color_icon = c.map(|c| crate::foldercolor::image(c, IconSize::Small)).unwrap_or_default();
+                            m.set_row_data(i, p);
+                        }
+                    }
+                }
+            })
+        });
+    });
 }
 
 /// The sections a click on their heading folds (the Python app's keys, kept in the same
@@ -259,8 +316,10 @@ pub fn show_tags(s: &State, ui: &MainWindow) {
 pub fn probe_lines(ui: &MainWindow) -> String {
     use slint::Model;
     let names = |m: ModelRc<PlaceData>| m.iter().map(|p| p.label.to_string()).collect::<Vec<_>>().join("|");
+    // each bookmark's folder color and tags: "name:c:1" (c: colored, -: not; how many tags)
+    let marks = ui.get_bookmarks().iter().map(|p| format!("{}:{}:{}", p.label, if p.colored { "c" } else { "-" }, p.tag_n)).collect::<Vec<_>>().join("|");
     format!(
-        "bookmarks={}\ntags_side={}\ncloud={}\nnetwork={}\nside_drives={}\n",
+        "side_marks={marks}\nbookmarks={}\ntags_side={}\ncloud={}\nnetwork={}\nside_drives={}\n",
         names(ui.get_bookmarks()),
         names(ui.get_tags()),
         names(ui.get_cloud()),

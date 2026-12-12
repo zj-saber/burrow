@@ -86,6 +86,12 @@ export struct PlaceData {
     has-space: bool,   // a drive whose space is known: a bar of how full it is
     used: float,
     can-eject: bool,   // a USB stick, card, outside disk or DVD: an Eject button
+    colored: bool,     // a bookmark or place with a folder color: drawn with color-icon
+    color-icon: image,
+    tag-n: int,        // its color tags: dots after the name (up to 3)
+    tag1: color,
+    tag2: color,
+    tag3: color,
 }
 
 // A folder or drive on the Home page.
@@ -322,6 +328,7 @@ component ColumnList inherits ListView {
     in property <length> row-h;
     in property <length> icon-px;
     callback clicked(int, bool);
+    callback drag-row(int, length, length); // a row dragged (Windows carries it out): where
     // the lit row in view (the middle), whenever it changes
     function reveal() {
         if chosen >= 0 { self.content-y = -max(0px, min(chosen * row-h - self.visible-height / 2, rows.length * row-h - self.visible-height)); }
@@ -347,9 +354,17 @@ component ColumnList inherits ListView {
                 if r.is-dir: Text { text: "\u{E76C}"; font-family: Theme.icons; font-size: 9px * Theme.text-scale; color: Theme.dim; vertical-alignment: center; }
             }
         }
+        property <bool> dragged;
         touch := TouchArea {
-            clicked => { root.clicked(i, false); }
+            clicked => { if !dragged { root.clicked(i, false); } }
             double-clicked => { root.clicked(i, true); }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { dragged = false; } }
+            moved => {
+                if self.pressed && !dragged && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                    dragged = true;
+                    root.drag-row(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
         }
     }
 }
@@ -571,7 +586,7 @@ component SideItem inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Image {
-                source: place.icon;
+                source: place.colored ? place.color-icon : place.icon;
                 width: 16px;
                 height: 16px;
                 image-fit: contain;
@@ -580,11 +595,30 @@ component SideItem inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 3px;
-            Text {
-                text: place.label;
-                color: current ? Theme.seltext : Theme.text;
-                vertical-alignment: center;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: place.label;
+                    color: current ? Theme.seltext : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 0;      // the dots right after the name
+                }
+                if place.tag-n > 0: HorizontalLayout {
+                    spacing: 3px;
+                    alignment: start;
+                    horizontal-stretch: 0;
+                    for t[k] in [place.tag1, place.tag2, place.tag3]: VerticalLayout {
+                        alignment: center;
+                        if k < place.tag-n: Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: t;
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
             }
             if place.has-space: Rectangle {
                 height: 3px;
@@ -1599,6 +1633,7 @@ export component MainWindow inherits Window {
     callback grid-key(string, bool, bool);  // an arrow, Home, End, PageUp/Down: key, ctrl, shift
     callback box-rect(length, length, length, length);     // the box (content coordinates)
     callback column-clicked(int, int, bool);    // columns view: column (-1: the peek), row, double
+    callback column-drag(int, int, length, length); // ...a row dragged out, from window point x, y
 
     title: window-title;
     preferred-width: 1200px;
@@ -2271,6 +2306,7 @@ export component MainWindow inherits Window {
                                 row-h: row-h;
                                 icon-px: icon-px;
                                 clicked(r, double) => { keys.focus(); root.column-clicked(ci, r, double); }
+                                drag-row(r, x, y) => { root.column-drag(ci, r, x, y); }
                             }
                             for c[ci] in root.columns: Rectangle {
                                 x: (ci + 1) * (col-w + 1px) - 1px - cols-hx;
@@ -2291,6 +2327,7 @@ export component MainWindow inherits Window {
                                 row-h: row-h;
                                 icon-px: icon-px;
                                 clicked(r, double) => { keys.focus(); root.column-clicked(-1, r, double); }
+                                drag-row(r, x, y) => { root.column-drag(-1, r, x, y); }
                             }
                             if root.preview-shown && !root.wide-column: PreviewCard {
                                 x: main-x + col-w + 1px;
