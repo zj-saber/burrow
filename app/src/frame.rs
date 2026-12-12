@@ -15,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::{with, Frame, MainWindow, State};
 
 static CUSTOM: AtomicBool = AtomicBool::new(false);
+static ALT_ALONE: AtomicBool = AtomicBool::new(false);
 
 pub fn custom(s: &State) -> bool {
     !s.settings.bool("windows_title_bar", false)
@@ -134,10 +135,29 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, 
             return r;
         }
     }
-    // Alt alone, or F10: the menu bar shows for a moment (instead of Windows' hidden menu mode)
-    if msg == WM_SYSCOMMAND && (wp & 0xFFF0) as u32 == SC_KEYMENU && lp == 0 {
-        let _ = slint::invoke_from_event_loop(|| with(|s, ui| alt_pressed(s, ui)));
-        return 0;
+    // Alt pressed and let go with nothing else between, or F10: the menu bar shows for a
+    // moment (winit keeps these keys from Windows' own menu mode, so they're watched here)
+    const VK_MENU: usize = 0x12;
+    const VK_F10: usize = 0x79;
+    match msg {
+        WM_SYSKEYDOWN | WM_KEYDOWN if wp == VK_MENU => {
+            if lp & (1 << 30) == 0 {
+                ALT_ALONE.store(true, Ordering::Relaxed); // not a repeat
+            }
+        }
+        WM_SYSKEYDOWN | WM_KEYDOWN => {
+            ALT_ALONE.store(false, Ordering::Relaxed);
+            if wp == VK_F10 && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) } >= 0 {
+                let _ = slint::invoke_from_event_loop(|| with(|s, ui| alt_pressed(s, ui)));
+            }
+        }
+        WM_SYSKEYUP | WM_KEYUP if wp == VK_MENU => {
+            if ALT_ALONE.swap(false, Ordering::Relaxed) {
+                let _ = slint::invoke_from_event_loop(|| with(|s, ui| alt_pressed(s, ui)));
+            }
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL => ALT_ALONE.store(false, Ordering::Relaxed),
+        _ => {}
     }
     unsafe { DefSubclassProc(h, msg, wp, lp) }
 }

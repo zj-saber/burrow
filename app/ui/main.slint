@@ -157,7 +157,7 @@ component CaptionButton inherits Rectangle {
     background: touch.has-hover ? (danger ? #c42b1c : Theme.hover) : transparent;
     Text {
         text: glyph;
-        font-family: "Segoe Fluent Icons, Segoe MDL2 Assets";
+        font-family: Theme.icons;
         font-size: 10px;
         color: touch.has-hover && danger ? white : Theme.text;
         horizontal-alignment: center;
