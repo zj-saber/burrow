@@ -1160,8 +1160,8 @@ try:
         wait_probe(lambda p: p["folder"] == alpha_dir)
 
         # a folder seen before shows as it was left
-        key(hwnd, 0x08)
-        p = wait_probe(lambda p: p["folder"] == sandbox)
+        go(hwnd, sandbox)                                              # (a Backspace here raced the address bar)
+        p = wait_probe(lambda p: p["folder"] == sandbox and "delta" in p["names"].split("|"), 5)
         select(hwnd, "delta")
         go(hwnd, alpha_dir)
         wait_probe(lambda p: p["folder"] == alpha_dir)
