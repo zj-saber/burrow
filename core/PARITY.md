@@ -73,7 +73,8 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Color tags | ✅ | 1.0.6: right-click ▸ Tags, dots after the name, the sidebar's Tags (a tag's list: ::tag:red), the Python app's tags.json; they follow renames, moves, copies, deletes |
 | Sidebar: tags section, custom order, hide sections | 🟡 | 1.0.6: Tags section; 1.0.1: a heading click folds its section (sidebar_collapsed); cloud/network can be hidden |
 | Start with Windows | ✅ | part of Ready in the background, as in Python |
-| Quick Access mirror, network keep-alive | ❌ | |
+| Quick Access mirror | ✅ | 1.0.7: quickaccess.rs, the Python app's script in a hidden idle PowerShell, only after bookmarks change (or at start if they changed) |
+| Network keep-alive | ❌ | |
 | Color themes, text size, roomy rows | ✅ | 1.0.1: in the palette, the Python app's settings keys |
 | Window material (Mica/Acrylic) | ❌ | needs a renderer that draws with alpha (the software renderer can't) |
 | Video and music player | ✅ | 1.0.1: Media Foundation (MFPlay) in the preview pane and Space: pause, seek, time |

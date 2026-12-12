@@ -99,7 +99,8 @@ pub fn toggle(s: &mut State, ui: &MainWindow) {
     let before = list.len();
     list.retain(|b| !b.get("path").and_then(|p| p.as_str()).is_some_and(|p| same(p, &s.folder)));
     let name = folder::display_name(&s.folder);
-    let text = if list.len() == before {
+    let removed = list.len() != before;
+    let text = if !removed {
         list.push(json!({ "name": name, "path": s.folder }));
         format!("Bookmarked {name}")
     } else {
@@ -107,6 +108,7 @@ pub fn toggle(s: &mut State, ui: &MainWindow) {
     };
     s.settings.set("bookmarks", Value::Array(list));
     crate::save_soon(s);
+    crate::quickaccess::changed(s, removed.then(|| s.folder.clone()));
     show_bookmarks(s, ui);
     crate::message(s, ui, text);
 }
@@ -124,6 +126,7 @@ pub fn move_bookmark(from: i32, to: i32) {
         list.insert(to, b);
         s.settings.set("bookmarks", Value::Array(list));
         crate::save_soon(s);
+        crate::quickaccess::changed(s, None);
         show_bookmarks(s, ui);
         crate::probe(s, ui);
     })
