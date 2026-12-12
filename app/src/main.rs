@@ -20,6 +20,7 @@ mod files;
 mod find;
 mod folder;
 mod foldercolor;
+mod frame;
 mod folderpaint;
 mod grid;
 mod handoff;
@@ -1364,7 +1365,8 @@ fn main() {
     let tab_rows = Rc::new(VecModel::from(paths.iter().map(|p| tab_data(p)).collect::<Vec<_>>()));
     ui.set_tabs(ModelRc::from(tab_rows.clone()));
     ui.set_command_bar(settings.bool("command_bar", true));
-    ui.set_menubar_shown(settings.bool("show_menubar", false));
+    ui.set_menubar_shown(settings.bool("show_menu_bar", false));
+    frame::start(&ui, !settings.bool("windows_title_bar", false));
     ui.set_paste_ok(clipboard::has_files());
     ui.set_active_tab(current as i32);
     let start_mode = grid::Mode::from_name(&settings.string("view_mode"));
@@ -1743,6 +1745,7 @@ fn main() {
         instance::listen(arrived);
     }
     files::later(drives::watch);
+    files::later(frame::watch);
     crash::test_crash();
 
     request(start, Keep::default(), false, Undo::None, false);

@@ -13,12 +13,14 @@ use crate::{chrome, with, MainWindow, MenuItem, State};
 const MENUS: [(&str, &str); 7] = [("file", "File"), ("edit", "Edit"), ("view_menu", "View"), ("sort", "Sort"), ("header", "Columns"), ("go", "Go"), ("tools", "Tools")];
 
 /// Settings with no menu entry of their own: (key, name, default).
-pub const SETTINGS: [(&str, &str, bool); 13] = [
+pub const SETTINGS: [(&str, &str, bool); 15] = [
     ("confirm_delete", "Ask before deleting to the Recycle Bin", true),
     ("confirm_delete_permanent", "Ask before deleting permanently", true),
     ("use_teracopy", "Copy and move with TeraCopy (when it's installed)", true),
     ("teracopy_close", "TeraCopy closes when it's done", false),
     ("everything_sizes", "Folder sizes from Everything", true),
+    ("show_menu_bar", "Menu bar always shown (else Alt shows it)", false),
+    ("windows_title_bar", "Windows' own title bar", false),
     ("text_syntax_colors", "Colored code in text previews", true),
     ("preview_archives", "Previews list what's inside archives", true),
     ("sidebar_cloud", "Sidebar shows Cloud", true),
@@ -243,6 +245,11 @@ pub fn toggle_setting(key: &str) {
             "sidebar_network" => crate::sidebar::show_network(s, ui),
             "run_in_background" => crate::background_changed(s, on),
             "quick_access_sync" if on => crate::quickaccess::switched_on(),
+            "show_menu_bar" => {
+                ui.set_menubar_shown(on);
+                ui.set_menubar_peek(false);
+            }
+            "windows_title_bar" => crate::frame::apply(s, ui),
             _ => {}
         }
         let later = if matches!(key, "single_instance" | "check_updates" | "lite_gpu") { " (from the next start)" } else { "" };

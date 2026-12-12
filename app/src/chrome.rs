@@ -366,7 +366,7 @@ pub fn toggle_bar(menubar: bool) {
     with(|s, ui| {
         let (key, now) = if menubar {
             ui.set_menubar_shown(!ui.get_menubar_shown());
-            ("show_menubar", ui.get_menubar_shown())
+            ("show_menu_bar", ui.get_menubar_shown())
         } else {
             ui.set_command_bar(!ui.get_command_bar());
             ("command_bar", ui.get_command_bar())

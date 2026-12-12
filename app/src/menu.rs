@@ -315,7 +315,10 @@ pub fn closed() {
 
 /// A menu entry (or its shortcut key) was chosen.
 pub fn chosen(id: SharedString) {
-    with(|s, ui| probe(s, ui));
+    with(|s, ui| {
+        crate::frame::unpeek(ui);
+        probe(s, ui)
+    });
     match id.as_str() {
         "open" => {
             let row = with(|s, ui| {

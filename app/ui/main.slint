@@ -134,6 +134,50 @@ global Tip {
     in-out property <length> y;
 }
 
+// The window's own title bar (setting windows_title_bar off): Burrow draws the window buttons
+// and the tab row (or menu bar) at the top drags the window (frame.rs).
+export global Frame {
+    in-out property <bool> custom;
+    in-out property <bool> maximized;
+    in-out property <length> win-w;
+    out property <length> buttons-w: custom ? 3 * 46px : 0px;
+    callback start-move();
+    callback minimize();
+    callback toggle-max();
+    callback close();
+}
+
+// One of the window's buttons (minimize, maximize, close), as Windows draws them.
+component CaptionButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> danger;
+    callback clicked();
+    width: 46px;
+    height: 32px;
+    background: touch.has-hover ? (danger ? #c42b1c : Theme.hover) : transparent;
+    Text {
+        text: glyph;
+        font-family: "Segoe Fluent Icons, Segoe MDL2 Assets";
+        font-size: 10px;
+        color: touch.has-hover && danger ? white : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Empty space at the window's top: dragging it moves the window (with Windows' snapping).
+component MoveArea inherits TouchArea {
+    property <bool> moving;
+    pointer-event(e) => { if e.kind == PointerEventKind.down { moving = false; } }
+    moved => {
+        if Frame.custom && self.pressed && !moving && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+            moving = true;
+            Frame.start-move();
+        }
+    }
+}
+
 export global Theme {
     // the color theme's light and dark sets (set from the "palette" setting, themes.rs);
     // OLED is dark whatever Windows or the Theme setting says
@@ -888,9 +932,11 @@ component TabStrip inherits Rectangle {
     callback menu(int, length, length);
     height: 38px;
     background: Theme.window;
+    // at the window's top right (no Windows title bar): the window buttons are over its end
+    property <length> gap: Frame.custom && self.absolute-position.y < 2px && self.absolute-position.x + self.width > Frame.win-w - 2px ? Frame.buttons-w : 0px;
     // tabs share the width, between these sizes
-    property <length> tab-w: min(220px, max(48px, (self.width - 16px - 34px) / max(1, tabs.length) - 2px));
-    TouchArea {
+    property <length> tab-w: min(220px, max(48px, (self.width - 16px - 34px - gap) / max(1, tabs.length) - 2px));
+    MoveArea {
         double-clicked => { root.new-tab(); }
     }
     HorizontalLayout {
@@ -1420,6 +1466,12 @@ export component MainWindow inherits Window {
     // the bars: the command bar (Toolbar), the menu bar, the sidebar
     in property <bool> command-bar: true;
     in property <bool> menubar-shown;
+    in-out property <bool> menubar-peek;    // Alt (or F10) shows it until Alt, Esc or a click
+    no-frame: Frame.custom;
+    init => { Frame.win-w = self.width; }
+    changed width => { Frame.win-w = self.width; root.resized(); }
+    changed height => { root.resized(); }
+    callback resized();
     in property <bool> sidebar-shown: true;
     // the sidebar's folded sections (a click on a heading), and nothing to list in one
     in property <bool> fold-bookmarks;
@@ -1866,9 +1918,10 @@ export component MainWindow inherits Window {
 
     VerticalLayout {
     // ----- the menu bar (View ▸ Menu bar)
-    if root.menubar-shown: Rectangle {
+    if root.menubar-shown || root.menubar-peek: Rectangle {
         height: 30px;
         background: Theme.window;
+        MoveArea { }
         HorizontalLayout {
             padding-left: 6px;
             alignment: start;
@@ -2281,6 +2334,7 @@ export component MainWindow inherits Window {
                             if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
                             if root.big-shown && (e.text == Key.Escape || e.text == " ") { root.big-toggle(); return accept; }
                             if e.text == " " && !e.modifiers.control && !e.modifiers.alt && root.filter == "" { root.big-toggle(); return accept; }
+                            if e.text == Key.Escape && root.menubar-peek { root.menubar-peek = false; return accept; }
                             if e.text == Key.Escape { if root.filter != "" || root.find-open { root.clear-filter(); } else { root.cancel-cut(); } return accept; }
                             if e.text == Key.Backspace { if root.filter != "" { root.filter-back(); } else { root.up(); } return accept; }
                             if e.text == Key.F5 { root.refresh(); return accept; }
@@ -2493,6 +2547,7 @@ export component MainWindow inherits Window {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     keys.focus();
                                     root.drag-started = false;
+                                    root.menubar-peek = false;
                                     root.press-row = item-at(self.mouse-x, self.mouse-y);
                                     root.press-on-name = root.press-row >= 0 && (root.tiled || self.mouse-x <= name-end(root.press-row));
                                     root.press-ctrl = e.modifiers.control;
@@ -2804,6 +2859,16 @@ export component MainWindow inherits Window {
         }
     }
 
+    }
+    // ----- the window's buttons (no Windows title bar)
+    if Frame.custom: HorizontalLayout {
+        x: root.width - Frame.buttons-w;
+        y: 0;
+        width: Frame.buttons-w;
+        height: 32px;
+        CaptionButton { glyph: "\u{E921}"; clicked => { Frame.minimize(); } }
+        CaptionButton { glyph: Frame.maximized ? "\u{E923}" : "\u{E922}"; clicked => { Frame.toggle-max(); } }
+        CaptionButton { glyph: "\u{E8BB}"; danger: true; clicked => { Frame.close(); } }
     }
 
     // ----- Space: the current file, big (the list keeps the keys: arrows move, Space/Esc close)
