@@ -445,7 +445,7 @@ fn read_other(s: &mut State, path: String) {
     let generation = o.generation;
     std::thread::spawn(move || {
         shell::init_com();
-        let result = crate::load(&path, hidden, how);
+        let result = crate::load(&path, hidden, how, &mut Default::default());
         let _ = slint::invoke_from_event_loop(move || other_read(generation, path, result));
     });
 }

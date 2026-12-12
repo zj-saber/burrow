@@ -41,6 +41,7 @@ mod setpanel;
 mod settings;
 mod shell;
 mod sidebar;
+mod slowlog;
 mod themes;
 mod thumbs;
 mod tray;
@@ -53,7 +54,7 @@ mod winprev;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use burrow_core::listing::{self, ListError};
 use folder::{Column, Entry, History};
@@ -223,7 +224,7 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
 
 /// Reads a folder (on a background thread). Type names, icons and name widths are worked out
 /// here too, so the window thread only copies what it's given.
-fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
+fn load(path: &str, show_hidden: bool, how: folder::Sort, steps: &mut slowlog::Steps) -> Loaded {
     if path == home::HOME {
         return Loaded::Home(home::read());
     }
@@ -245,8 +246,19 @@ fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
         }
         let _ = slint::invoke_from_event_loop(drives::reread); // the sidebar shows it connected
     }
-    match listing::list_dir(path, show_hidden) {
-        Ok(items) => folder_of(items, shell::disk_space(path), how),
+    let t = Instant::now();
+    let listed = listing::list_dir(path, show_hidden);
+    steps.list = t.elapsed();
+    match listed {
+        Ok(items) => {
+            let t = Instant::now();
+            let space = shell::disk_space(path);
+            steps.space = t.elapsed();
+            let t = Instant::now();
+            let folder = folder_of(items, space, how);
+            steps.prepare = t.elapsed();
+            folder
+        }
         Err(e) => {
             let p = std::path::Path::new(path);
             if p.is_file() {
@@ -288,6 +300,7 @@ fn prepare(entries: &mut [Entry]) {
 /// Asks for a folder; the answer arrives in `loaded`.
 fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
     let path = if home::is_home(&path) { home::HOME.to_string() } else { path };
+    slowlog::doing(&format!("after opening {path}"));
     let (generation, hidden, how) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;
@@ -311,17 +324,34 @@ fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
         how.folders_first |= s.grid.mode == grid::Mode::Columns;
         (generation, s.show_hidden, how)
     });
+    let asked = Instant::now();
     std::thread::spawn(move || {
+        let mut steps = slowlog::Steps { start: asked.elapsed(), ..Default::default() };
         shell::init_com();
-        let result = load(&path, hidden, how);
-        let _ = slint::invoke_from_event_loop(move || loaded(generation, result));
+        let result = load(&path, hidden, how, &mut steps);
+        if let Loaded::Folder(entries, _) = &result {
+            steps.items = entries.len();
+        }
+        let sent = Instant::now();
+        let _ = slint::invoke_from_event_loop(move || {
+            steps.queued = sent.elapsed();
+            let t = Instant::now();
+            let path = loaded(generation, result);
+            steps.show = t.elapsed();
+            // a slow open is written down, step by step (a sleeping drive or Burrow itself)
+            if let Some(path) = path.filter(|_| steps.total() >= *slowlog::SLOW_OPEN) {
+                slowlog::write(&steps.line(&path));
+            }
+        });
     });
 }
 
-fn loaded(generation: u64, result: Loaded) {
+/// Takes a folder's answer; gives back the folder it showed (for the slow log).
+fn loaded(generation: u64, result: Loaded) -> Option<String> {
     // what to do next, decided inside `with` and done outside it
     enum Next {
         Nothing,
+        Shown(String),
         Request(String),
         Open(String),
         Select(String, String),
@@ -414,7 +444,7 @@ fn loaded(generation: u64, result: Loaded) {
                     find::filter_changed(s);
                 }
                 probe(s, ui);
-                Next::Nothing
+                Next::Shown(p.path)
             }
             Loaded::File if !p.refresh => {
                 if !ui.get_address_focused() {
@@ -454,10 +484,12 @@ fn loaded(generation: u64, result: Loaded) {
     });
     match next {
         Next::Nothing => {}
+        Next::Shown(path) => return Some(path),
         Next::Request(path) => request(path, Keep::default(), false, Undo::None, true),
         Next::Open(path) => open_file(&path),
         Next::Select(dir, name) => request(dir, Keep::one(&name), true, Undo::None, false),
     }
+    None
 }
 
 /// Watches the open folder (and stops watching the one before).
@@ -1693,6 +1725,7 @@ fn main() {
     }
     files::later(drives::watch);
     crash::test_crash();
+    slowlog::watch_freezes();
 
     request(start, Keep::default(), false, Undo::None, false);
     ui.window().on_close_requested(|| {
