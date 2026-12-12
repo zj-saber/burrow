@@ -1126,13 +1126,13 @@ component PreviewCard inherits VerticalLayout {
     spacing: 8px;
     alignment: start;
     if root.text != "" && !root.has-picture: Rectangle {
-        height: 340px;
+        height: min(340px, ptext.preferred-height + 14px);   // as tall as the text, up to 340 px
         background: Theme.base;
         border-radius: 6px;
         border-width: 1px;
         border-color: Theme.border;
         clip: true;
-        Text {
+        ptext := Text {
             x: 8px;
             y: 6px;
             width: parent.width - 16px;
