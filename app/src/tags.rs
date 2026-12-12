@@ -112,7 +112,7 @@ impl Store {
                 self.paths.remove(&k);
             } else {
                 self.items.insert(k.clone(), cur);
-                self.paths.insert(k, crate::folder::normalize(p));
+                self.paths.entry(k).or_insert_with(|| crate::folder::normalize(p)); // spelled as first tagged
             }
         }
     }

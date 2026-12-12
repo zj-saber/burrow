@@ -39,6 +39,9 @@ pub fn true_case(path: &str) -> String {
         let n = data.cFileName.iter().position(|&c| c == 0).unwrap_or(data.cFileName.len());
         Some(String::from_utf16_lossy(&data.cFileName[..n]))
     };
+    if path.starts_with("::") {
+        return path.to_string(); // Home, a tag's list: places, not paths
+    }
     let (mut cur, rest) = if let Some(r) = path.strip_prefix(r"\\") {
         let mut it = r.splitn(3, '\\');
         let (server, share) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
