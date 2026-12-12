@@ -315,7 +315,10 @@ pub fn closed() {
 
 /// A menu entry (or its shortcut key) was chosen.
 pub fn chosen(id: SharedString) {
-    with(|s, ui| probe(s, ui));
+    with(|s, ui| {
+        crate::frame::unpeek(ui);
+        probe(s, ui)
+    });
     match id.as_str() {
         "open" => {
             let row = with(|s, ui| {
@@ -425,6 +428,13 @@ pub fn chosen(id: SharedString) {
             }
         }
         "hidden" => toggle_hidden(),
+        "flat" => {
+            let to = with(|s, _| match crate::flat::of_place(&s.folder) {
+                Some(root) => root.to_string(),
+                None => crate::flat::place(&s.folder),
+            });
+            request(to, Keep::default(), true, Undo::None, false);
+        }
         "view_list" => crate::grid::set_mode(crate::grid::Mode::List),
         "view_thumbs" => crate::grid::set_mode(crate::grid::Mode::Thumbs),
         "view_river" => crate::grid::set_mode(crate::grid::Mode::River),

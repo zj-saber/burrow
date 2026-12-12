@@ -259,6 +259,8 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             v.extend([
                 sep(),
                 check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
+                on(check(item("flat", "All files in subfolders (flat view)", ""), crate::flat::of_place(&s.folder).is_some()),
+                crate::flat::of_place(&s.folder).is_some() || (!crate::home::is_virtual(&s.folder) && !s.folder.is_empty() && !folder::is_server(&s.folder))),
                 check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()),
                 check(item("preview_pane", "Preview pane", "Alt+P"), ui.get_pane_shown()),
             ]);
@@ -308,6 +310,8 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             ],
             vec![
             check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
+            on(check(item("flat", "All files in subfolders (flat view)", ""), crate::flat::of_place(&s.folder).is_some()),
+                crate::flat::of_place(&s.folder).is_some() || (!crate::home::is_virtual(&s.folder) && !s.folder.is_empty() && !folder::is_server(&s.folder))),
             sep(),
             item("refresh", "Refresh", "F5"),
             sep(),
@@ -366,7 +370,7 @@ pub fn toggle_bar(menubar: bool) {
     with(|s, ui| {
         let (key, now) = if menubar {
             ui.set_menubar_shown(!ui.get_menubar_shown());
-            ("show_menubar", ui.get_menubar_shown())
+            ("show_menu_bar", ui.get_menubar_shown())
         } else {
             ui.set_command_bar(!ui.get_command_bar());
             ("command_bar", ui.get_command_bar())

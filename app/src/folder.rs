@@ -230,6 +230,9 @@ pub fn display_name(path: &str) -> String {
     if let Some(name) = path.strip_prefix("::tag:").and_then(crate::tags::name) {
         return format!("Tag: {name}");
     }
+    if let Some(root) = crate::flat::of_place(path) {
+        return format!("All files in {}", display_name(root));
+    }
     let t = path.trim_end_matches('\\');
     match t.rfind('\\') {
         Some(i) if i + 1 < t.len() => t[i + 1..].to_string(),
