@@ -81,12 +81,27 @@ pub fn watch() {
     let done = with(|s, ui| {
         let Some(h) = crate::menu::hwnd(ui) else { return false };
         unsafe { SetWindowSubclass(h, Some(on_message), 0xF4A3, 0) };
+        set_icon(h);
         shade(h, custom(s));
         sync_max(ui);
         true
     });
     if !done {
         slint::Timer::single_shot(std::time::Duration::from_millis(200), watch);
+    }
+}
+
+/// The exe's own icon (resource 1) on the window itself, big and small, so the taskbar and Alt+Tab
+/// show it even where Windows has cached an older icon for the exe's path.
+fn set_icon(h: HWND) {
+    unsafe {
+        let module = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+        for (kind, w, hgt) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
+            let icon = LoadImageW(module, 1 as _, IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(hgt), LR_DEFAULTCOLOR);
+            if !icon.is_null() {
+                SendMessageW(h, WM_SETICON, kind as WPARAM, icon as LPARAM);
+            }
+        }
     }
 }
 
