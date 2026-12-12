@@ -834,8 +834,11 @@ try:
         p = wait_probe(lambda p: p["folder"] == "::tag:red" and p["names"] == "beta", 6)
         check("a tag's place lists everything with that tag", p.get("folder") == "::tag:red" and p.get("names") == "beta", f"{p.get('folder')}: {p.get('names')}")
         check("...titled with the tag", wait_title(hwnd, "Tag: Red — Burrow"), repr(title(hwnd)))
-        go(hwnd, sandbox)
-        p = wait_probe(lambda p: p["folder"] == sandbox)
+        for _ in range(3):                                             # (the Enter can go missing: again)
+            go(hwnd, sandbox)
+            p = wait_probe(lambda p: p["folder"] == sandbox and "beta" in p["names"].split("|"), 4)
+            if p.get("folder") == sandbox:
+                break
         sub_line = sub_menu("tags", [0x26, 0x0D])                      # Up (wraps to Remove all tags), Enter
         check("...the menu ticks the tags it has", sub_line.startswith("tag_red*,"), sub_line)
         p = wait_probe(lambda p: p.get("tagged") == "" and p["folder"] == sandbox and "beta" in p["names"].split("|"), 6)
