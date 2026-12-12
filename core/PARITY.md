@@ -35,7 +35,7 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 | Menu bar, ☰, command bar, shortcuts | ✅ | |
 | Command palette | ✅ | **new** |
 | Preview pane: pictures, details | ✅ | |
-| Preview of text files (pane, Columns, Space) | ✅ | plain; syntax colors after 9 |
+| Preview of text files (pane, Columns, Space) | ✅ | 1.0.8: syntax colors for code and config files (highlight.rs, setting text_syntax_colors) |
 | Space: big look (Quick Look) | ✅ | pictures and text |
 | Settings that matter day to day | ✅ | in the palette: theme, dates, new tabs, confirmations, TeraCopy, sidebar sections. TeraCopy's path stays in settings.json (set by the Python app). |
 | Updates from GitHub | ✅ | nightlies, and stable releases (build.ps1 stable) |
@@ -66,7 +66,7 @@ the stable release) needs every **Before 9** line done; **After 9** lines are th
 |---|---|---|
 | Syntax colors in text previews | ❌ | |
 | EPUB, RAW previews | ❌ | each loaded only when used |
-| Archive contents in the preview | ❌ | |
+| Archive contents in the preview | ✅ | 1.0.8: peekarchive.rs; zip read directly, others through 7-Zip/NanaZip or tar.exe (setting preview_archives) |
 | View presets, Save view | ❌ | per-folder layout covers most of it |
 | Folderize (folders for loose files) | ❌ | its own window, loaded when opened |
 | Folder colors (Explorer's) | ✅ | 1.0.1: right-click ▸ Folder color, the same ten colors and icon files; shown in the list |

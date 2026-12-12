@@ -182,6 +182,7 @@ pub fn fill(s: &mut State, ui: &MainWindow) {
     }
     ui.set_big_text(SharedString::new());
     ui.set_big_prose(false);
+    ui.set_big_colored(false);
     s.look.zoomed = false;
     no_previewer(s, ui);
     if let Some(clsid) = if e.is_dir { None } else { crate::winprev::shower_for(&e.ext) } {
@@ -207,7 +208,8 @@ pub fn fill(s: &mut State, ui: &MainWindow) {
         return;
     }
     let ext = e.ext.clone();
-    s.look.timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(120), move || sharp(path.clone(), ext.clone(), token));
+    let wants = crate::peek::wants(s);
+    s.look.timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(120), move || sharp(path.clone(), ext.clone(), token, wants));
 }
 
 fn no_previewer(s: &mut State, ui: &MainWindow) {
@@ -295,7 +297,7 @@ pub fn zoomed() {
     })
 }
 
-fn sharp(path: String, ext: String, token: u64) {
+fn sharp(path: String, ext: String, token: u64, wants: crate::peek::Wants) {
     std::thread::spawn(move || {
         shell::init_com();
         // an Office file: its text (shown if Windows has no previewer for it, or it fails)
@@ -303,8 +305,8 @@ fn sharp(path: String, ext: String, token: u64) {
         let pic = if office.is_none() { thumbs::big(&path, BIG_PX) } else { None };
         // no picture: maybe text
         let text = match office {
-            Some(t) => Some(t),
-            None if pic.is_none() => crate::peektext::read(&path).map(|t| (t, false)),
+            Some((t, prose)) => Some((crate::peek::Peek::plain(t), prose)),
+            None if pic.is_none() => crate::peek::read(&path, wants).map(|t| (t, false)),
             None => None,
         };
         if pic.is_none() && text.is_none() {
@@ -316,8 +318,13 @@ fn sharp(path: String, ext: String, token: u64) {
                     if let Some(pic) = pic {
                         ui.set_big_picture(pic.image());
                         ui.set_big_has_picture(true);
-                    } else if let Some((text, prose)) = text {
-                        ui.set_big_text(text.into());
+                    } else if let Some((peek, prose)) = text {
+                        if let Some((l, d)) = crate::peek::styled(&peek) {
+                            ui.set_big_code_l(l);
+                            ui.set_big_code_d(d);
+                            ui.set_big_colored(true);
+                        }
+                        ui.set_big_text(peek.text.into());
                         ui.set_big_prose(prose);
                     }
                     crate::probe(s, ui);
@@ -332,7 +339,7 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let px = if ui.get_big_shown() && ui.get_big_has_picture() { ui.get_big_picture().size().width } else { 0 };
     let first = |t: SharedString| t.lines().next().unwrap_or_default().to_string();
     format!(
-        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\nbig_previewer={}\npreview_playable={}\npreview_playing={}\npreview_time={}\npreview_paused={}\n",
+        "big={}\nbig_name={}\nbig_px={}\nbig_text={}\npreview_text={}\nbig_previewer={}\npreview_playable={}\npreview_playing={}\npreview_time={}\npreview_paused={}\nbig_colored={}\npreview_colored={}\n",
         ui.get_big_shown() as u8,
         if ui.get_big_shown() { ui.get_big_name() } else { SharedString::new() },
         px,
@@ -342,7 +349,9 @@ pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
         ui.get_preview_playable() as u8,
         if s.look.in_pane { s.look.previewer } else { 0 },
         ui.get_preview_time(),
-        ui.get_preview_paused() as u8
+        ui.get_preview_paused() as u8,
+        ui.get_big_colored() as u8,
+        ui.get_preview_colored() as u8
     )
 }
 
