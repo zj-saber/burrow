@@ -714,12 +714,16 @@ component SideItem inherits Rectangle {
         border-radius: 4px;
         background: eject-touch.has-hover ? Theme.select : transparent;
         opacity: touch.has-hover || eject-touch.has-hover || root.current ? 1 : 0.45;   // faint until hovered, as in the Python app
-        Text {
-            text: "⏏";
-            color: current ? Theme.seltext : Theme.text;
-            font-size: 13px * Theme.text-scale;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        // drawn (a triangle over a bar), as in the Python app: fonts lack the ⏏ sign
+        Path {
+            x: (parent.width - 10px) / 2;
+            y: (parent.height - 10px) / 2;
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            fill: current ? Theme.seltext : Theme.text;
+            commands: "M 0 6 L 5 0 L 10 6 Z M 0 8 L 10 8 L 10 10 L 0 10 Z";
         }
         eject-touch := TouchArea {
             clicked => { root.eject(); }
@@ -2362,7 +2366,7 @@ export component MainWindow inherits Window {
             // either side can be the live one)
             list-box := Rectangle {
                 vertical-stretch: 1;
-                property <bool> docked: root.pane-shown && !in-columns && root.preview-shown && root.preview-layout != 1;
+                property <bool> docked: root.pane-shown && !in-columns && root.preview-layout != 1;   // room kept even with nothing selected: the list doesn't jump
             split-area := Rectangle {
                 x: 0;
                 y: 0;
@@ -2975,13 +2979,13 @@ export component MainWindow inherits Window {
     // ----- preview pane (Alt+P), in every view but Columns (which has its own): a card over the
     // list's top right, a column on the right or a strip under the list, each only as tall as
     // what it shows; three small buttons switch between them
-    if root.pane-shown && !in-columns && root.preview-shown && root.preview-layout != 0: pv := Rectangle {
+    if root.pane-shown && !in-columns && (root.preview-shown || root.preview-layout == 2) && root.preview-layout != 0: pv := Rectangle {
         property <bool> floating: root.preview-layout == 1;
         property <length> w: floating ? 270px : 270px;
         x: floating ? navrow.absolute-position.x + navrow.width - w - 14px : list-box.absolute-position.x + list-box.width - w;
         y: floating ? navrow.absolute-position.y + navrow.height + 8px : list-box.absolute-position.y;
         width: w;
-        height: min(pcard.preferred-height + 26px, (floating ? root.height - self.y - 40px : list-box.height));
+        height: floating ? min(pcard.preferred-height + 26px, root.height - self.y - 40px) : list-box.height;
         background: Theme.window;
         border-radius: floating ? 10px : 0;
         border-width: 1px;
@@ -3001,6 +3005,7 @@ export component MainWindow inherits Window {
         }
         pcard := PreviewCard {
             y: 22px;
+            visible: root.preview-shown;
             width: parent.width;
             height: self.preferred-height;
             name: root.preview-name;
@@ -3019,7 +3024,7 @@ export component MainWindow inherits Window {
             open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
         }
     }
-    if root.pane-shown && !in-columns && root.preview-shown && root.preview-layout == 0: Rectangle {
+    if root.pane-shown && !in-columns && root.preview-layout == 0: Rectangle {
         x: list-box.absolute-position.x;
         y: list-box.absolute-position.y + list-box.height - 165px;
         width: list-box.width;
@@ -3028,6 +3033,7 @@ export component MainWindow inherits Window {
         Rectangle { y: 0; height: 1px; background: Theme.border; }
         PreviewStrip {
             y: 1px;
+            visible: root.preview-shown;
             width: parent.width - 100px;
             height: parent.height - 1px;
             name: root.preview-name;

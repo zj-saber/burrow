@@ -200,7 +200,8 @@ pub fn fit(s: &mut State) {
         shell::name_widths(texts.iter().map(String::as_str)).into_iter().fold(0.0, f32::max)
     };
     let mut fitted = HashMap::new();
-    for c in s.layout.columns.iter().copied().filter(|&c| c != Column::Name) {
+    let kept = kept(s);
+    for c in s.layout.columns.iter().copied().filter(|&c| c != Column::Name && !kept.contains(&(c as u64))) {
         let w = match c {
             Column::Size => widest(vec!["999.9 MB".into(), "1023 KB".into(), "1,023 B".into()]),
             Column::Type => {
@@ -306,10 +307,19 @@ pub fn toggle_column(c: Column) {
     })
 }
 
+/// Columns you sized by hand while "Fit columns to content" is on: they keep your width
+/// (saved) until Fit is turned on again.
+fn kept(s: &State) -> Vec<u64> {
+    s.settings.value("fit_kept").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_u64()).collect()).unwrap_or_default()
+}
+
 pub fn toggle_fit() {
     with(|s, ui| {
         let on = !s.settings.bool("auto_fit_columns", false);
         if s.settings.set("auto_fit_columns", on) {
+            save_soon(s);
+        }
+        if on && s.settings.set("fit_kept", serde_json::Value::Array(vec![])) {
             save_soon(s);
         }
         fit(s);
@@ -324,10 +334,15 @@ pub fn resize(ci: i32, w: f32) {
     with(|s, ui| {
         let Some(&c) = shown(s).get(ci as usize) else { return };
         let w = w.clamp(24.0, 2000.0).round();
+        s.layout.widths[c as usize] = w as i64;
         if s.settings.bool("auto_fit_columns", false) {
-            s.fit.insert(c, w); // fitted widths aren't yours: yours are kept for when it's off
-        } else {
-            s.layout.widths[c as usize] = w as i64;
+            // sized by hand: Fit leaves this column alone from now on
+            s.fit.remove(&c);
+            let mut k = kept(s);
+            if !k.contains(&(c as u64)) {
+                k.push(c as u64);
+                s.settings.set("fit_kept", serde_json::Value::Array(k.into_iter().map(Into::into).collect()));
+            }
         }
         show_cols(s, ui);
     })
@@ -337,6 +352,7 @@ pub fn resize(ci: i32, w: f32) {
 pub fn resize_done() {
     with(|s, ui| {
         store(s);
+        save_soon(s); // fit_kept too
         probe(s, ui);
     })
 }

@@ -262,7 +262,7 @@ pub fn side_menu(path: SharedString, kind: SharedString, x: f32, y: f32) {
             items.extend([sep(), item("side_mark", "Add bookmark", "")]);
         }
         let drive = kind == "drive" || kind == "drive-eject";
-        if drive {
+        if drive && (kind == "drive-eject" || !crate::drives::is_system(&path)) {
             items.push(sep());
             if kind == "drive-eject" {
                 items.push(item("side_eject", "Eject", ""));
