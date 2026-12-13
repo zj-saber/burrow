@@ -60,6 +60,7 @@ mod tools;
 mod undo;
 mod update;
 mod watch;
+mod workspaces;
 mod winprev;
 
 use std::cell::RefCell;
@@ -861,7 +862,7 @@ fn probe(s: &State, ui: &MainWindow) {
         layout::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
-        sidebar::probe_lines(ui) + &shelf::probe_lines(),
+        sidebar::probe_lines(ui) + &shelf::probe_lines() + &workspaces::probe_lines(s),
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui) + &setpanel::probe_lines(ui),
@@ -941,6 +942,12 @@ fn toggle_hidden() {
 
 /// Ctrl+N, "Open in new window": another window on `paths` (none: where new tabs open), a
 /// little below and right of this one.
+/// Go ▸ a workspace: a window of its own, with the workspace's tabs and panes.
+fn open_workspace(name: &str) {
+    let arg = format!("{}{name}", workspaces::ARG);
+    new_window(vec![arg]);
+}
+
 fn new_window(paths: Vec<String>) {
     with(|s, ui| {
         let w = ui.window();
@@ -1400,12 +1407,14 @@ fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let extra = raw.iter().any(|a| a == instance::NEW_WINDOW_ARG);
     let at = raw.iter().find_map(|a| instance::parse_at(a));
+    // a window opened on a saved workspace (Go ▸ its name)
+    let workspace = raw.iter().find_map(|a| a.strip_prefix(workspaces::ARG)).and_then(workspaces::get);
     // started with Windows (ready in the background): no window until it's asked for
     let started_hidden = raw.iter().any(|a| a == integration::BACKGROUND_ARG);
     // Win+E (Windows integration) asks for a new tab at the usual place
     let args: Vec<String> = raw
         .into_iter()
-        .filter(|a| a != instance::NEW_WINDOW_ARG && a != integration::BACKGROUND_ARG && !a.starts_with(instance::AT_ARG))
+        .filter(|a| a != instance::NEW_WINDOW_ARG && a != integration::BACKGROUND_ARG && !a.starts_with(instance::AT_ARG) && !a.starts_with(workspaces::ARG))
         .map(|a| if a == integration::NEW_TAB_ARG { home_or_setting(&settings) } else { folder::normalize(&a) })
         .filter(|a| !a.is_empty())
         .collect();
@@ -1424,11 +1433,19 @@ fn main() {
     // the tabs to open: the folders given on the command line, else last time's tabs (only
     // the showing one is read now; the others when they're first shown)
     let restorable = |p: &str| !p.is_empty() && (!p.starts_with("::") || home::is_home(p));
-    let saved_panes = if args.is_empty() && !extra { panes::saved(settings.value("pane_layout"), restorable) } else { None };
-    let (paths, current) = if !args.is_empty() || extra {
-        (args, 0)
-    } else if let Some(sp) = &saved_panes {
+    let saved_panes = match &workspace {
+        Some(w) => panes::saved(Some(&w.layout), restorable),
+        None if args.is_empty() && !extra => panes::saved(settings.value("pane_layout"), restorable),
+        None => None,
+    };
+    let (paths, current) = if let Some(sp) = &saved_panes {
         sp.first.clone()
+    } else if let Some(w) = &workspace {
+        let keep: Vec<(usize, String)> = w.tabs.iter().cloned().enumerate().filter(|(_, p)| restorable(p)).collect();
+        let current = keep.iter().position(|(i, _)| *i >= w.cur).unwrap_or(keep.len().saturating_sub(1));
+        (keep.into_iter().map(|(_, p)| p).collect(), current)
+    } else if !args.is_empty() || extra {
+        (args, 0)
     } else {
         let saved = settings.strings("session_tabs");
         let cur = settings.int("session_current", 0).max(0) as usize;

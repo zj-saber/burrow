@@ -641,6 +641,22 @@ pub fn chosen(id: SharedString) {
         "tool_rename" | "tool_dupes" | "tool_compare" | "tool_checksums" | "checksums" => crate::tools::chosen(id.as_str()),
         "settings" => crate::setpanel::toggle(),
         opt if opt.starts_with("setopt:") => crate::setpanel::pick_choice(opt),
+        "ws_save" => with(|s, ui| {
+            let text = match crate::workspaces::save(s) {
+                Some(name) => format!("Saved workspace \u{201c}{name}\u{201d} (Go menu)"),
+                None => "Couldn't save the workspace".into(),
+            };
+            crate::message(s, ui, text);
+            probe(s, ui);
+        }),
+        ws if ws.starts_with("ws_forget:") => with(|s, ui| {
+            let name = &ws["ws_forget:".len()..];
+            if crate::workspaces::forget(name) {
+                crate::message(s, ui, format!("Forgot workspace \u{201c}{name}\u{201d}"));
+            }
+            probe(s, ui);
+        }),
+        ws if ws.starts_with("ws_open:") => crate::open_workspace(&ws["ws_open:".len()..]),
         "bookmark" => with(|s, ui| {
             crate::sidebar::toggle(s, ui);
             probe(s, ui);

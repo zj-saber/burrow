@@ -349,7 +349,10 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             sep(),
             on(item("next_tab", "Next tab", "Ctrl+Tab"), s.tabs.len() > 1),
             on(item("prev_tab", "Previous tab", "Ctrl+Shift+Tab"), s.tabs.len() > 1),
-        ],
+        ]
+        .into_iter()
+        .chain(crate::workspaces::menu_items(s))
+        .collect(),
         "tools" => vec![
             item("terminal", "Open terminal here", ""),
             item("explorer", "Show in Explorer", ""),
