@@ -26,6 +26,7 @@ export struct RowData {
     length: string,         // media columns (media.rs)
     dims: string,
     bitrate: string,
+    git: string,            // the Git column (gitstatus.rs)
     icon: image,
     is-dir: bool,
     dim: bool,              // hidden
@@ -2728,7 +2729,7 @@ export component MainWindow inherits Window {
                                             icons: c.icons;
                                             text: c.key == 1 ? r.size : c.key == 2 ? r.kind : c.key == 3 ? r.modified : c.key == 4 ? r.created
                                                 : c.key == 5 ? r.accessed : c.key == 6 ? r.ext : c.key == 7 ? r.attrs : c.key == 8 ? r.status
-                                                : c.key == 9 ? r.length : c.key == 10 ? r.dims : r.bitrate;
+                                                : c.key == 9 ? r.length : c.key == 10 ? r.dims : c.key == 11 ? r.bitrate : r.git;
                                         }
                                         // columns view: a small size at the row's end
                                         if in-columns && r.size != "": Text {

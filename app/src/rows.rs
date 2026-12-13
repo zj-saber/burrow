@@ -28,6 +28,7 @@ pub const ACCESSED: u8 = 4;
 pub const ATTRS: u8 = 8;
 pub const STATUS: u8 = 16;
 pub const MEDIA: u8 = 32;
+pub const GIT: u8 = 64;
 
 #[derive(Default)]
 pub struct Rows {
@@ -77,6 +78,13 @@ impl Rows {
         }
     }
 
+    /// Every row drawn again (the Git states came).
+    pub fn redraw_all(&self) {
+        for i in 0..self.rows.borrow().len() {
+            self.notify.row_changed(i);
+        }
+    }
+
     pub fn set_size(&self, i: usize, size: SharedString) {
         if let Some(r) = self.rows.borrow_mut().get_mut(i) {
             r.size = size;
@@ -119,6 +127,9 @@ impl Model for Rows {
                 r.dims = md.dims.into();
                 r.bitrate = md.bitrate.into();
             }
+        }
+        if w & GIT != 0 {
+            r.git = crate::gitstatus::mark(&r.name).into();
         }
         Some(r)
     }
