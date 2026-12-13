@@ -5,8 +5,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::mpsc::{Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex};
 
 use windows_sys::core::GUID;
 
@@ -41,26 +40,62 @@ pub fn get(path: &str, ask: bool) -> Option<Media> {
     None
 }
 
-/// The reading thread: paths in, each read once; the window hears of each one read.
+/// The newest asks are read first: rows are asked for as they're drawn, so after a fast scroll
+/// the rows now on screen go before the ones scrolled past. Only the last `KEEP` asks are kept;
+/// older ones are dropped (and asked again if their row is drawn again), so the disk goes quiet
+/// soon after scrolling stops.
+const KEEP: usize = 256;
+
+struct Queue {
+    asked: std::collections::HashSet<String>,
+    waiting: std::collections::VecDeque<String>,
+}
+
+static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
+static WAKE: Condvar = Condvar::new();
+
 fn request(key: String) {
-    static ASKED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
-    if !ASKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key.clone()) {
+    let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let first = q.is_none();
+    let q = q.get_or_insert_with(|| Queue { asked: Default::default(), waiting: Default::default() });
+    if !q.asked.insert(key.clone()) {
+        // still waiting (scrolled back to it): move it to the front of the line
+        if let Some(i) = q.waiting.iter().position(|p| *p == key)
+            && let Some(p) = q.waiting.remove(i)
+        {
+            q.waiting.push_back(p);
+            WAKE.notify_one();
+        }
         return;
     }
-    static SEND: OnceLock<Mutex<Sender<String>>> = OnceLock::new();
-    let send = SEND.get_or_init(|| {
-        let (tx, rx) = channel::<String>();
-        std::thread::spawn(move || {
-            crate::shell::init_com();
-            for path in rx {
-                let m = read(&path);
-                CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.clone(), m);
-                let _ = slint::invoke_from_event_loop(move || crate::with(|s, _| s.rows.media_arrived(&path)));
+    q.waiting.push_back(key);
+    if q.waiting.len() > KEEP
+        && let Some(old) = q.waiting.pop_front()
+    {
+        q.asked.remove(&old);
+    }
+    if first {
+        std::thread::spawn(reader);
+    }
+    WAKE.notify_one();
+}
+
+fn reader() {
+    crate::shell::init_com();
+    loop {
+        let path = {
+            let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(p) = q.as_mut().and_then(|q| q.waiting.pop_back()) {
+                    break p;
+                }
+                q = WAKE.wait(q).unwrap_or_else(|e| e.into_inner());
             }
-        });
-        Mutex::new(tx)
-    });
-    let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(key);
+        };
+        let m = read(&path);
+        CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.clone(), m);
+        let _ = slint::invoke_from_event_loop(move || crate::with(|s, _| s.rows.media_arrived(&path)));
+    }
 }
 
 // ----- Windows' property system
