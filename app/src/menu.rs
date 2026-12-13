@@ -239,6 +239,64 @@ pub fn tab_menu(other: bool, i: i32, x: f32, y: f32) {
     }
 }
 
+/// A sidebar entry right-clicked (as in the Python app): open it, bookmark it, eject a drive.
+pub fn side_menu(path: SharedString, kind: SharedString, x: f32, y: f32) {
+    let shown = with(|s, ui| {
+        if ui.get_dialog_shown() || path.is_empty() {
+            return false;
+        }
+        let (path, kind) = (path.to_string(), kind.to_string());
+        let mut items = vec![item("side_open", "Open", ""), item("side_tab", "Open in new tab", "")];
+        if !crate::home::is_virtual(&path) {
+            items.push(item("side_window", "Open in new window", ""));
+        }
+        if let Some(i) = crate::sidebar::bookmark_index(s, &path).filter(|_| kind == "bookmark") {
+            let n = crate::sidebar::bookmarks(s).len();
+            items.extend([
+                sep(),
+                MenuItem { enabled: i > 0, ..item("side_up", "Move up", "") },
+                MenuItem { enabled: i + 1 < n, ..item("side_down", "Move down", "") },
+                item("side_unmark", "Remove bookmark", ""),
+            ]);
+        } else if !crate::home::is_virtual(&path) && !crate::sidebar::is_bookmarked_path(s, &path) {
+            items.extend([sep(), item("side_mark", "Add bookmark", "")]);
+        }
+        if kind == "drive-eject" {
+            items.extend([sep(), item("side_eject", "Eject", "")]);
+        }
+        s.side_target = (path, kind);
+        show_menu(s, ui, items, x, y, false);
+        true
+    });
+    if shown {
+        later(|| with(|_, ui| ui.invoke_show_menu()));
+    }
+}
+
+fn side_chosen(id: &str) {
+    let (path, _) = with(|s, _| s.side_target.clone());
+    if path.is_empty() {
+        return;
+    }
+    match id {
+        "side_open" => with(|_, ui| ui.invoke_go(path.as_str().into())),
+        "side_tab" => new_tab(path, false),
+        "side_window" => crate::new_window(vec![path]),
+        "side_mark" | "side_unmark" => with(|s, ui| {
+            crate::sidebar::toggle_path(s, ui, &path);
+            probe(s, ui);
+        }),
+        "side_up" | "side_down" => {
+            if let Some(i) = with(|s, _| crate::sidebar::bookmark_index(s, &path)) {
+                let i = i as i32;
+                crate::sidebar::move_bookmark(i, if id == "side_up" { i - 1 } else { i + 2 });
+            }
+        }
+        "side_eject" => crate::drives::eject_clicked(path.into()),
+        _ => {}
+    }
+}
+
 /// A command bar button, ☰, a menu bar title or the address bar's "…": its menu, under it.
 pub fn bar_menu(kind: SharedString, x: f32, y: f32) {
     let shown = with(|s, ui| {
@@ -342,6 +400,7 @@ pub fn chosen(id: SharedString) {
             }
         }
         "new_window" => crate::new_window(vec![]),
+        side if side.starts_with("side_") => side_chosen(side),
         "tab_window" => {
             let folder = with(|s, _| s.folder.clone());
             crate::new_window(if folder.is_empty() { vec![] } else { vec![folder] });

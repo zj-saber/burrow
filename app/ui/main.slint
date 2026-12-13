@@ -620,6 +620,7 @@ component SideItem inherits Rectangle {
     callback drag(length);
     callback drop(length);
     callback eject();
+    callback menu(length, length);          // right-click: window point
     height: 30px;
     border-radius: 6px;
     background: current ? Theme.select : touch.has-hover ? Theme.hover : transparent;
@@ -678,26 +679,6 @@ component SideItem inherits Rectangle {
             }
         }
     }
-    // Eject: on the drive's right, over its bar's end
-    if place.can-eject: Rectangle {
-        x: parent.width - 30px;
-        y: 3px;
-        width: 24px;
-        height: parent.height - 6px;
-        border-radius: 4px;
-        background: eject-touch.has-hover ? Theme.select : transparent;
-        visible: touch.has-hover || eject-touch.has-hover || root.current;
-        Text {
-            text: "⏏";
-            color: current ? Theme.seltext : Theme.text;
-            font-size: 13px * Theme.text-scale;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        eject-touch := TouchArea {
-            clicked => { root.eject(); }
-        }
-    }
     if line != 0: Rectangle {
         x: 6px;
         y: line == 1 ? -1.5px : parent.height - 0.5px;
@@ -719,6 +700,29 @@ component SideItem inherits Rectangle {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.middle-clicked(); }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    // Eject: on the drive's right, over its bar's end
+    if place.can-eject: Rectangle {
+        x: parent.width - 30px;
+        y: 3px;
+        width: 24px;
+        height: parent.height - 6px;
+        border-radius: 4px;
+        background: eject-touch.has-hover ? Theme.select : transparent;
+        opacity: touch.has-hover || eject-touch.has-hover || root.current ? 1 : 0.45;   // faint until hovered, as in the Python app
+        Text {
+            text: "⏏";
+            color: current ? Theme.seltext : Theme.text;
+            font-size: 13px * Theme.text-scale;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        eject-touch := TouchArea {
+            clicked => { root.eject(); }
         }
     }
 }
@@ -1634,6 +1638,7 @@ export component MainWindow inherits Window {
     callback bookmark-move(int, int);       // a bookmark dragged from one place to another
     callback cancel-cut();                  // Esc after Ctrl+X
     callback eject-drive(string);           // the sidebar's Eject button
+    callback side-menu(string, string, length, length);   // a sidebar entry right-clicked: path, kind, window point
     in property <string> preview-text;      // a text file's first lines (pane, Columns)
     in property <string> big-text;          // ...and in Space
     // ...colored (code, an archive's listing: highlight.rs), for light and dark themes
@@ -1952,6 +1957,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(root.home-place.path); }
                         middle-clicked => { root.open-in-tab(root.home-place.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(root.home-place.path, "home", x, y); }
                     }
                     Rectangle { height: 8px; }
                     SectionTitle { text: "BOOKMARKS"; folded: root.fold-bookmarks; clicked => { root.fold-section("bookmarks"); } }
@@ -1973,6 +1979,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(b.path); }
                         middle-clicked => { root.open-in-tab(b.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(b.path, "bookmark", x, y); }
                     }
                     if bookmarks.length == 0 && !root.fold-bookmarks: HorizontalLayout {
                         height: 26px;
@@ -1987,6 +1994,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(p.path); }
                         middle-clicked => { root.open-in-tab(p.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(p.path, "place", x, y); }
                     }
                     if cloud.length > 0: Rectangle { height: 10px; }
                     if cloud.length > 0: SectionTitle { text: "CLOUD"; folded: root.fold-cloud; clicked => { root.fold-section("cloud"); } }
@@ -1996,6 +2004,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(c.path); }
                         middle-clicked => { root.open-in-tab(c.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(c.path, "place", x, y); }
                     }
                     if root.tags-on: Rectangle { height: 10px; }
                     if root.tags-on: SectionTitle { text: "TAGS"; folded: root.fold-tags; clicked => { root.fold-section("tags"); } }
@@ -2005,6 +2014,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(t.path); }
                         middle-clicked => { root.open-in-tab(t.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(t.path, "tag", x, y); }
                     }
                     if root.tags-on && !root.fold-tags && root.tags.length == 0: HorizontalLayout {
                         padding-left: 10px;
@@ -2025,6 +2035,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(d.path); }
                         middle-clicked => { root.open-in-tab(d.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(d.path, d.can-eject ? "drive-eject" : "drive", x, y); }
                     }
                     if network.length > 0: Rectangle { height: 10px; }
                     if network.length > 0: SectionTitle { text: "NETWORK"; folded: root.fold-network; clicked => { root.fold-section("network"); } }
@@ -2034,6 +2045,7 @@ export component MainWindow inherits Window {
                         clicked => { root.go(n.path); }
                         middle-clicked => { root.open-in-tab(n.path); }
                         mouse-nav(f) => { root.nav(f); }
+                        menu(x, y) => { root.side-menu(n.path, "network", x, y); }
                     }
                 }
             }

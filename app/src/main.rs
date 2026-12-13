@@ -209,6 +209,8 @@ struct State {
     split: panes::Split,
     pane: usize,
     other: Option<panes::Other>,
+    /// the sidebar entry whose menu is open: path, kind
+    side_target: (String, String),
     /// ready in the background (tray icon; closing hides the window): the first window only
     background: bool,
 }
@@ -1444,6 +1446,7 @@ fn main() {
             split: panes::Split::None,
             pane: 0,
             other: None,
+            side_target: Default::default(),
             background,
         })
     });
@@ -1674,6 +1677,7 @@ fn main() {
     ui.on_tab_menu(menu::tab_menu);
     ui.on_bookmark_move(sidebar::move_bookmark);
     ui.on_eject_drive(drives::eject_clicked);
+    ui.on_side_menu(menu::side_menu);
     ui.on_cancel_cut(files::cancel_cut);
     ui.on_big_toggle(look::toggle);
     ui.on_big_close(look::close);
