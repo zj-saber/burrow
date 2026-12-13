@@ -1075,7 +1075,7 @@ try:
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,tool_checksums,|,integrate_folders,integrate_win_e,|,settings,about,update"), p.get("menu"))
-        for _ in range(9):                                             # (Settings… comes before About)
+        for _ in range(10):                                             # (Settings… comes before About)
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
