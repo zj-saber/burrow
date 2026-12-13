@@ -123,7 +123,7 @@ pub fn paint(s: &State, ui: &MainWindow) {
 
 /// The sections a click on their heading folds (the Python app's keys, kept in the same
 /// setting, so both apps fold the same ones).
-pub const SECTIONS: &[&str] = &["bookmarks", "places", "cloud", "tags", "pc", "network"];
+pub const SECTIONS: &[&str] = &["bookmarks", "shelf", "places", "cloud", "tags", "pc", "network"];
 
 pub fn folded(s: &State) -> Vec<String> {
     s.settings.value("sidebar_collapsed").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default()
@@ -136,6 +136,7 @@ pub fn show_folded(s: &State, ui: &MainWindow) {
     ui.set_fold_places(on("places"));
     ui.set_fold_cloud(on("cloud"));
     ui.set_fold_tags(on("tags"));
+    ui.set_fold_shelf(on("shelf"));
     ui.set_fold_pc(on("pc"));
     ui.set_fold_network(on("network"));
 }
@@ -344,7 +345,7 @@ pub fn probe_lines(ui: &MainWindow) -> String {
         "drive_used={}\ndrive_eject={}\nfolded={}\n",
         ui.get_drives().iter().filter(|d| d.has_space).map(|d| format!("{}{:.3}", d.path, d.used)).collect::<Vec<_>>().join("|"),
         ui.get_drives().iter().filter(|d| d.can_eject).map(|d| d.path.to_string()).collect::<Vec<_>>().join("|"),
-        [("bookmarks", ui.get_fold_bookmarks()), ("places", ui.get_fold_places()), ("cloud", ui.get_fold_cloud()), ("tags", ui.get_fold_tags()), ("pc", ui.get_fold_pc()), ("network", ui.get_fold_network())]
+        [("bookmarks", ui.get_fold_bookmarks()), ("shelf", ui.get_fold_shelf()), ("places", ui.get_fold_places()), ("cloud", ui.get_fold_cloud()), ("tags", ui.get_fold_tags()), ("pc", ui.get_fold_pc()), ("network", ui.get_fold_network())]
             .into_iter()
             .filter(|(_, on)| *on)
             .map(|(k, _)| k)

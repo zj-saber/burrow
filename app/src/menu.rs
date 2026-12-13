@@ -82,6 +82,8 @@ fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
         v.push(sub("folder_color", "Folder color"));
     }
     v.push(sep());
+    let on_shelf = !sel.is_empty() && sel.iter().all(|(p, _)| crate::shelf::contains(p));
+    v.push(item("shelf_add", if on_shelf { "Remove from shelf" } else { "Add to shelf" }, ""));
     if sel.iter().any(|(_, d)| !d) {
         v.push(item("checksums", "Checksums…", ""));
     }
@@ -168,6 +170,10 @@ fn background_items(s: &State) -> Vec<MenuItem> {
     let mut v = vec![];
     for (id, text, keys) in [("paste", "Paste", "Ctrl+V"), ("paste_tc", "Paste with TeraCopy", "Ctrl+Shift+V"), ("paste_builtin", "Paste with built-in copier", "")] {
         v.push(MenuItem { enabled: can_paste, ..item(id, text, keys) });
+    }
+    let shelf = crate::shelf::items().len();
+    if shelf > 0 && !crate::home::is_virtual(&s.folder) {
+        v.extend([item("shelf_copy_here", &format!("Copy shelf here ({shelf})"), ""), item("shelf_move_here", &format!("Move shelf here ({shelf})"), "")]);
     }
     v.extend([sep(), item("new_folder", "New folder", "Ctrl+Shift+N"), item("new_file", "New text file", ""), sep()]);
     v.push(item("refresh", "Refresh", "F5"));
@@ -260,6 +266,24 @@ pub fn side_menu(path: SharedString, kind: SharedString, x: f32, y: f32) {
             return false;
         }
         let (path, kind) = (path.to_string(), kind.to_string());
+        if kind == "shelf" {
+            let n = crate::shelf::items().len();
+            let here = !s.folder.is_empty() && !crate::home::is_virtual(&s.folder);
+            let items = vec![
+                item("side_shelf_open", "Open", ""),
+                item("side_shelf_show", "Show in folder", ""),
+                sep(),
+                MenuItem { enabled: here, ..item("shelf_copy_here", &format!("Copy shelf here ({n})"), "") },
+                MenuItem { enabled: here, ..item("shelf_move_here", &format!("Move shelf here ({n})"), "") },
+                item("shelf_clip", "Copy shelf to clipboard", ""),
+                sep(),
+                item("side_shelf_remove", "Remove from shelf", ""),
+                item("shelf_clear", "Clear shelf", ""),
+            ];
+            s.side_target = (path, kind);
+            show_menu(s, ui, items, x, y, false);
+            return true;
+        }
         let mut items = vec![item("side_open", "Open", ""), item("side_tab", "Open in new tab", "")];
         if !crate::home::is_virtual(&path) {
             items.push(item("side_window", "Open in new window", ""));
@@ -300,6 +324,21 @@ fn side_chosen(id: &str) {
         return;
     }
     match id {
+        "side_shelf_open" => {
+            if std::path::Path::new(&path).is_dir() {
+                with(|_, ui| ui.invoke_go(path.as_str().into()));
+            } else {
+                crate::open_file(&path);
+            }
+        }
+        "side_shelf_show" => crate::shelf::clicked(path.as_str().into()),
+        "side_shelf_remove" => {
+            crate::shelf::remove(&path);
+            with(|s, ui| {
+                crate::shelf::show(s, ui);
+                probe(s, ui);
+            });
+        }
         "side_open" => with(|_, ui| ui.invoke_go(path.as_str().into())),
         "side_tab" => new_tab(path, false),
         "side_window" => crate::new_window(vec![path]),
@@ -423,6 +462,31 @@ pub fn chosen(id: SharedString) {
         }
         "new_window" => crate::new_window(vec![]),
         side if side.starts_with("side_") => side_chosen(side),
+        "shelf_add" => with(|s, ui| {
+            let paths: Vec<String> = selected(s).into_iter().map(|(p, _)| p).collect();
+            if paths.is_empty() {
+                return;
+            }
+            let added = crate::shelf::toggle(&paths);
+            crate::shelf::show(s, ui);
+            let n = crate::shelf::items().len();
+            let text = if added { format!("On the shelf: {}", crate::files::items(n)) } else { format!("Taken off the shelf ({} left)", n) };
+            crate::message(s, ui, text);
+            probe(s, ui);
+        }),
+        "shelf_copy_here" | "shelf_move_here" => crate::shelf::bring_here(id == "shelf_move_here"),
+        "shelf_clip" => with(|s, ui| {
+            let list = crate::shelf::items();
+            if clipboard::set_files(&list, false) {
+                crate::message(s, ui, format!("Copied {} to the clipboard", crate::files::items(list.len())));
+            }
+            probe(s, ui);
+        }),
+        "shelf_clear" => with(|s, ui| {
+            crate::shelf::clear();
+            crate::shelf::show(s, ui);
+            probe(s, ui);
+        }),
         "tab_window" => {
             let folder = with(|s, _| s.folder.clone());
             crate::new_window(if folder.is_empty() { vec![] } else { vec![folder] });

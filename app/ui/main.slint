@@ -1710,6 +1710,9 @@ export component MainWindow inherits Window {
     in property <bool> fold-places;
     in property <bool> fold-cloud;
     in property <bool> fold-tags;
+    in property <bool> fold-shelf;
+    in property <[PlaceData]> shelf;        // put aside to copy or move together (shelf.rs)
+    callback shelf-click(string);
     in property <bool> tags-on;             // the Tags section (Settings: sidebar_tags, show_tags)
     in property <[PlaceData]> tags;
     in property <bool> fold-pc;
@@ -2215,6 +2218,14 @@ export component MainWindow inherits Window {
                         height: 26px;
                         padding-left: 10px;
                         Text { text: "Ctrl+B bookmarks this folder"; color: Theme.dim; font-size: 12px * Theme.text-scale; vertical-alignment: center; }
+                    }
+                    if root.shelf.length > 0: Rectangle { height: 10px; }
+                    if root.shelf.length > 0: SectionTitle { text: "SHELF  ·  " + root.shelf.length; folded: root.fold-shelf; clicked => { root.fold-section("shelf"); } }
+                    for f in root.fold-shelf ? root.no-places : root.shelf: SideItem {
+                        place: f;
+                        clicked => { root.shelf-click(f.path); }
+                        mouse-nav(b) => { root.nav(b); }
+                        menu(x, y) => { root.side-menu(f.path, "shelf", x, y); }
                     }
                     Rectangle { height: 10px; }
                     SectionTitle { text: "PLACES"; folded: root.fold-places; clicked => { root.fold-section("places"); } }
