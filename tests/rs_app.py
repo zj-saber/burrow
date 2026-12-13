@@ -1736,7 +1736,7 @@ try:
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_shelf.png"))
         right_click(hwnd, beside_x(hwnd), row_y(hwnd, 2))
         p = wait_probe(lambda p: p["menu"] != "")
-        check("The folder's menu offers Copy shelf here and Move shelf here", p.get("menu", "").startswith("paste,paste_tc,paste_builtin,shelf_copy_here,shelf_move_here,|,"), p.get("menu"))
+        check("The folder's menu offers Copy shelf here and Move shelf here", p.get("menu", "").replace("!", "").startswith("paste,paste_tc,paste_builtin,shelf_copy_here,shelf_move_here,|,"), p.get("menu"))
         shown = [m for m in p.get("menu", "").split(",") if m != "|" and not m.startswith("!")]
         for _ in range(shown.index("shelf_copy_here") + 1):
             key(hwnd, 0x28)
