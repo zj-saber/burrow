@@ -104,6 +104,15 @@ export struct HomeCard {
     used: float,
 }
 
+export struct UsageTile {
+    x: float, y: float, w: float, h: float,   // in the map's area, px
+    label: string,
+    detail: string,    // "12 GB · 31%"
+    path: string,      // "" for the tile of the smaller items
+    is-dir: bool,
+    hue: int,
+}
+
 export struct TabData {
     title: string,
     path: string,
@@ -797,6 +806,88 @@ component HomeItem inherits Rectangle {
 
 // Home: your folders, then your drives with how much room each has (the list's place, when
 // the open "folder" is Home).
+// Disk usage (View ▸ Disk usage): a folder's items as tiles as big as the space they take. A
+// folder's tile opens its own map; a double-click opens the folder itself.
+component UsagePage inherits Rectangle {
+    in property <[UsageTile]> tiles;
+    in property <string> title;
+    callback drill(string);                 // a folder's map
+    callback open(string);                  // the folder itself (or the file, with its app)
+    callback leave();                       // back to the folder as a list
+    callback resized(float, float);
+    callback mouse-nav(bool);
+    background: Theme.base;
+    property <[color]> hues: [#3d7ea6, #4f9a68, #b0854a, #8a6bb0, #b05a6b, #3f9aa0];
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.back { root.mouse-nav(false); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.forward { root.mouse-nav(true); }
+        }
+    }
+    HorizontalLayout {
+        y: 0;
+        height: 40px;
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 8px;
+        Text { text: root.title; color: Theme.text; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Text { text: "Click a folder to look inside · Ctrl+click opens it"; color: Theme.dim; font-size: 11px * Theme.text-scale; vertical-alignment: center; }
+        Rectangle {
+            y: 6px;
+            width: back-text.preferred-width + 24px;
+            height: 28px;
+            border-radius: 6px;
+            background: back-touch.has-hover ? Theme.select : Theme.hover;
+            border-width: 1px;
+            border-color: Theme.border;
+            back-text := Text { text: "Show as list"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+            back-touch := TouchArea { clicked => { root.leave(); } }
+        }
+    }
+    area := Rectangle {
+        x: 12px;
+        y: 40px;
+        width: parent.width - 24px;
+        height: parent.height - 52px;
+        init => { root.resized(self.width / 1px, self.height / 1px); }
+        changed width => { root.resized(self.width / 1px, self.height / 1px); }
+        changed height => { root.resized(self.width / 1px, self.height / 1px); }
+        for t in root.tiles: Rectangle {
+            x: t.x * 1px;
+            y: t.y * 1px;
+            width: t.w * 1px;
+            height: t.h * 1px;
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-radius: 3px;
+                background: t.path == "" ? Theme.hover : t.is-dir ? root.hues[t.hue] : root.hues[t.hue].darker(0.35);   // files: the same hue, deeper
+                opacity: tile-touch.has-hover ? 0.85 : 1;
+                clip: true;
+                if self.width > 46px && self.height > 34px: VerticalLayout {
+                    padding: 6px;
+                    spacing: 2px;
+                    alignment: start;
+                    Text { text: t.label; color: t.path == "" ? Theme.text : #ffffff; font-weight: t.is-dir ? 600 : 400; overflow: elide; }
+                    Text { text: t.detail; color: t.path == "" ? Theme.dim : #ffffffc0; font-size: 11px * Theme.text-scale; overflow: elide; }
+                }
+                // click: a folder's own map; Ctrl+click or middle-click: the folder itself (a file
+                // opens with its app)
+                tile-touch := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && t.path != "" {
+                            if e.modifiers.control || !t.is-dir { root.open(t.path); } else { root.drill(t.path); }
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle && t.path != "" { root.open(t.path); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component HomePage inherits Rectangle {
     in property <[HomeCard]> folders;
     in property <[HomeCard]> drives;
@@ -1540,6 +1631,14 @@ export component MainWindow inherits Window {
     in property <[PlaceData]> network;
     in property <PlaceData> home-place;     // the sidebar's Home
     in property <[HomeCard]> home-folders;
+    in property <bool> usage-shown;         // the disk usage map (usage.rs) is the folder shown
+    in property <[UsageTile]> usage-tiles;
+    in property <string> usage-title;
+    in-out property <float> usage-w;
+    in-out property <float> usage-h;
+    callback usage-resized(float, float);
+    callback usage-open(string);
+    callback usage-leave();
     in property <[HomeCard]> home-drives;
     in property <[RowData]> rows;
     in property <string> folder;
@@ -2830,6 +2929,20 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                }
+                // the disk usage map: over the live pane's list
+                if root.usage-shown && !root.loading: UsagePage {
+                    x: root.split == 1 && root.live-pane == 1 ? split-area.half-w + 1px : 0;
+                    y: (root.split == 2 && root.live-pane == 1 ? split-area.half-h + 1px : 0) + (root.split != 0 ? 38px : 0);
+                    width: root.split == 1 ? split-area.half-w : split-area.width;
+                    height: (root.split == 2 ? split-area.half-h : split-area.height) - (root.split != 0 ? 38px : 0);
+                    tiles: root.usage-tiles;
+                    title: root.usage-title;
+                    drill(p) => { root.go("::usage:" + p); }
+                    open(p) => { root.usage-open(p); }
+                    leave => { root.usage-leave(); }
+                    resized(w, h) => { root.usage-w = w; root.usage-h = h; root.usage-resized(w, h); }
+                    mouse-nav(f) => { root.nav(f); }
                 }
                 // Home: over the live pane's list
                 if root.folder == "::drives" && !root.loading: HomePage {

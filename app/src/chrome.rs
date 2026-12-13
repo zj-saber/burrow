@@ -261,6 +261,8 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
                 check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
                 on(check(item("flat", "All files in subfolders (flat view)", ""), crate::flat::of_place(&s.folder).is_some()),
                 crate::flat::of_place(&s.folder).is_some() || (!crate::home::is_virtual(&s.folder) && !s.folder.is_empty() && !folder::is_server(&s.folder))),
+                on(check(item("usage", "Disk usage map", ""), crate::usage::of_place(&s.folder).is_some()),
+                crate::usage::of_place(&s.folder).is_some() || (!crate::home::is_virtual(&s.folder) && !s.folder.is_empty() && !folder::is_server(&s.folder))),
                 check(item("sidebar", "Places sidebar", "Alt+B"), ui.get_sidebar_shown()),
                 check(item("preview_pane", "Preview pane", "Alt+P"), ui.get_pane_shown()),
             ]);
@@ -312,6 +314,8 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             check(item("hidden", "Show hidden files", "Ctrl+H"), s.show_hidden),
             on(check(item("flat", "All files in subfolders (flat view)", ""), crate::flat::of_place(&s.folder).is_some()),
                 crate::flat::of_place(&s.folder).is_some() || (!crate::home::is_virtual(&s.folder) && !s.folder.is_empty() && !folder::is_server(&s.folder))),
+                on(check(item("usage", "Disk usage map", ""), crate::usage::of_place(&s.folder).is_some()),
+                crate::usage::of_place(&s.folder).is_some() || (!crate::home::is_virtual(&s.folder) && !s.folder.is_empty() && !folder::is_server(&s.folder))),
             sep(),
             item("refresh", "Refresh", "F5"),
             sep(),

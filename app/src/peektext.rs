@@ -25,6 +25,12 @@ pub fn read(path: &str) -> Option<String> {
 /// Text from bytes (UTF-8, UTF-16 with its mark, else the old Windows code page), or None for
 /// something that isn't text. `whole`: all of the file (else its end may be cut mid-character).
 pub fn decode(b: &[u8], whole: bool) -> Option<String> {
+    // formats that begin with a few readable bytes but aren't text (a PDF's streams, a
+    // PostScript font, RTF…): their own preview (Windows' thumbnail or previewer) shows them
+    const NOT_TEXT: [&[u8]; 4] = [b"%PDF-", b"%!PS-AdobeFont", b"{\\rtf", b"%FDF-"];
+    if NOT_TEXT.iter().any(|m| b.starts_with(m)) {
+        return None;
+    }
     let text = if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         String::from_utf8_lossy(rest).into_owned()
     } else if b.starts_with(&[0xFF, 0xFE]) || b.starts_with(&[0xFE, 0xFF]) {
@@ -39,8 +45,14 @@ pub fn decode(b: &[u8], whole: bool) -> Option<String> {
             Ok(s) => s.to_string(),
             // only the last character cut short by the 32 KB
             Err(e) if !whole && e.error_len().is_none() => String::from_utf8_lossy(&b[..e.valid_up_to()]).into_owned(),
-            // not UTF-8: Windows-1252 (Latin-1 is close enough to show it)
-            Err(_) => b.iter().map(|&c| c as char).collect(),
+            // not UTF-8: Windows-1252 (Latin-1 is close enough to show it), unless it's mostly
+            // bytes above ASCII: compressed or binary data
+            Err(_) => {
+                if b.iter().filter(|&&c| c >= 0x80).count() * 4 > b.len() {
+                    return None;
+                }
+                b.iter().map(|&c| c as char).collect()
+            }
         }
     };
     // mostly control characters: binary after all
@@ -59,6 +71,15 @@ pub fn decode(b: &[u8], whole: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::decode;
+
+    #[test]
+    fn not_text() {
+        assert!(decode(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj", true).is_none());
+        assert!(decode(b"{\\rtf1\\ansi hello}", true).is_none());
+        let mostly_high: Vec<u8> = (0..200u32).map(|i| if i % 3 == 0 { b'a' } else { 0xC8 + (i % 20) as u8 }).collect();
+        assert!(decode(&mostly_high, true).is_none());
+        assert_eq!(decode(b"caf\xe9 au lait", true).as_deref(), Some("caf\u{e9} au lait"));
+    }
 
     #[test]
     fn text_or_not() {

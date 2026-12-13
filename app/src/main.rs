@@ -21,6 +21,7 @@ mod find;
 mod folder;
 mod arcview;
 mod flat;
+mod usage;
 mod foldercolor;
 mod frame;
 mod folderpaint;
@@ -146,6 +147,7 @@ enum Shown {
 enum Loaded {
     Folder(Vec<Entry>, Option<(u64, u64)>),
     Home(home::Data),
+    Usage(usage::Data),
     File,
     Missing,
     Error(String),
@@ -236,6 +238,13 @@ fn with<R>(f: impl FnOnce(&mut State, &MainWindow) -> R) -> R {
 fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
     if path == home::HOME {
         return Loaded::Home(home::read());
+    }
+    // the disk usage map (usage.rs): the folder's items with their sizes
+    if let Some(folder) = usage::of_place(path) {
+        return match usage::read(folder, show_hidden) {
+            Ok(d) => Loaded::Usage(d),
+            Err(e) => Loaded::Error(e),
+        };
     }
     // a tag's list: everything with that tag, each from its own folder; flat view: every file
     // under a folder
@@ -373,10 +382,15 @@ fn loaded(generation: u64, result: Loaded) {
                 home::show(ui, data);
                 Loaded::Folder(vec![], None)
             }
+            Loaded::Usage(data) => {
+                usage::show(ui, data);
+                Loaded::Folder(vec![], None)
+            }
             r => r,
         };
+        ui.set_usage_shown(usage::of_place(&p.path).is_some() && matches!(result, Loaded::Folder(..)));
         match result {
-            Loaded::Home(_) => unreachable!(),
+            Loaded::Home(_) | Loaded::Usage(_) => unreachable!(),
             Loaded::Folder(mut entries, space) => {
                 let new_folder = !s.folder.eq_ignore_ascii_case(&p.path);
                 if p.refresh && !new_folder && s.find.searched {
@@ -838,7 +852,7 @@ fn probe(s: &State, ui: &MainWindow) {
         look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\npreview_layout={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s), ui.get_preview_layout()),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
-        drives::probe_lines(s) + &home::probe_lines(ui) + &tagged_line(s),
+        drives::probe_lines(s) + &home::probe_lines(ui) + &tagged_line(s) + &usage::probe_lines(ui),
         menu_line(ui),
     );
     // written in place (a rename fails while a test has the file open); the last line tells
@@ -1712,6 +1726,21 @@ fn main() {
     ui.on_bookmark_move(sidebar::move_bookmark);
     ui.on_eject_drive(drives::eject_clicked);
     ui.on_side_menu(menu::side_menu);
+    ui.on_usage_resized(|w, h| with(|_, ui| usage::relayout(ui, w, h)));
+    ui.on_usage_open(|p| {
+        let p = p.to_string();
+        if std::fs::metadata(&p).is_ok_and(|m| m.is_dir()) {
+            request(p, Keep::default(), true, Undo::None, false);
+        } else {
+            open_file(&p);
+        }
+    });
+    ui.on_usage_leave(|| {
+        let to = with(|s, _| usage::of_place(&s.folder).map(str::to_string));
+        if let Some(f) = to {
+            request(f, Keep::default(), true, Undo::None, false);
+        }
+    });
     ui.on_pick_preview_layout(columns::pick_layout);
     ui.on_cancel_cut(files::cancel_cut);
     ui.on_big_toggle(look::toggle);

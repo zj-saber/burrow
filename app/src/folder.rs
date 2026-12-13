@@ -236,6 +236,9 @@ pub fn display_name(path: &str) -> String {
     if let Some(name) = crate::arcview::display_name(path) {
         return name;
     }
+    if let Some(f) = crate::usage::of_place(path) {
+        return format!("Disk usage of {}", display_name(f));
+    }
     let t = path.trim_end_matches('\\');
     match t.rfind('\\') {
         Some(i) if i + 1 < t.len() => t[i + 1..].to_string(),
