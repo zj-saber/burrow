@@ -473,6 +473,10 @@ fn other_read(generation: u64, path: String, result: Loaded) {
                 t.entries.clear();
                 o.error = "Home · click to show your drives".into();
             }
+            Loaded::Usage(_) => {
+                t.entries.clear();
+                o.error = "Disk usage map · click to show it".into();
+            }
             Loaded::File | Loaded::Missing => {
                 t.entries.clear();
                 o.error = format!("{path} isn't there");

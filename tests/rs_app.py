@@ -1543,6 +1543,15 @@ try:
         key(hwnd, 0x26, alt=True)                                      # Alt+Up: back to the folder
         p = wait_probe(lambda p: p["folder"] == flatdir, 5)
         check("...and Up goes back to the folder itself", p.get("folder") == flatdir and p.get("names") == "a|d|c.txt", f"{p.get('folder')}: {p.get('names')}")
+        # the disk usage map: the folder's items as tiles, biggest first (d: 9 bytes, a: 7, c.txt: 5)
+        go(hwnd, "::usage:" + flatdir)
+        p = wait_probe(lambda p: p["folder"] == "::usage:" + flatdir and p.get("usage") == "d|a|c.txt", 8)
+        check("disk usage map: tiles biggest first", p.get("usage") == "d|a|c.txt", f"{p.get('folder')}: {p.get('usage')}")
+        check("...titled Disk usage of the folder", wait_title(hwnd, "Disk usage of rs_app_flat — Burrow"), repr(title(hwnd)))
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_usage.png"))
+        go(hwnd, "::usage:" + os.path.join(flatdir, "d"))
+        p = wait_probe(lambda p: p.get("usage") == "e", 5)
+        check("...a folder's own map", p.get("usage") == "e", p.get("usage"))
         go(hwnd, looks)
         wait_probe(lambda p: p["folder"] == looks, 5)
 

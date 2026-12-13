@@ -30,6 +30,9 @@ pub fn up_of(path: &str) -> Option<String> {
     if let Some(root) = crate::flat::of_place(path) {
         return Some(root.to_string()); // flat view: back to its folder
     }
+    if crate::usage::of_place(path).is_some() {
+        return crate::usage::up_of(path); // the map one folder up
+    }
     if crate::arcview::of_place(path).is_some() {
         return crate::arcview::up_of(path); // inside an archive: up inside it, then out
     }

@@ -512,6 +512,13 @@ pub fn chosen(id: SharedString) {
             });
             request(to, Keep::default(), true, Undo::None, false);
         }
+        "usage" => {
+            let to = with(|s, _| match crate::usage::of_place(&s.folder) {
+                Some(f) => f.to_string(),
+                None => crate::usage::place(&s.folder),
+            });
+            request(to, Keep::default(), true, Undo::None, false);
+        }
         "view_list" => crate::grid::set_mode(crate::grid::Mode::List),
         "view_thumbs" => crate::grid::set_mode(crate::grid::Mode::Thumbs),
         "view_river" => crate::grid::set_mode(crate::grid::Mode::River),
