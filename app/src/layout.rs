@@ -20,7 +20,7 @@ pub struct Layout {
     /// the columns shown, in order (Name among them)
     pub columns: Vec<Column>,
     /// every column's width (logical px), shown or not
-    pub widths: [i64; 12],
+    pub widths: [i64; 13],
     pub sort: Sort,
     /// a saved view's List, Thumbnails, River or Columns (part 8.10b)
     pub mode: Option<String>,

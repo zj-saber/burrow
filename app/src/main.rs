@@ -19,6 +19,7 @@ mod fileops;
 mod files;
 mod find;
 mod folder;
+mod gitstatus;
 mod arcview;
 mod rclone;
 mod media;
@@ -689,7 +690,9 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
         .into_iter()
         .filter(|(c, _)| has(*c))
         .fold(if has(Column::Status) && s.in_cloud { rows::STATUS } else { 0 }, |w, (_, bit)| w | bit)
-        | if has(Column::Length) || has(Column::Dims) || has(Column::Bitrate) { rows::MEDIA } else { 0 };
+        | if has(Column::Length) || has(Column::Dims) || has(Column::Bitrate) { rows::MEDIA } else { 0 }
+        | if has(Column::Git) { rows::GIT } else { 0 };
+    gitstatus::ensure(&s.folder, has(Column::Git));
     let mut paths = vec![];
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
@@ -792,10 +795,16 @@ fn update_status(s: &mut State, ui: &MainWindow) {
     }
     let counts = parts.join("     ");
     ui.set_status(s.message.clone().unwrap_or(counts).into());
-    ui.set_status_right(match s.space {
-        Some((free, total)) if total > 0 => format!("{} free of {}", folder::human_size(free), folder::human_size(total)).into(),
-        _ => SharedString::new(),
-    });
+    let space = match s.space {
+        Some((free, total)) if total > 0 => format!("{} free of {}", folder::human_size(free), folder::human_size(total)),
+        _ => String::new(),
+    };
+    let right = match gitstatus::summary(&s.folder) {
+        Some(g) if space.is_empty() => g,
+        Some(g) => format!("{g}     {space}"),
+        None => space,
+    };
+    ui.set_status_right(right.into());
     chrome::sync_bar(s, ui);
 }
 
@@ -862,7 +871,7 @@ fn probe(s: &State, ui: &MainWindow) {
         layout::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
-        sidebar::probe_lines(ui) + &shelf::probe_lines() + &workspaces::probe_lines(s),
+        sidebar::probe_lines(ui) + &shelf::probe_lines() + &workspaces::probe_lines(s) + &gitstatus::probe_lines(),
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui) + &setpanel::probe_lines(ui),

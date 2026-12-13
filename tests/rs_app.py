@@ -1003,7 +1003,7 @@ try:
         check("...and on again: folders on top", names_of(p)[:2] == ["alpha", "beta"], "|".join(names_of(p)))
 
         m = header_menu(6)                                             # Size, Type, ... Extension
-        check("a right-click on the header shows its menu", m == "!col_name*,col_size*,col_type*,col_modified*,col_created*,col_accessed,col_ext,col_attrs,col_status*,col_length,col_dimensions,col_bitrate,|,folders_first*,fit_columns,|,layout_all,layout_here", m)
+        check("a right-click on the header shows its menu", m == "!col_name*,col_size*,col_type*,col_modified*,col_created*,col_accessed,col_ext,col_attrs,col_status*,col_length,col_dimensions,col_bitrate,col_git,|,folders_first*,fit_columns,|,layout_all,layout_here", m)
         p = wait_probe(lambda p: p["header"].endswith("|ext:80"))
         check("...and a column ticked there shows", p.get("header", "").endswith("|ext:80"), p.get("header"))
 
@@ -1018,14 +1018,14 @@ try:
         check("dragging a column moves it", p.get("header") == "modified:140|size:130|type:150|created:140|ext:80" and p.get("col_drop") == "false", p.get("header"))
         check("...all of it kept for every folder", saved().get("view", {}).get("columns") == ["name", "status", "modified", "size", "type", "created", "ext"], str(saved().get("view", {}).get("columns")))
 
-        header_menu(13)                                                # Fit columns to content
+        header_menu(14)                                                # Fit columns to content
         p = wait_probe(lambda p: not p["header"].startswith("modified:140|size:130"))
         check("Fit columns to content: each as wide as its widest item", not p.get("header", "").startswith("modified:140|size:130"), p.get("header"))
-        header_menu(13)
+        header_menu(14)
         p = wait_probe(lambda p: p["header"].startswith("modified:140|size:130"))
         check("...and off: your widths come back", p.get("header", "").startswith("modified:140|size:130"), p.get("header"))
 
-        header_menu(15)                                                # Save layout for this folder
+        header_menu(16)                                                # Save layout for this folder
         p = wait_probe(lambda p: p["own_layout"] == "1" and "layout" in p["status"])
         header_menu(6)                                                 # Extension off, here only
         p = wait_probe(lambda p: "ext:" not in p["header"])
@@ -1037,7 +1037,7 @@ try:
         p = wait_probe(lambda p: p["folder"] == sandbox and p["own_layout"] == "1" and "ext:" not in p["header"])
         check("...and it comes back with the folder", "ext:" not in p.get("header", "") and p.get("own_layout") == "1",
               f"{p.get('header')} own={p.get('own_layout')} folder={p.get('folder')} saved={list(saved().get('folder_layouts', {}))} status={p.get('status')}")
-        m = header_menu(16)                                            # Use the shared layout here
+        m = header_menu(17)                                            # Use the shared layout here
         p = wait_probe(lambda p: p["own_layout"] == "0")
         check("'Use the shared layout here' undoes it", m.endswith(",layout_here,layout_shared") and p.get("header", "").endswith("|ext:80")
               and sandbox.lower() not in saved().get("folder_layouts", {}), p.get("header"))
@@ -1083,6 +1083,37 @@ try:
         time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_about.png"))
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"] == "")
+
+        # Git: the branch in the status bar; the Git column (header menu) shows each file's state
+        import subprocess, tempfile, shutil as _sh
+        gitexe = _sh.which("git") or (r"C:\Program Files\Git\cmd\git.exe" if os.path.exists(r"C:\Program Files\Git\cmd\git.exe") else None)
+        if gitexe:
+            repo = tempfile.mkdtemp(prefix="rs_app_repo_")
+            g = lambda *a: subprocess.run([gitexe, "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=repo, capture_output=True, creationflags=0x08000000)
+            g("-c", "init.defaultBranch=main", "init")
+            open(os.path.join(repo, "kept.txt"), "w").write("one\n"); open(os.path.join(repo, "same.txt"), "w").write("same\n")
+            g("add", "."); g("commit", "-m", "first")
+            open(os.path.join(repo, "kept.txt"), "w").write("two\n"); open(os.path.join(repo, "fresh.txt"), "w").write("new\n")
+            os.makedirs(os.path.join(repo, "sub")); open(os.path.join(repo, "sub", "x.txt"), "w").write("x\n")
+            for _ in range(3):
+                go(hwnd, repo)
+                if wait_probe(lambda p: p["folder"] == repo).get("folder") == repo:
+                    break
+            p = wait_probe(lambda p: p.get("git_branch") == "main", 5)
+            check("In a Git working tree the status bar names the branch", p.get("git_branch") == "main", f"{p.get('git_branch')} in {p.get('folder')}")
+            header_menu(12)                                            # the Git column on
+            p = wait_probe(lambda p: p.get("git_marks", "") != "", 8)
+            check("...and the Git column shows each file's state", p.get("git_marks") == "fresh.txt=New|kept.txt=Modified|sub=New" and "git:" in p.get("header", ""),
+                  f"{p.get('git_marks')} / {p.get('header')}")
+            time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_git.png"))
+            header_menu(12)                                            # and off
+            wait_probe(lambda p: "git:" not in p["header"])
+        else:
+            print("  (no git here: Git checks skipped)")
+        for _ in range(3):
+            go(hwnd, sandbox)
+            if wait_probe(lambda p: p["folder"] == sandbox).get("folder") == sandbox:
+                break
 
         # keys
         p = select(hwnd, "notes.txt")
