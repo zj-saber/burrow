@@ -53,7 +53,7 @@ pub fn remotes() -> Vec<String> {
 pub fn places() -> Vec<crate::shell::Place> {
     remotes()
         .into_iter()
-        .map(|r| crate::shell::Place { label: format!("{r} (rclone)"), path: place(&r, ""), icon: None, used: None, eject: false, offline: false })
+        .map(|r| crate::shell::Place { label: format!("{r} (rclone)"), path: place(&r, ""), icon: crate::shell::network_icon(), used: None, eject: false, offline: false })
         .collect()
 }
 
