@@ -181,7 +181,9 @@ pub fn focus_changed() {
 pub fn sync_bar(s: &State, ui: &MainWindow) {
     let mut sel = s.sel.indices().filter_map(|r| s.view.get(r)).map(|&i| &s.entries[i]).peekable();
     let any = sel.peek().is_some();
-    ui.set_has_selection(any);
+    // inside an archive or an rclone remote: read only, nothing to cut, copy, rename or delete
+    let read_only = crate::arcview::of_place(&s.folder).is_some() || crate::rclone::of_place(&s.folder).is_some();
+    ui.set_has_selection(any && !read_only);
     let archives = any && sel.all(|e| !e.is_dir && archive::is_archive(&e.name));
     // never waits for the archiver to be looked for (it's found at start, on a thread)
     ui.set_can_extract(archives && archive::found().is_some());

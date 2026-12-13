@@ -20,6 +20,7 @@ mod files;
 mod find;
 mod folder;
 mod arcview;
+mod rclone;
 mod flat;
 mod usage;
 mod foldercolor;
@@ -264,6 +265,13 @@ fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
         folder::sort(&mut entries, how);
         return Loaded::Folder(entries, None);
     }
+    // an rclone remote (rclone.rs): rclone lists the folder
+    if let Some((remote, inner)) = rclone::of_place(path) {
+        return match rclone::items(&remote, &inner) {
+            Ok(items) => folder_of(items, None, how),
+            Err(e) => Loaded::Error(e),
+        };
+    }
     // inside an archive (arcview.rs): its listing, read once
     if let Some((archive, inner)) = arcview::of_place(path) {
         return match arcview::items(archive, inner) {
@@ -331,7 +339,7 @@ fn prepare(entries: &mut [Entry]) {
 
 /// Asks for a folder; the answer arrives in `loaded`.
 fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
-    let path = if home::is_home(&path) { home::HOME.to_string() } else { arcview::canonical(path) };
+    let path = if home::is_home(&path) { home::HOME.to_string() } else { rclone::canonical(arcview::canonical(path)) };
     let (generation, hidden, how) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;
@@ -964,7 +972,8 @@ fn activate(row: i32) {
         if too_many {
             message(s, ui, format!("{} files selected: select {OPEN_AT_ONCE} or fewer to open them at once", files.len()));
         }
-        (dirs, files, too_many, arcview::of_place(&s.folder).map(|(a, _)| a.to_string()))
+        let remote = rclone::of_place(&s.folder).is_some();
+        (dirs, files, too_many, arcview::of_place(&s.folder).map(|(a, _)| a.to_string()).or(remote.then(String::new)))
     });
     if !too_many {
         for f in files {
@@ -972,10 +981,16 @@ fn activate(row: i32) {
                 // a file inside an archive: unpacked alone, then opened
                 Some(archive) => {
                     let archive = archive.clone();
+                    let remote = rclone::of_place(&f);
                     let inner = arcview::of_place(&f).map(|(_, i)| i.to_string()).unwrap_or_default();
-                    with(|s, ui| message(s, ui, format!("Unpacking {}…", inner.rsplit('\\').next().unwrap_or(&inner))));
+                    let shown = remote.as_ref().map_or(inner.as_str(), |(_, i)| i.as_str()).rsplit(['\\', '/']).next().unwrap_or_default().to_string();
+                    with(|s, ui| message(s, ui, format!("{} {shown}…", if remote.is_some() { "Downloading" } else { "Unpacking" })));
                     std::thread::spawn(move || {
-                        let r = arcview::extract_one(&archive, &inner);
+                        // from a remote: downloaded; from an archive: unpacked
+                        let r = match remote {
+                            Some((r, i)) => rclone::fetch(&r, &i),
+                            None => arcview::extract_one(&archive, &inner),
+                        };
                         let _ = slint::invoke_from_event_loop(move || match r {
                             Ok(p) => {
                                 with(|s, ui| message(s, ui, String::new()));
@@ -1523,6 +1538,7 @@ fn main() {
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true) && !LITE);
         ui.set_preview_layout(columns::layout_index(s));
+        rclone::set_path(s.settings.string("rclone_path")); // a copy of rclone that isn't on PATH
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
         palette::apply_theme(s, ui);
     });
@@ -1537,7 +1553,10 @@ fn main() {
             let _ = integration::set_start_with_windows(true);
         }
         let (places, drives) = (shell::places(true), shell::drives(true));
-        let cloud = if LITE { vec![] } else { shell::cloud_folders(true) };
+        let mut cloud = if LITE { vec![] } else { shell::cloud_folders(true) };
+        if !LITE {
+            cloud.extend(rclone::places()); // only if rclone is installed
+        }
         let net_places = if LITE { vec![] } else { shell::network_places(true) };
         let server = shell::network_icon();
         let home_icon = shell::home_icon();

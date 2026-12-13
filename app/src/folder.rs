@@ -233,6 +233,9 @@ pub fn display_name(path: &str) -> String {
     if let Some(root) = crate::flat::of_place(path) {
         return format!("All files in {}", display_name(root));
     }
+    if let Some(name) = crate::rclone::display_name(path) {
+        return name;
+    }
     if let Some(name) = crate::arcview::display_name(path) {
         return name;
     }

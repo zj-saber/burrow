@@ -197,7 +197,7 @@ pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
         if sel.is_empty() && crate::home::is_virtual(&s.folder) {
             return false; // a tag's list: nothing to paste or make there
         }
-        let items = if crate::arcview::of_place(&s.folder).is_some() {
+        let items = if crate::arcview::of_place(&s.folder).is_some() || crate::rclone::of_place(&s.folder).is_some() {
             // inside an archive: read only
             if sel.is_empty() {
                 return false;
