@@ -227,6 +227,29 @@ pub fn eject_clicked(root: slint::SharedString) {
     });
 }
 
+/// Is this the drive Windows runs from? (never offered for formatting)
+pub fn is_system(root: &str) -> bool {
+    let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    root.get(..2).is_some_and(|d| d.eq_ignore_ascii_case(&sys[..2.min(sys.len())]))
+}
+
+/// The sidebar's Format…: Windows' own Format dialog for the drive (it asks before anything is
+/// erased). A tab showing the drive leaves it first.
+pub fn format(root: String) {
+    let Some(letter) = root.chars().next().filter(|c| c.is_ascii_alphabetic()) else { return };
+    if is_system(&root) {
+        return;
+    }
+    let owner = with(|_, ui| crate::menu::hwnd(ui).map_or(0, |h| h as isize));
+    crate::leave_drive(&root);
+    let index = (letter.to_ascii_uppercase() as u8 - b'A') as u32;
+    std::thread::spawn(move || {
+        use windows_sys::Win32::UI::Shell::{SHFormatDrive, SHFMT_ID_DEFAULT};
+        unsafe { SHFormatDrive(owner as _, index, SHFMT_ID_DEFAULT, 0) };
+        let _ = slint::invoke_from_event_loop(reread);
+    });
+}
+
 pub fn probe_lines(s: &State) -> String {
     format!("drive_reads={}\ndrive_watch={}\n", s.drives.reads, s.drives.watching as u8)
 }

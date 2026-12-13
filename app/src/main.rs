@@ -209,6 +209,8 @@ struct State {
     split: panes::Split,
     pane: usize,
     other: Option<panes::Other>,
+    /// the sidebar entry whose menu is open: path, kind
+    side_target: (String, String),
     /// ready in the background (tray icon; closing hides the window): the first window only
     background: bool,
 }
@@ -825,7 +827,7 @@ fn probe(s: &State, ui: &MainWindow) {
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui) + &setpanel::probe_lines(ui),
-        look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s)),
+        look::probe_lines(s, ui) + &tools::probe_lines(s) + &panes::probe_lines(s, ui) + &format!("tray={}\nwindow_shown={}\ncolored={}\npreview_layout={}\n", tray::shown() as u8, ui.window().is_visible() as u8, colored_line(s), ui.get_preview_layout()),
         undo::probe_lines(s, ui),
         integration::probe_lines(),
         drives::probe_lines(s) + &home::probe_lines(ui) + &tagged_line(s),
@@ -1444,6 +1446,7 @@ fn main() {
             split: panes::Split::None,
             pane: 0,
             other: None,
+            side_target: Default::default(),
             background,
         })
     });
@@ -1472,6 +1475,7 @@ fn main() {
         sidebar::show_folded(s, ui);
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true) && !LITE);
+        ui.set_preview_layout(columns::layout_index(s));
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
         palette::apply_theme(s, ui);
     });
@@ -1674,6 +1678,8 @@ fn main() {
     ui.on_tab_menu(menu::tab_menu);
     ui.on_bookmark_move(sidebar::move_bookmark);
     ui.on_eject_drive(drives::eject_clicked);
+    ui.on_side_menu(menu::side_menu);
+    ui.on_pick_preview_layout(columns::pick_layout);
     ui.on_cancel_cut(files::cancel_cut);
     ui.on_big_toggle(look::toggle);
     ui.on_big_close(look::close);

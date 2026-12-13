@@ -46,7 +46,16 @@ pub fn bookmarks(s: &State) -> Vec<(String, String)> {
 }
 
 pub fn is_bookmarked(s: &State) -> bool {
-    bookmarks(s).iter().any(|(_, p)| same(p, &s.folder))
+    is_bookmarked_path(s, &s.folder)
+}
+
+pub fn is_bookmarked_path(s: &State, path: &str) -> bool {
+    bookmarks(s).iter().any(|(_, p)| same(p, path))
+}
+
+/// Where a bookmark is in the list.
+pub fn bookmark_index(s: &State, path: &str) -> Option<usize> {
+    bookmarks(s).iter().position(|(_, p)| same(p, path))
 }
 
 pub fn show_bookmarks(s: &mut State, ui: &MainWindow) {
@@ -149,23 +158,29 @@ pub fn fold(s: &mut State, ui: &MainWindow, key: &str) {
 
 /// Ctrl+B: bookmarks the open folder, or takes its bookmark away.
 pub fn toggle(s: &mut State, ui: &MainWindow) {
-    if s.folder.is_empty() {
+    let folder = s.folder.clone();
+    toggle_path(s, ui, &folder);
+}
+
+/// Bookmarks a folder, or takes its bookmark away (Ctrl+B, or the sidebar's right-click).
+pub fn toggle_path(s: &mut State, ui: &MainWindow, path: &str) {
+    if path.is_empty() {
         return;
     }
     let mut list: Vec<Value> = s.settings.value("bookmarks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let before = list.len();
-    list.retain(|b| !b.get("path").and_then(|p| p.as_str()).is_some_and(|p| same(p, &s.folder)));
-    let name = folder::display_name(&s.folder);
+    list.retain(|b| !b.get("path").and_then(|p| p.as_str()).is_some_and(|p| same(p, path)));
+    let name = folder::display_name(path);
     let removed = list.len() != before;
     let text = if !removed {
-        list.push(json!({ "name": name, "path": s.folder }));
+        list.push(json!({ "name": name, "path": path }));
         format!("Bookmarked {name}")
     } else {
         format!("Bookmark removed: {name}")
     };
     s.settings.set("bookmarks", Value::Array(list));
     crate::save_soon(s);
-    crate::quickaccess::changed(s, removed.then(|| s.folder.clone()));
+    crate::quickaccess::changed(s, removed.then(|| path.to_string()));
     show_bookmarks(s, ui);
     crate::message(s, ui, text);
 }
