@@ -31,6 +31,14 @@ pub fn of_place(path: &str) -> Option<(&str, &str)> {
     (!archive.is_empty()).then(|| (archive, inner.trim_matches('\\')))
 }
 
+/// One spelling for each place inside an archive ("|docs", never "|\\docs").
+pub fn canonical(path: String) -> String {
+    match of_place(&path) {
+        Some((archive, inner)) => place(archive, inner),
+        None => path,
+    }
+}
+
 pub fn place(archive: &str, inner: &str) -> String {
     format!("{PREFIX}{archive}|{}", inner.trim_matches('\\'))
 }
@@ -167,6 +175,7 @@ mod tests {
         assert_eq!(of_place("::arc:C:\\a.zip|x\\y"), Some(("C:\\a.zip", "x\\y")));
         assert_eq!(of_place("::arc:C:\\a.zip|x\\y\\"), Some(("C:\\a.zip", "x\\y")));
         assert_eq!(place("C:\\a.zip", "x\\"), "::arc:C:\\a.zip|x");
+        assert_eq!(canonical("::arc:C:\\a.zip|\\x".into()), "::arc:C:\\a.zip|x");
         assert_eq!(up_of("::arc:C:\\d\\a.zip|x\\y").as_deref(), Some("::arc:C:\\d\\a.zip|x"));
         assert_eq!(up_of("::arc:C:\\d\\a.zip|x").as_deref(), Some("::arc:C:\\d\\a.zip|"));
         assert!(is_browsed("A.ZIP") && is_browsed("x.tar.gz") && !is_browsed("setup.msi") && !is_browsed("b.epub"));

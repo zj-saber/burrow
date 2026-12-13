@@ -322,7 +322,7 @@ fn prepare(entries: &mut [Entry]) {
 
 /// Asks for a folder; the answer arrives in `loaded`.
 fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
-    let path = if home::is_home(&path) { home::HOME.to_string() } else { path };
+    let path = if home::is_home(&path) { home::HOME.to_string() } else { arcview::canonical(path) };
     let (generation, hidden, how) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;

@@ -65,9 +65,11 @@ pub fn attach(s: &State, ui: &MainWindow) {
 /// The folders leading to `folder`, the drives first ("").
 pub fn chain_of(folder: &str) -> Vec<String> {
     let mut up = vec![];
-    let mut p = folder::parent(folder);
+    // inside an archive: its folders up to its top, then the archive's own folder and on up
+    let parent = |p: &str| if crate::arcview::of_place(p).is_some() { crate::arcview::up_of(p) } else { folder::parent(p) };
+    let mut p = parent(folder);
     while let Some(x) = p {
-        p = folder::parent(&x);
+        p = parent(&x);
         up.push(x);
     }
     up.push(String::new());

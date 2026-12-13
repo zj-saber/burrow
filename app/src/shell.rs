@@ -890,7 +890,8 @@ pub fn local_time(unix: f64) -> String {
 pub fn local_time_as(unix: f64, pattern: &str) -> String {
     use windows_sys::Win32::System::Time::*;
     let ft = (unix * 1e7) as i64 + 116_444_736_000_000_000;
-    if ft <= 0 {
+    if ft <= 0 || unix == 0.0 {
+        // no time at all (inside an archive, a network computer's shares): blank, not 1970
         return String::new();
     }
     let ft = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
