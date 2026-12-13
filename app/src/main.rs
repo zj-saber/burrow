@@ -21,6 +21,7 @@ mod find;
 mod folder;
 mod arcview;
 mod rclone;
+mod media;
 mod flat;
 mod usage;
 mod foldercolor;
@@ -685,7 +686,9 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     let want = [(Column::Modified, rows::MODIFIED), (Column::Created, rows::CREATED), (Column::Accessed, rows::ACCESSED), (Column::Attrs, rows::ATTRS)]
         .into_iter()
         .filter(|(c, _)| has(*c))
-        .fold(if has(Column::Status) && s.in_cloud { rows::STATUS } else { 0 }, |w, (_, bit)| w | bit);
+        .fold(if has(Column::Status) && s.in_cloud { rows::STATUS } else { 0 }, |w, (_, bit)| w | bit)
+        | if has(Column::Length) || has(Column::Dims) || has(Column::Bitrate) { rows::MEDIA } else { 0 };
+    let mut paths = vec![];
     let view = std::mem::take(&mut s.view);
     let entries = std::mem::take(&mut s.entries);
     let here = s.folder.clone();
@@ -699,7 +702,11 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
         .enumerate()
         .map(|(row, &i)| {
             let e = &entries[i];
-            meta.push(rows::Meta { mtime: e.mtime, ctime: e.ctime, atime: e.atime, attrs: e.attrs, is_dir: e.is_dir });
+            let media = want & rows::MEDIA != 0 && !e.is_dir && media::is_media(&e.ext.to_lowercase());
+            meta.push(rows::Meta { mtime: e.mtime, ctime: e.ctime, atime: e.atime, attrs: e.attrs, is_dir: e.is_dir, media });
+            if want & rows::MEDIA != 0 {
+                paths.push(if media { e.path(&here) } else { String::new() });
+            }
             // its color tags: up to three dots after the name
             let ids = if show_tags { tag_store.get(&e.path(&here)) } else { &[] };
             let dot = |k: usize| ids.get(k).map(|t| tags::color(t)).unwrap_or_default();
@@ -730,7 +737,7 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
     drop(tag_store);
     s.view = view;
     s.entries = entries;
-    s.rows.set(rows, meta, want);
+    s.rows.set(rows, meta, paths, want);
     ui.set_current(if n == 0 { -1 } else { current as i32 });
     ui.set_sort_col(s.layout.sort.col.index());
     ui.set_sort_asc(s.layout.sort.asc);

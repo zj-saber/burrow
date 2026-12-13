@@ -17,6 +17,8 @@ pub struct Meta {
     pub atime: f64,
     pub attrs: u32,
     pub is_dir: bool,
+    /// a video, song or picture: the media columns ask for its properties
+    pub media: bool,
 }
 
 /// Which late texts the columns need.
@@ -25,20 +27,24 @@ pub const CREATED: u8 = 2;
 pub const ACCESSED: u8 = 4;
 pub const ATTRS: u8 = 8;
 pub const STATUS: u8 = 16;
+pub const MEDIA: u8 = 32;
 
 #[derive(Default)]
 pub struct Rows {
     rows: RefCell<Vec<RowData>>,
     meta: RefCell<Vec<Meta>>,
+    /// each row's path, kept only while a media column is shown
+    paths: RefCell<Vec<String>>,
     want: Cell<u8>,
     notify: ModelNotify,
 }
 
 impl Rows {
     /// A new list of rows (the late texts left empty: they're made when asked for).
-    pub fn set(&self, rows: Vec<RowData>, meta: Vec<Meta>, want: u8) {
+    pub fn set(&self, rows: Vec<RowData>, meta: Vec<Meta>, paths: Vec<String>, want: u8) {
         *self.rows.borrow_mut() = rows;
         *self.meta.borrow_mut() = meta;
+        *self.paths.borrow_mut() = paths;
         self.want.set(want);
         self.notify.reset();
     }
@@ -59,6 +65,14 @@ impl Rows {
             }
         }
         for i in changed {
+            self.notify.row_changed(i);
+        }
+    }
+
+    /// A file's media properties were read: its row is drawn again.
+    pub fn media_arrived(&self, path_lower: &str) {
+        let i = self.paths.borrow().iter().position(|p| p.eq_ignore_ascii_case(path_lower));
+        if let Some(i) = i {
             self.notify.row_changed(i);
         }
     }
@@ -98,6 +112,13 @@ impl Model for Rows {
         }
         if w & STATUS != 0 {
             r.status = folder::cloud_mark(m.attrs, m.is_dir).into();
+        }
+        if w & MEDIA != 0 && m.media && let Some(path) = self.paths.borrow().get(i) {
+            if let Some(md) = crate::media::get(path, true) {
+                r.length = md.length.into();
+                r.dims = md.dims.into();
+                r.bitrate = md.bitrate.into();
+            }
         }
         Some(r)
     }
