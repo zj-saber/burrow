@@ -66,7 +66,15 @@ pub fn attach(s: &State, ui: &MainWindow) {
 pub fn chain_of(folder: &str) -> Vec<String> {
     let mut up = vec![];
     // inside an archive: its folders up to its top, then the archive's own folder and on up
-    let parent = |p: &str| if crate::arcview::of_place(p).is_some() { crate::arcview::up_of(p) } else { folder::parent(p) };
+    let parent = |p: &str| {
+        if crate::arcview::of_place(p).is_some() {
+            crate::arcview::up_of(p)
+        } else if crate::rclone::of_place(p).is_some() {
+            crate::rclone::up_of(p).filter(|u| u != crate::home::HOME) // a remote's columns start at its top
+        } else {
+            folder::parent(p)
+        }
+    };
     let mut p = parent(folder);
     while let Some(x) = p {
         p = parent(&x);
@@ -88,6 +96,10 @@ fn list(path: &str, hidden: bool, how: folder::Sort) -> Vec<Item> {
     }
     let items = match crate::arcview::of_place(path) {
         Some((archive, inner)) => crate::arcview::items(archive, inner).unwrap_or_default(),
+        None if crate::rclone::of_place(path).is_some() => {
+            let (r, i) = crate::rclone::of_place(path).unwrap_or_default();
+            crate::rclone::items(&r, &i).unwrap_or_default()
+        }
         None => match listing::list_dir(path, hidden) {
             Ok(items) => items,
             Err(_) => return vec![],
@@ -165,7 +177,7 @@ fn show_chain(s: &mut State) {
         let selected = if p.is_empty() {
             items.iter().position(|it| next.to_lowercase().starts_with(&it.path.to_lowercase()) && !it.path.is_empty())
         } else {
-            let name = crate::arcview::leaf(&next).unwrap_or_else(|| folder::display_name(&next));
+            let name = crate::arcview::leaf(&next).or_else(|| crate::rclone::leaf(&next)).unwrap_or_else(|| folder::display_name(&next));
             items.iter().position(|it| it.name.eq_ignore_ascii_case(&name))
         };
         out.push(ColumnData { rows: ModelRc::new(VecModel::from(rows(s, &items))), selected: selected.map(|i| i as i32).unwrap_or(-1) });

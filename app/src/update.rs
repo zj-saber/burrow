@@ -145,6 +145,7 @@ pub fn start(s: &State) {
     std::thread::spawn(move || {
         clean();
         crate::arcview::clean();
+        crate::rclone::clean();
         crate::handoff::tidy();
         if look {
             std::thread::sleep(CHECK_AFTER);

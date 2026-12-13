@@ -33,6 +33,9 @@ pub fn up_of(path: &str) -> Option<String> {
     if crate::usage::of_place(path).is_some() {
         return crate::usage::up_of(path); // the map one folder up
     }
+    if crate::rclone::of_place(path).is_some() {
+        return crate::rclone::up_of(path);
+    }
     if crate::arcview::of_place(path).is_some() {
         return crate::arcview::up_of(path); // inside an archive: up inside it, then out
     }
