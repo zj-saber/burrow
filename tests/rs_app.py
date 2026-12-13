@@ -757,7 +757,7 @@ try:
         p = wait_probe(lambda p: p["menu"] != "")
         menu = p.get("menu", "")
         check("right-click on a file opens its menu",
-              menu.startswith("open,open_with,|,cut,copy,copy_path,|,rename,delete,") and menu.endswith(",|,checksums,explorer,properties"), menu)
+              menu.startswith("open,open_with,|,cut,copy,copy_path,|,rename,delete,") and menu.endswith(",|,shelf_add,checksums,explorer,properties"), menu)
         check("...with Add to archive (an archiver is always there: Windows' own tar)", ",compress," in menu and "extract" not in menu, menu)
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_menu.png"))
         key(hwnd, 0x1B)
@@ -768,7 +768,7 @@ try:
         p = wait_probe(lambda p: p["menu"] != "")
         check("right-click on another row selects just that row", p.get("selected") == "beta" and p.get("current") == "beta", p.get("selected"))
         check("...and a folder's menu has Open in new tab and new window, not Open with", p.get("menu", "").startswith("open,open_tab,open_window,|,cut,"), p.get("menu"))
-        check("...and Tags and Folder color", ",|,tags,folder_color,|,explorer,properties" in p.get("menu", ""), p.get("menu"))
+        check("...and Tags and Folder color", ",|,tags,folder_color,|,shelf_add,explorer,properties" in p.get("menu", ""), p.get("menu"))
 
         # Folder color (keyboard: down to it, Right, the first color, Enter): Explorer's too
         def color_menu(pick_keys):
@@ -1703,6 +1703,64 @@ try:
               f"{p.get('sums_rows')}: {p.get('sums_status')}")
         if th:
             key(th, 0x1B); wait_probe(lambda p: p["sums_open"] == "0")
+        # the shelf: Add to shelf from two folders, then Copy shelf here and Move shelf here
+        def ctx_pick(name, item_id):
+            p = select(hwnd, name)
+            right_click(hwnd, name_x(hwnd), row_y(hwnd, names_of(p).index(name)))
+            p = wait_probe(lambda p: p["menu"] != "")
+            shown = [m for m in p.get("menu", "").split(",") if m != "|" and not m.startswith("!")]
+            if item_id not in shown:
+                key(hwnd, 0x1B); wait_probe(lambda p: p["menu"] == "")
+                return p.get("menu", "")
+            for _ in range(shown.index(item_id) + 1):
+                key(hwnd, 0x28)
+            key(hwnd, 0x0D)
+            wait_probe(lambda p: p["menu"] == "")
+            return p.get("menu", "")
+        shelf_to = os.path.join(tl, "shelfto"); os.makedirs(shelf_to, exist_ok=True)
+        ctx_pick("abc.txt", "shelf_add")
+        p = wait_probe(lambda p: p["shelf"] == "abc.txt")
+        for _ in range(3):
+            go(hwnd, dup)
+            if wait_probe(lambda p: p["folder"] == dup).get("folder") == dup:
+                break
+        ctx_pick("c.bin", "shelf_add")
+        p = wait_probe(lambda p: p["shelf"] == "abc.txt|c.bin")
+        check("Add to shelf puts files from two folders on the shelf", p.get("shelf") == "abc.txt|c.bin", p.get("shelf"))
+        menu = ctx_pick("c.bin", "")
+        check("...and their menu then offers Remove from shelf", ",shelf_add," in menu, menu)   # (same id, other label)
+        for _ in range(3):
+            go(hwnd, shelf_to)
+            if wait_probe(lambda p: p["folder"] == shelf_to).get("folder") == shelf_to:
+                break
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_shelf.png"))
+        right_click(hwnd, beside_x(hwnd), row_y(hwnd, 2))
+        p = wait_probe(lambda p: p["menu"] != "")
+        check("The folder's menu offers Copy shelf here and Move shelf here", p.get("menu", "").startswith("paste,paste_tc,paste_builtin,shelf_copy_here,shelf_move_here,|,"), p.get("menu"))
+        shown = [m for m in p.get("menu", "").split(",") if m != "|" and not m.startswith("!")]
+        for _ in range(shown.index("shelf_copy_here") + 1):
+            key(hwnd, 0x28)
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: sorted(names_of(p)) == ["abc.txt", "c.bin"], 8)
+        check("...Copy shelf here copies them, and they stay on the shelf",
+              sorted(os.listdir(shelf_to)) == ["abc.txt", "c.bin"] and os.path.exists(os.path.join(sums, "abc.txt")) and p.get("shelf") == "abc.txt|c.bin", f"{sorted(os.listdir(shelf_to))} {p.get('shelf')}")
+        shelf_mv = os.path.join(tl, "shelfmv"); os.makedirs(shelf_mv, exist_ok=True)
+        for _ in range(3):
+            go(hwnd, shelf_mv)
+            if wait_probe(lambda p: p["folder"] == shelf_mv).get("folder") == shelf_mv:
+                break
+        right_click(hwnd, beside_x(hwnd), row_y(hwnd, 2))
+        p = wait_probe(lambda p: p["menu"] != "")
+        shown = [m for m in p.get("menu", "").split(",") if m != "|" and not m.startswith("!")]
+        if "shelf_move_here" in shown:
+            for _ in range(shown.index("shelf_move_here") + 1):
+                key(hwnd, 0x28)
+            key(hwnd, 0x0D)
+        else:
+            key(hwnd, 0x1B)
+        p = wait_probe(lambda p: sorted(names_of(p)) == ["abc.txt", "c.bin"] and p["shelf"] == "", 8)
+        check("...Move shelf here moves them, and the shelf empties",
+              sorted(os.listdir(shelf_mv)) == ["abc.txt", "c.bin"] and not os.path.exists(os.path.join(sums, "abc.txt")) and p.get("shelf") == "", f"{sorted(os.listdir(shelf_mv))} {p.get('shelf')}")
         # compare & sync: this tab's folder against the next tab's; update the right; Ctrl+S
         ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "1")
         go(hwnd, rgt); wait_probe(lambda p: p["folder"] == rgt)

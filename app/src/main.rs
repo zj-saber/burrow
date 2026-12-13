@@ -51,6 +51,7 @@ mod setpanel;
 mod settings;
 mod tags;
 mod shell;
+mod shelf;
 mod sidebar;
 mod themes;
 mod thumbs;
@@ -860,7 +861,7 @@ fn probe(s: &State, ui: &MainWindow) {
         layout::probe_lines(s, ui),
         files::probe_lines(s, ui),
         chrome::probe_lines(s, ui),
-        sidebar::probe_lines(ui),
+        sidebar::probe_lines(ui) + &shelf::probe_lines(),
         files::cut_lines(s),
         update::probe_lines(ui),
         palette::probe_lines(s, ui) + &setpanel::probe_lines(ui),
@@ -1393,6 +1394,7 @@ fn main() {
     crash::watch();
     shell::init_com();
     let settings = Settings::load();
+    shelf::load();
     pick_renderer(&settings);
     // another window of this Burrow (Ctrl+N): its folders, and where it goes
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -1538,6 +1540,7 @@ fn main() {
         sidebar::set_drives(s, ui, shell::drives(false));
         sidebar::show_bookmarks(s, ui);
         sidebar::show_tags(s, ui);
+        shelf::show(s, ui);
         if !s.extra {
             quickaccess::at_start(s); // only if the bookmarks changed since it last ran
         }
@@ -1777,6 +1780,7 @@ fn main() {
     ui.on_preview_play(look::play);
     ui.on_preview_area(look::pane_area);
     ui.on_preview_toggle(look::pane_toggle);
+    ui.on_shelf_click(shelf::clicked);
     ui.on_fold_section(|k| with(|s, ui| {
         sidebar::fold(s, ui, &k);
         probe(s, ui);
