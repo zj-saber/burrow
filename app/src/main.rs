@@ -1538,6 +1538,7 @@ fn main() {
         update::start(s);
         ui.set_pane_shown(s.settings.bool("preview_pane", true) && !LITE);
         ui.set_preview_layout(columns::layout_index(s));
+        rclone::set_path(s.settings.string("rclone_path")); // a copy of rclone that isn't on PATH
         ui.set_theme_choice(palette::theme_index(&s.settings.string("theme")));
         palette::apply_theme(s, ui);
     });

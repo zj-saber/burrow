@@ -10,8 +10,19 @@ pub const PREFIX: &str = "::rclone:";
 const ATTR_DIRECTORY: u32 = 0x10;
 const ATTR_READONLY: u32 = 0x1;
 
-/// rclone.exe: on PATH, or where winget, scoop and choco put it.
+/// The setting rclone_path (a copy that isn't installed anywhere), given at start.
+static CHOSEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_path(path: String) {
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = path;
+}
+
+/// rclone.exe: the setting rclone_path, else on PATH or where winget, scoop and choco put it.
 pub fn exe() -> Option<String> {
+    let chosen = CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !chosen.is_empty() && std::path::Path::new(&chosen).is_file() {
+        return Some(chosen);
+    }
     static FOUND: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     FOUND
         .get_or_init(|| {
@@ -34,7 +45,8 @@ pub fn exe() -> Option<String> {
 pub fn remotes() -> Vec<String> {
     let Some(exe) = exe() else { return vec![] };
     let Some((out, _, true)) = crate::peekarchive::run(&exe, &["listremotes"], 10) else { return vec![] };
-    out.lines().map(|l| l.trim().trim_end_matches(':').to_string()).filter(|l| !l.is_empty()).collect()
+    // remotes other apps made for themselves (Ludusavi's save backups) aren't yours to browse
+    out.lines().map(|l| l.trim().trim_end_matches(':').to_string()).filter(|l| !l.is_empty() && !l.to_lowercase().starts_with("ludusavi-")).collect()
 }
 
 /// The sidebar's entries for the remotes.
