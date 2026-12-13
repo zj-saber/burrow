@@ -757,7 +757,7 @@ try:
         p = wait_probe(lambda p: p["menu"] != "")
         menu = p.get("menu", "")
         check("right-click on a file opens its menu",
-              menu.startswith("open,open_with,|,cut,copy,copy_path,|,rename,delete,") and menu.endswith(",|,explorer,properties"), menu)
+              menu.startswith("open,open_with,|,cut,copy,copy_path,|,rename,delete,") and menu.endswith(",|,checksums,explorer,properties"), menu)
         check("...with Add to archive (an archiver is always there: Windows' own tar)", ",compress," in menu and "extract" not in menu, menu)
         time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_menu.png"))
         key(hwnd, 0x1B)
@@ -1074,8 +1074,8 @@ try:
             key(hwnd, 0x28)
         key(hwnd, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
-        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,|,integrate_folders,integrate_win_e,|,settings,about,update"), p.get("menu"))
-        for _ in range(9):                                             # (Settings… comes before About)
+        check("☰ ▸ Tools ends with About Burrow", p.get("menu", "").endswith(" > terminal,explorer,properties,|,tool_rename,tool_dupes,tool_compare,tool_checksums,|,integrate_folders,integrate_win_e,|,settings,about,update"), p.get("menu"))
+        for _ in range(10):                                             # (Settings… comes before About)
             key(hwnd, 0x28)
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["dialog"].startswith("About Burrow|"))
@@ -1671,6 +1671,38 @@ try:
             key(th, 0x1B)
             p = wait_probe(lambda p: p["dupes_open"] == "0")
             check("...and Esc closes it", p.get("dupes_open") == "0", p.get("dupes_status"))
+        # checksums: SHA-256 of the selected file; a pasted MD5 switches to MD5 and matches;
+        # opened on a checksum list it checks the files the list names
+        sums = os.path.join(tl, "sums"); os.makedirs(sums, exist_ok=True)
+        open(os.path.join(sums, "abc.txt"), "wb").write(b"abc"); open(os.path.join(sums, "other.txt"), "wb").write(b"x")
+        abc256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        open(os.path.join(sums, "SHA256SUMS"), "w").write(f"{abc256}  abc.txt\n{abc256} *other.txt\n{abc256}  gone.bin\n")
+        open(CLIP, "w").write("")
+        for _ in range(3):
+            go(hwnd, sums)
+            if wait_probe(lambda p: p["folder"] == sums).get("folder") == sums:
+                break
+        select(hwnd, "abc.txt")
+        th = tool_window("checksums", "Checksums")
+        p = wait_probe(lambda p: p["sums_open"] == "1" and p["sums_busy"] == "0" and abc256 in p["sums_rows"], 6)
+        check("Checksums opens on the selected file and reads its SHA-256", th is not None and p.get("sums_rows") == f"abc.txt={abc256}" and p.get("sums_algo") == "SHA-256",
+              f"{p.get('sums_rows')} ({p.get('sums_algo')}): {p.get('sums_status')}")
+        if th:
+            time.sleep(0.3)
+            type_text(th, "900150983CD24FB0D6963F7D28E17F72")
+            p = wait_probe(lambda p: p["sums_algo"] == "MD5" and p["sums_busy"] == "0" and p["sums_status"].startswith("Matches"), 6)
+            check("...a pasted MD5 switches to MD5 and says which file it matches", p.get("sums_status") == "Matches abc.txt", f"{p.get('sums_algo')}: {p.get('sums_status')}")
+            time.sleep(0.2); snapshot(th, os.path.join(out, "rs_app_tool_checksums.png"))
+            key(th, 0x1B)
+            p = wait_probe(lambda p: p["sums_open"] == "0")
+            check("...and Esc closes it", p.get("sums_open") == "0", p.get("sums_status"))
+        select(hwnd, "SHA256SUMS")
+        th = tool_window("checksums", "Checksums")
+        p = wait_probe(lambda p: p["sums_open"] == "1" and p["sums_busy"] == "0" and "other.txt=" in p["sums_rows"] and abc256 in p["sums_rows"], 6)
+        check("Opened on a checksum list, it checks the files it names", p.get("sums_status") == "1 OK · 1 don't match · 1 missing" and "gone.bin=missing" in p.get("sums_rows", ""),
+              f"{p.get('sums_rows')}: {p.get('sums_status')}")
+        if th:
+            key(th, 0x1B); wait_probe(lambda p: p["sums_open"] == "0")
         # compare & sync: this tab's folder against the next tab's; update the right; Ctrl+S
         ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "1")
         go(hwnd, rgt); wait_probe(lambda p: p["folder"] == rgt)
@@ -1879,7 +1911,7 @@ try:
         key(h3, 0x27)
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...and Tools ▸ Update to it", p.get("menu", "").endswith(",about,update"), p.get("menu"))
-        for _ in range(10):
+        for _ in range(11):
             key(h3, 0x28)
         key(h3, 0x0D)
         check("...which closes this Burrow", k32.WaitForSingleObject(pi3.hProcess, 20000) == 0)

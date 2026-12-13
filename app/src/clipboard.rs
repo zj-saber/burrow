@@ -175,6 +175,37 @@ pub fn set_text(text: &str) -> bool {
     ok
 }
 
+/// The text on the clipboard, if any (a checksum copied from a download page).
+pub fn text() -> Option<String> {
+    if let Some(f) = test_file() {
+        let t = std::fs::read_to_string(f).ok()?;
+        return t.strip_prefix("text\n").map(str::to_string);
+    }
+    const CF_UNICODETEXT: u32 = 13;
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) } == 0 || !open() {
+        return None;
+    }
+    let text = unsafe {
+        let h = GetClipboardData(CF_UNICODETEXT);
+        let p = if h.is_null() { null_mut() } else { GlobalLock(h as HGLOBAL) as *const u16 };
+        if p.is_null() {
+            None
+        } else {
+            // only a short text can be a checksum: read at most 300 characters
+            let max = (GlobalSize(h as HGLOBAL) / 2).min(300);
+            let mut n = 0;
+            while n < max && *p.add(n) != 0 {
+                n += 1;
+            }
+            let t = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+            GlobalUnlock(h as HGLOBAL);
+            Some(t)
+        }
+    };
+    unsafe { CloseClipboard() };
+    text
+}
+
 /// Whether there are files to paste (without opening the clipboard).
 pub fn has_files() -> bool {
     if let Some(f) = test_file() {

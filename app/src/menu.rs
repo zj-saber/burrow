@@ -81,7 +81,11 @@ fn file_items(s: &State, sel: &[(String, bool)]) -> Vec<MenuItem> {
     if color {
         v.push(sub("folder_color", "Folder color"));
     }
-    v.extend([sep(), item("explorer", "Show in Explorer", ""), item("properties", "Properties", "Alt+Enter")]);
+    v.push(sep());
+    if sel.iter().any(|(_, d)| !d) {
+        v.push(item("checksums", "Checksums…", ""));
+    }
+    v.extend([item("explorer", "Show in Explorer", ""), item("properties", "Properties", "Alt+Enter")]);
     v
 }
 
@@ -570,7 +574,7 @@ pub fn chosen(id: SharedString) {
         "fullscreen" => with(|_, ui| ui.window().set_fullscreen(!ui.window().is_fullscreen())),
         "preview_pane" => with(crate::columns::toggle_pane),
         "update" => crate::update::chosen(),
-        "tool_rename" | "tool_dupes" | "tool_compare" => crate::tools::chosen(id.as_str()),
+        "tool_rename" | "tool_dupes" | "tool_compare" | "tool_checksums" | "checksums" => crate::tools::chosen(id.as_str()),
         "settings" => crate::setpanel::toggle(),
         opt if opt.starts_with("setopt:") => crate::setpanel::pick_choice(opt),
         "bookmark" => with(|s, ui| {
