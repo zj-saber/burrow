@@ -90,11 +90,11 @@ struct StoreVtbl {
     get_value: unsafe extern "system" fn(*mut c_void, *const PropertyKey, *mut PropVariant) -> i32,
 }
 
-#[link(name = "shell32")]
+#[link(name = "shell32", kind = "raw-dylib")] // MinGW's import library lacks it
 unsafe extern "system" {
     fn SHGetPropertyStoreFromParsingPath(path: *const u16, bc: *mut c_void, flags: i32, riid: *const GUID, out: *mut *mut c_void) -> i32;
 }
-#[link(name = "ole32")]
+#[link(name = "ole32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn PropVariantClear(v: *mut PropVariant) -> i32;
 }
