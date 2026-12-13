@@ -10,8 +10,20 @@ use std::io::{Read, Seek, SeekFrom};
 
 use crate::highlight::{Paint, Spans};
 
-/// Entries kept for the listing (totals still count every one).
+/// Entries kept for the listing (totals still count every one); browsing an archive keeps more.
 const LIMIT: usize = 5000;
+pub const BROWSE_LIMIT: usize = 200_000;
+thread_local! {
+    static CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(LIMIT) };
+}
+
+/// The whole listing (up to BROWSE_LIMIT entries), for browsing the archive as a folder.
+pub fn read_all(path: &str) -> Option<Listing> {
+    CAP.with(|c| c.set(BROWSE_LIMIT));
+    let l = read(path);
+    CAP.with(|c| c.set(LIMIT));
+    l
+}
 /// Lines shown.
 const MAX_LINES: usize = 400;
 const ZIP_EXTS: &[&str] = &["zip", "jar", "apk", "cbz", "nupkg", "vsix", "epub", "xpi", "whl", "appx", "msix"];
@@ -51,7 +63,7 @@ impl Listing {
             self.files += 1;
             self.size += size;
         }
-        if self.entries.len() < LIMIT {
+        if self.entries.len() < CAP.with(|c| c.get()) {
             self.entries.push((name.to_string(), size, is_dir));
         } else {
             self.truncated = true;
@@ -169,7 +181,7 @@ fn on_path(exe: &str) -> Option<String> {
 
 /// 7-Zip's or NanaZip's command line (not the windowed 7zG Extract uses).
 #[cfg(windows)]
-fn seven_zip() -> Option<String> {
+pub fn seven_zip() -> Option<String> {
     static FOUND: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     FOUND
         .get_or_init(|| {
@@ -185,7 +197,7 @@ fn seven_zip() -> Option<String> {
 
 /// A command's output, no window, cut off after `secs`.
 #[cfg(windows)]
-fn run(exe: &str, args: &[&str], secs: u64) -> Option<(String, String, bool)> {
+pub fn run(exe: &str, args: &[&str], secs: u64) -> Option<(String, String, bool)> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const NO_WINDOW: u32 = 0x0800_0000;

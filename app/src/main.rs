@@ -19,6 +19,7 @@ mod fileops;
 mod files;
 mod find;
 mod folder;
+mod arcview;
 mod flat;
 mod foldercolor;
 mod frame;
@@ -254,6 +255,13 @@ fn load(path: &str, show_hidden: bool, how: folder::Sort) -> Loaded {
         folder::sort(&mut entries, how);
         return Loaded::Folder(entries, None);
     }
+    // inside an archive (arcview.rs): its listing, read once
+    if let Some((archive, inner)) = arcview::of_place(path) {
+        return match arcview::items(archive, inner) {
+            Ok(items) => folder_of(items, None, how),
+            Err(e) => Loaded::Error(e),
+        };
+    }
     // a computer on the network (\\name): its shared folders
     if folder::is_server(path) {
         return match shell::shares(path) {
@@ -314,7 +322,7 @@ fn prepare(entries: &mut [Entry]) {
 
 /// Asks for a folder; the answer arrives in `loaded`.
 fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
-    let path = if home::is_home(&path) { home::HOME.to_string() } else { path };
+    let path = if home::is_home(&path) { home::HOME.to_string() } else { arcview::canonical(path) };
     let (generation, hidden, how) = with(|s, ui| {
         s.generation += 1;
         let generation = s.generation;
@@ -919,8 +927,9 @@ fn new_window(paths: Vec<String>) {
 /// Enter or a double-click on a row: the selection if the row is part of it, else just the
 /// row. Folders open here (the first of them), files open in their apps.
 fn activate(row: i32) {
-    let (dirs, files, too_many) = with(|s, ui| {
+    let (dirs, files, too_many, inside) = with(|s, ui| {
         let row = row as usize;
+        let browse = s.settings.bool("browse_archives", true) && !home::is_virtual(&s.folder);
         let rows: Vec<usize> = if s.sel.is_selected(row) { s.sel.indices().collect() } else { vec![row] };
         let mut dirs = vec![];
         let mut files = vec![];
@@ -928,18 +937,42 @@ fn activate(row: i32) {
             if let Some(&i) = s.view.get(r) {
                 let e = &s.entries[i];
                 let path = e.path(&s.folder);
-                if e.is_dir { dirs.push(path) } else { files.push(path) }
+                if e.is_dir {
+                    dirs.push(path)
+                } else if browse && arcview::is_browsed(&e.name) {
+                    dirs.push(arcview::place(&path, "")) // an archive opens as a folder
+                } else {
+                    files.push(path)
+                }
             }
         }
         let too_many = files.len() > OPEN_AT_ONCE;
         if too_many {
             message(s, ui, format!("{} files selected: select {OPEN_AT_ONCE} or fewer to open them at once", files.len()));
         }
-        (dirs, files, too_many)
+        (dirs, files, too_many, arcview::of_place(&s.folder).map(|(a, _)| a.to_string()))
     });
     if !too_many {
-        for f in &files {
-            open_file(f);
+        for f in files {
+            match &inside {
+                // a file inside an archive: unpacked alone, then opened
+                Some(archive) => {
+                    let archive = archive.clone();
+                    let inner = arcview::of_place(&f).map(|(_, i)| i.to_string()).unwrap_or_default();
+                    with(|s, ui| message(s, ui, format!("Unpacking {}…", inner.rsplit('\\').next().unwrap_or(&inner))));
+                    std::thread::spawn(move || {
+                        let r = arcview::extract_one(&archive, &inner);
+                        let _ = slint::invoke_from_event_loop(move || match r {
+                            Ok(p) => {
+                                with(|s, ui| message(s, ui, String::new()));
+                                open_file(&p);
+                            }
+                            Err(e) => with(|s, ui| message(s, ui, e)),
+                        });
+                    });
+                }
+                None => open_file(&f),
+            }
         }
     }
     if let Some(d) = dirs.into_iter().next() {

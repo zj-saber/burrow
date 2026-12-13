@@ -65,9 +65,11 @@ pub fn attach(s: &State, ui: &MainWindow) {
 /// The folders leading to `folder`, the drives first ("").
 pub fn chain_of(folder: &str) -> Vec<String> {
     let mut up = vec![];
-    let mut p = folder::parent(folder);
+    // inside an archive: its folders up to its top, then the archive's own folder and on up
+    let parent = |p: &str| if crate::arcview::of_place(p).is_some() { crate::arcview::up_of(p) } else { folder::parent(p) };
+    let mut p = parent(folder);
     while let Some(x) = p {
-        p = folder::parent(&x);
+        p = parent(&x);
         up.push(x);
     }
     up.push(String::new());
@@ -84,7 +86,13 @@ fn list(path: &str, hidden: bool, how: folder::Sort) -> Vec<Item> {
     if path.is_empty() {
         return shell::drives(false).into_iter().map(|d| Item { name: d.label, is_dir: true, ext: String::new(), size: 0, path: d.path }).collect();
     }
-    let Ok(items) = listing::list_dir(path, hidden) else { return vec![] };
+    let items = match crate::arcview::of_place(path) {
+        Some((archive, inner)) => crate::arcview::items(archive, inner).unwrap_or_default(),
+        None => match listing::list_dir(path, hidden) {
+            Ok(items) => items,
+            Err(_) => return vec![],
+        },
+    };
     let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| shell::KINDS.type_name(ext, dir))).collect();
     folder::sort(&mut entries, folder::Sort { folders_first: true, ..how });
     entries.into_iter().map(|e| Item { size: e.size, path: String::new(), name: e.name, is_dir: e.is_dir, ext: e.ext }).collect()
@@ -157,7 +165,7 @@ fn show_chain(s: &mut State) {
         let selected = if p.is_empty() {
             items.iter().position(|it| next.to_lowercase().starts_with(&it.path.to_lowercase()) && !it.path.is_empty())
         } else {
-            let name = folder::display_name(&next);
+            let name = crate::arcview::leaf(&next).unwrap_or_else(|| folder::display_name(&next));
             items.iter().position(|it| it.name.eq_ignore_ascii_case(&name))
         };
         out.push(ColumnData { rows: ModelRc::new(VecModel::from(rows(s, &items))), selected: selected.map(|i| i as i32).unwrap_or(-1) });
