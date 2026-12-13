@@ -330,3 +330,83 @@ export component CompareWindow inherits Themed {
         }
     }
 }
+
+// ----- Checksums
+
+export struct SumRow {
+    name: string,
+    size: string,
+    hash: string,
+    // 0 nothing to compare, 1 matches, 2 doesn't match, 3 missing or unreadable
+    state: int,
+}
+
+export component ChecksumWindow inherits Themed {
+    in property <int> theme-choice;
+    changed theme-choice => { Palette.color-scheme = self.theme-choice == 1 ? ColorScheme.light : self.theme-choice == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    title: "Checksums";
+    preferred-width: 760px;
+    preferred-height: 420px;
+    min-width: 480px;
+    min-height: 260px;
+    in-out property <int> algo: 2;
+    in-out property <string> check;
+    in property <[SumRow]> rows;
+    in property <string> status;
+    in property <bool> busy;
+    callback algo-chosen(int);
+    callback check-edited(string);
+    callback copy(int);
+    callback copy-all();
+    callback save();
+    callback cancel();
+    forward-focus: check-edit;
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancel(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                ComboBox { width: 110px; model: ["MD5", "SHA-1", "SHA-256", "SHA-512"]; current-index <=> root.algo; selected => { root.algo-chosen(self.current-index); } }
+                check-edit := LineEdit { text <=> root.check; placeholder-text: "paste a checksum to check it"; horizontal-stretch: 1; edited(t) => { root.check-edited(t); } }
+            }
+            Label { text: root.status; overflow: elide; color: Palette.foreground.transparentize(0.3); }
+            Box {
+                vertical-stretch: 1;
+                ListView {
+                    for r[i] in root.rows: Rectangle {
+                        height: 28px;
+                        background: r.state == 1 ? #107c1022 : r.state == 2 || r.state == 3 ? #d1343822 : transparent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 10px;
+                            Label { text: r.state == 1 ? "✓" : r.state == 2 ? "✗" : r.state == 3 ? "!" : ""; width: 12px; color: r.state == 1 ? #107c10 : #d13438; font-weight: 700; }
+                            Label { text: r.name; width: 30%; overflow: elide; }
+                            Label { text: r.size; width: 64px; horizontal-alignment: right; color: Palette.foreground.transparentize(0.4); }
+                            Label { text: r.hash; horizontal-stretch: 1; overflow: elide; font-family: "Consolas"; color: r.hash == "" || r.state == 3 ? Palette.foreground.transparentize(0.5) : Palette.foreground; }
+                            Rectangle {
+                                width: 48px;
+                                border-radius: 3px;
+                                background: cp.has-hover && r.hash != "" ? Palette.control-background : transparent;
+                                Label { text: "Copy"; horizontal-alignment: center; color: r.hash == "" || r.state == 3 ? transparent : Palette.accent-background; }
+                                cp := TouchArea { clicked => { root.copy(i); } }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Copy all"; enabled: !root.busy && root.rows.length > 0; clicked => { root.copy-all(); } }
+                Button { text: "Save list"; enabled: !root.busy && root.rows.length > 0; clicked => { root.save(); } }
+                Button { text: "Close"; clicked => { root.cancel(); } }
+            }
+        }
+    }
+}

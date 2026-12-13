@@ -1,4 +1,4 @@
-//! The tools (☰ ▸ Tools, and the palette): Bulk rename, Find duplicates, Compare & sync. Each
+//! The tools (☰ ▸ Tools, and the palette): Bulk rename, Find duplicates, Compare & sync, Checksums. Each
 //! is a window of its own (ui/tools.slint), made when it's opened and dropped when it closes,
 //! so nothing of them is loaded or runs otherwise. Their state lives here, apart from the main
 //! window's (never inside `with`, so a tool's callback may call `with`).
@@ -7,6 +7,7 @@ use slint::ComponentHandle;
 
 use crate::{MainWindow, State};
 
+pub mod checksums;
 pub mod compare;
 pub mod dupes;
 pub mod rename;
@@ -17,6 +18,7 @@ pub fn chosen(id: &str) {
         "tool_rename" => rename::open(),
         "tool_dupes" => dupes::open(),
         "tool_compare" => compare::open(),
+        "tool_checksums" | "checksums" => checksums::open(),
         _ => {}
     }
 }
@@ -40,12 +42,13 @@ pub fn close_all() {
     rename::close();
     dupes::close();
     compare::close();
+    checksums::close();
 }
 
 /// For the probe.
 pub fn probe_lines(s: &State) -> String {
     let _ = s;
-    rename::probe_lines() + &dupes::probe_lines() + &compare::probe_lines()
+    rename::probe_lines() + &dupes::probe_lines() + &compare::probe_lines() + &checksums::probe_lines()
 }
 
 /// "1.2 MB", for the tools' lists.
