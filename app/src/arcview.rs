@@ -43,6 +43,16 @@ pub fn place(archive: &str, inner: &str) -> String {
     format!("{PREFIX}{archive}|{}", inner.trim_matches('\\'))
 }
 
+/// The name a place inside has in its parent's list: the archive's own name at its top, else the
+/// last folder's.
+pub fn leaf(path: &str) -> Option<String> {
+    let (archive, inner) = of_place(path)?;
+    Some(match inner.rsplit('\\').next().filter(|n| !n.is_empty()) {
+        Some(last) => last.to_string(),
+        None => crate::folder::display_name(archive),
+    })
+}
+
 /// Up from a place inside: its parent inside, or from the top the archive's own folder.
 pub fn up_of(path: &str) -> Option<String> {
     let (archive, inner) = of_place(path)?;

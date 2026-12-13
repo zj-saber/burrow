@@ -165,7 +165,7 @@ fn show_chain(s: &mut State) {
         let selected = if p.is_empty() {
             items.iter().position(|it| next.to_lowercase().starts_with(&it.path.to_lowercase()) && !it.path.is_empty())
         } else {
-            let name = folder::display_name(&next);
+            let name = crate::arcview::leaf(&next).unwrap_or_else(|| folder::display_name(&next));
             items.iter().position(|it| it.name.eq_ignore_ascii_case(&name))
         };
         out.push(ColumnData { rows: ModelRc::new(VecModel::from(rows(s, &items))), selected: selected.map(|i| i as i32).unwrap_or(-1) });
