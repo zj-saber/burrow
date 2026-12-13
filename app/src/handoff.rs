@@ -21,6 +21,8 @@ const APPS_KEYS: [&str; 2] = [
 /// What the start found: 1 the Python app's files removed, 2 Settings ▸ Apps brought up to
 /// date (both: 3). For the probe.
 static DONE: AtomicU8 = AtomicU8::new(0);
+/// What each Settings ▸ Apps key looked like at the start, for the probe (why an entry wasn't updated).
+static WHY: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// Is this `_internal` (next to Burrow.exe) the Python Burrow's?
 fn pythons(internal: &Path) -> bool {
@@ -46,24 +48,36 @@ pub fn tidy() {
     if pythons(&internal) && std::fs::remove_dir_all(&internal).is_ok() {
         done |= 1;
     }
+    let mut why = Vec::new();
     if let Some(b) = crate::integration::Base::open() {
         for key in APPS_KEYS {
-            if b.get(key, "InstallLocation").is_some_and(|loc| same_folder(&loc, &dir)) {
+            let loc = b.get(key, "InstallLocation");
+            why.push(format!("{}:{}", key.rsplit('\\').next().unwrap_or(key), match &loc {
+                None => "none".to_string(),
+                Some(l) if same_folder(l, &dir) => "here".to_string(),
+                Some(l) => format!("elsewhere({l} vs {})", dir.display()),
+            }));
+            if loc.is_some_and(|loc| same_folder(&loc, &dir)) {
                 let version = env!("BURROW_VERSION");
                 if b.get(key, "DisplayVersion").as_deref() != Some(version) || done & 1 != 0 {
-                    let _ = b.set(key, "DisplayVersion", version);
+                    if let Err(e) = b.set(key, "DisplayVersion", version) {
+                        why.push(e);
+                    }
                     let kb = std::fs::read_dir(&dir).map(|d| d.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>() / 1024).unwrap_or(0);
                     let _ = b.set_dword(key, "EstimatedSize", kb as u32);
                     done |= 2;
                 }
             }
         }
+    } else {
+        why.push("no registry".into());
     }
+    *WHY.lock().unwrap() = why.join(" ");
     DONE.store(done, Ordering::SeqCst);
 }
 
 pub fn probe_lines() -> String {
-    format!("handoff={}\n", DONE.load(Ordering::SeqCst))
+    format!("handoff={}\nhandoff_why={}\n", DONE.load(Ordering::SeqCst), WHY.lock().unwrap())
 }
 
 #[cfg(test)]
