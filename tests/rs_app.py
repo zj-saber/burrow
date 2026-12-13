@@ -1749,10 +1749,10 @@ try:
         p = wait_probe(lambda p: p["current"] == "sub" and p["peek"] == "inside.txt")
         check("a folder selected shows what's in it in the next column", p.get("peek") == "inside.txt", p.get("peek"))
         key(hwnd, 0x28)                                                # Down: notes.txt
-        p = wait_probe(lambda p: p["preview"] == "notes.txt")
+        p = wait_probe(lambda p: p["preview"] == "notes.txt", 8)        # (a busy PC: thumbnails of the photos load too)
         check("a file selected shows a preview", p.get("preview") == "notes.txt" and p.get("peek") == "", p.get("preview"))
         key(hwnd, 0x28)                                                # square.png: its picture
-        p = wait_probe(lambda p: p["preview"] == "square.png" and p["preview_picture"] == "1", 6)
+        p = wait_probe(lambda p: p["preview"] == "square.png" and p["preview_picture"] == "1", 8)
         check("...with the picture for a photo", p.get("preview") == "square.png" and p.get("preview_picture") == "1", f"{p.get('preview')} {p.get('preview_picture')}")
         for _ in range(3):                                             # Home (a posted key can go missing)
             key(hwnd, 0x24)
