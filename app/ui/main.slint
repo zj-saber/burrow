@@ -831,6 +831,7 @@ component UsagePage inherits Rectangle {
         padding-right: 12px;
         spacing: 8px;
         Text { text: root.title; color: Theme.text; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Text { text: "Click a folder to look inside · Ctrl+click opens it"; color: Theme.dim; font-size: 11px * Theme.text-scale; vertical-alignment: center; }
         Rectangle {
             y: 6px;
             width: back-text.preferred-width + 24px;
@@ -862,7 +863,7 @@ component UsagePage inherits Rectangle {
                 width: parent.width - 2px;
                 height: parent.height - 2px;
                 border-radius: 3px;
-                background: t.path == "" ? Theme.hover : t.is-dir ? root.hues[t.hue] : root.hues[t.hue].with-alpha(0.55);
+                background: t.path == "" ? Theme.hover : t.is-dir ? root.hues[t.hue] : root.hues[t.hue].darker(0.35);   // files: the same hue, deeper
                 opacity: tile-touch.has-hover ? 0.85 : 1;
                 clip: true;
                 if self.width > 46px && self.height > 34px: VerticalLayout {
@@ -872,10 +873,13 @@ component UsagePage inherits Rectangle {
                     Text { text: t.label; color: t.path == "" ? Theme.text : #ffffff; font-weight: t.is-dir ? 600 : 400; overflow: elide; }
                     Text { text: t.detail; color: t.path == "" ? Theme.dim : #ffffffc0; font-size: 11px * Theme.text-scale; overflow: elide; }
                 }
+                // click: a folder's own map; Ctrl+click or middle-click: the folder itself (a file
+                // opens with its app)
                 tile-touch := TouchArea {
-                    clicked => { if t.is-dir { root.drill(t.path); } }
-                    double-clicked => { if t.path != "" { root.open(t.path); } }
                     pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && t.path != "" {
+                            if e.modifiers.control || !t.is-dir { root.open(t.path); } else { root.drill(t.path); }
+                        }
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle && t.path != "" { root.open(t.path); }
                     }
                 }

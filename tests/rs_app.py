@@ -1060,8 +1060,8 @@ try:
         key(hwnd, 0x28); key(hwnd, 0x28); key(hwnd, 0x27)              # View
         p = wait_probe(lambda p: " > " in p["menu"])
         check("...View has the bars", "toolbar*,menubar,fullscreen" in p.get("menu", ""), p.get("menu"))
-        for _ in range(9):
-            key(hwnd, 0x28)                                            # Thumbnails, River, Columns, sidebar, preview pane, hidden files, Refresh, Toolbar
+        for _ in range(10):
+            key(hwnd, 0x28)                                            # Thumbnails, River, Columns, sidebar, preview pane, hidden files, flat, usage map, Refresh, Toolbar
         key(hwnd, 0x0D)
         p = wait_probe(lambda p: p["toolbar"] == "0")
         check("View ▸ Toolbar hides the command bar", p.get("toolbar") == "0" and p.get("menu") == "", p.get("menu"))

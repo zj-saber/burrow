@@ -62,16 +62,22 @@ pub fn read(folder: &str, show_hidden: bool) -> Result<Data, String> {
     let mut partial = false;
     let mut from_everything = false;
     if items.iter().any(|i| i.is_dir) {
-        if let Some(sizes) = everything_sizes(folder) {
-            from_everything = true;
-            for i in items.iter_mut().filter(|i| i.is_dir) {
-                match sizes.get(&crate::dirsizes::norm(&i.path)) {
-                    Some(&n) => i.size = n,
-                    None => partial = true,
-                }
+        // Everything's sizes where it has them; the folders it doesn't know are walked
+        let sizes = everything_sizes(folder).unwrap_or_default();
+        from_everything = !sizes.is_empty();
+        let mut unknown = vec![];
+        for (n, i) in items.iter_mut().enumerate().filter(|(_, i)| i.is_dir) {
+            match sizes.get(&crate::dirsizes::norm(&i.path)) {
+                Some(&size) => i.size = size,
+                None => unknown.push(n),
             }
-        } else {
-            partial = walk_sizes(&mut items, show_hidden);
+        }
+        if !unknown.is_empty() {
+            let mut walk: Vec<Item> = unknown.iter().map(|&n| items[n].clone()).collect();
+            partial = walk_sizes(&mut walk, show_hidden);
+            for (&n, w) in unknown.iter().zip(walk) {
+                items[n].size = w.size;
+            }
         }
     }
     items.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -91,11 +97,8 @@ fn everything_sizes(folder: &str) -> Option<std::collections::HashMap<String, u6
         let _ = tx.send(found);
     });
     let found = rx.recv_timeout(Duration::from_secs(5)).ok()??;
-    let dirs: Vec<_> = found.into_iter().filter(|f| f.is_dir).collect();
-    if dirs.iter().any(|f| f.size.is_none()) {
-        return None; // folder sizes aren't indexed
-    }
-    Some(dirs.into_iter().map(|f| (crate::dirsizes::norm(&f.path), f.size.unwrap_or(0))).collect())
+    // a folder without a size (not indexed, or excluded) is left for the walk
+    Some(found.into_iter().filter(|f| f.is_dir).filter_map(|f| f.size.map(|n| (crate::dirsizes::norm(&f.path), n))).collect())
 }
 
 /// Each folder walked for the size of its files, all within WALK_FOR. True if cut short.
@@ -227,7 +230,9 @@ pub fn show(ui: &MainWindow, d: Data) {
     };
     ui.set_usage_title(format!("{}  ·  {total}{note}", crate::folder::display_name(&d.folder)).into());
     SHOWN.with(|s| *s.borrow_mut() = Some(d));
+    // laid out now, at the last size the page had (it lays them out again when it shows)
     let (w, h) = (ui.get_usage_w(), ui.get_usage_h());
+    let (w, h) = if w > 0.0 && h > 0.0 { (w, h) } else { (800.0, 500.0) };
     relayout(ui, w, h);
 }
 
