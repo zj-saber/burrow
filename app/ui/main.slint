@@ -1105,6 +1105,128 @@ component OtherPane inherits Rectangle {
 }
 
 // A file's picture (or big icon), name, type, size and date, with an Open button.
+// One of the preview's three layouts, drawn as a tiny window: 0 a strip under the list, 1 a card
+// at the top right, 2 a column on the right.
+component LayoutPick inherits Rectangle {
+    in property <int> kind;
+    in property <bool> on;
+    callback clicked();
+    width: 24px;
+    height: 20px;
+    border-radius: 4px;
+    background: on ? Theme.select : pick-touch.has-hover ? Theme.hover : transparent;
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: 14px;
+        height: 10px;
+        border-radius: 1.5px;
+        border-width: 1px;
+        border-color: on ? Theme.seltext : Theme.dim;
+        Rectangle {
+            x: root.kind == 0 ? 0 : root.kind == 1 ? 7px : 9px;
+            y: root.kind == 0 ? 6px : root.kind == 1 ? 2px : 0;
+            width: root.kind == 0 ? 14px : root.kind == 1 ? 5px : 5px;
+            height: root.kind == 0 ? 4px : root.kind == 1 ? 4px : 10px;
+            background: on ? Theme.seltext : Theme.dim;
+        }
+    }
+    pick-touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The preview as a strip under the list: the picture (or text) on the left, what it is on the right.
+component PreviewStrip inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> kind;
+    in property <string> size;
+    in property <string> date;
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <string> text;
+    in property <bool> playable;
+    in property <bool> playing;
+    in property <string> time;
+    callback open();
+    callback play();
+    callback play-area(length, length, length, length);
+    callback toggle();
+    padding: 12px;
+    spacing: 14px;
+    alignment: start;
+    if root.playing: Rectangle {
+        width: 220px;
+        background: black;
+        border-radius: 6px;
+        init => { root.play-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        changed height => { root.play-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        changed absolute-position => { root.play-area(self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    if !root.playing && root.text != "" && !root.has-picture: Rectangle {
+        width: 320px;
+        background: Theme.base;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        Text {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            height: parent.height - 12px;
+            text: root.text;
+            color: Theme.text;
+            font-family: "Consolas";
+            font-size: 11px * Theme.text-scale;
+            wrap: no-wrap;
+            overflow: clip;
+            vertical-alignment: top;
+        }
+    }
+    if !root.playing && (root.text == "" || root.has-picture): Rectangle {
+        width: root.has-picture ? 200px : 96px;
+        Image {
+            source: root.picture;
+            image-fit: contain;
+            width: root.has-picture ? parent.width : 72px;
+            height: root.has-picture ? parent.height : 72px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        alignment: center;
+        Text { text: root.name; color: Theme.text; font-size: 14px * Theme.text-scale; font-weight: 600; overflow: elide; }
+        Text { text: root.kind + (root.size != "" ? " · " + root.size : ""); color: Theme.dim; overflow: elide; }
+        if root.date != "": Text { text: "Modified  " + root.date; color: Theme.dim; }
+        if root.playing: Text { text: root.time; color: Theme.dim; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            Rectangle {
+                width: so-text.preferred-width + 24px;
+                height: 28px;
+                border-radius: 6px;
+                background: so-touch.has-hover ? Theme.select : Theme.hover;
+                border-width: 1px;
+                border-color: Theme.border;
+                so-text := Text { text: "Open"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                so-touch := TouchArea { clicked => { root.open(); } }
+            }
+            if root.playable: Rectangle {
+                width: sp-text.preferred-width + 24px;
+                height: 28px;
+                border-radius: 6px;
+                background: sp-touch.has-hover ? Theme.select : Theme.hover;
+                border-width: 1px;
+                border-color: Theme.border;
+                sp-text := Text { text: root.playing ? "Pause / play" : "\u{25B6}  Play"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                sp-touch := TouchArea { clicked => { if root.playing { root.toggle(); } else { root.play(); } } }
+            }
+        }
+    }
+}
+
 component PreviewCard inherits VerticalLayout {
     in property <string> name;
     in property <string> kind;
@@ -1510,6 +1632,8 @@ export component MainWindow inherits Window {
     in property <bool> peek-shown;
     in property <bool> preview-shown;
     in property <bool> pane-shown;          // the preview pane (Alt+P)
+    in-out property <int> preview-layout: 1;   // 0 a strip under the list, 1 a card at the top right, 2 a column on the right
+    callback pick-preview-layout(int);
     in property <string> update-tag;        // a newer nightly ("" none): the Update button
     in property <bool> update-busy;         // ...downloading it
     // Space: a big look at the current file
@@ -2236,8 +2360,14 @@ export component MainWindow inherits Window {
 
             // the files; with split panes, the live pane and the other one (placed by hand, so
             // either side can be the live one)
-            split-area := Rectangle {
+            list-box := Rectangle {
                 vertical-stretch: 1;
+                property <bool> docked: root.pane-shown && !in-columns && root.preview-shown && root.preview-layout != 1;
+            split-area := Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width - (list-box.docked && root.preview-layout == 2 ? 271px : 0);
+                height: parent.height - (list-box.docked && root.preview-layout == 0 ? 165px : 0);
                 property <length> half-w: (self.width - 1px) / 2;
                 property <length> half-h: (self.height - 1px) / 2;
                 VerticalLayout {
@@ -2736,6 +2866,7 @@ export component MainWindow inherits Window {
                     menu(i, x, y) => { root.other-menu(i, x, y); }
                 }
             }
+            }
 
             Rectangle { height: 1px; background: Theme.border; }
             Rectangle {
@@ -2841,24 +2972,35 @@ export component MainWindow inherits Window {
     }
 
     }
-    // ----- preview pane (Alt+P): a card over the list's top right, as tall as what it shows (every
-    // view but Columns, which has its own)
-    if root.pane-shown && !in-columns && root.preview-shown: Rectangle {
-        property <length> w: 270px;
-        x: navrow.absolute-position.x + navrow.width - w - 14px;
-        y: navrow.absolute-position.y + navrow.height + 8px;
+    // ----- preview pane (Alt+P), in every view but Columns (which has its own): a card over the
+    // list's top right, a column on the right or a strip under the list, each only as tall as
+    // what it shows; three small buttons switch between them
+    if root.pane-shown && !in-columns && root.preview-shown && root.preview-layout != 0: pv := Rectangle {
+        property <bool> floating: root.preview-layout == 1;
+        property <length> w: floating ? 270px : 270px;
+        x: floating ? navrow.absolute-position.x + navrow.width - w - 14px : list-box.absolute-position.x + list-box.width - w;
+        y: floating ? navrow.absolute-position.y + navrow.height + 8px : list-box.absolute-position.y;
         width: w;
-        height: min(pcard.preferred-height, root.height - self.y - 40px);
+        height: min(pcard.preferred-height + 26px, (floating ? root.height - self.y - 40px : list-box.height));
         background: Theme.window;
-        border-radius: 10px;
+        border-radius: floating ? 10px : 0;
         border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: Theme.shadows ? 14px : 0;
+        border-color: floating ? Theme.border : transparent;
+        drop-shadow-blur: floating && Theme.shadows ? 14px : 0;
         drop-shadow-offset-y: 3px;
-        drop-shadow-color: Theme.shadows ? #00000050 : transparent;
+        drop-shadow-color: floating && Theme.shadows ? #00000050 : transparent;
         clip: true;
+        if !pv.floating: Rectangle { x: 0; width: 1px; height: list-box.height; background: Theme.border; }
+        HorizontalLayout {
+            y: 6px;
+            height: 20px;
+            padding-right: 8px;
+            alignment: end;
+            spacing: 2px;
+            for k in [0, 1, 2]: LayoutPick { kind: k; on: root.preview-layout == k; clicked => { root.pick-preview-layout(k); } }
+        }
         pcard := PreviewCard {
-            y: 0px;
+            y: 22px;
             width: parent.width;
             height: self.preferred-height;
             name: root.preview-name;
@@ -2875,6 +3017,38 @@ export component MainWindow inherits Window {
             play => { root.preview-play(); }
             play-area(x, y, w, h) => { root.preview-area(x, y, w, h); }
             open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
+        }
+    }
+    if root.pane-shown && !in-columns && root.preview-shown && root.preview-layout == 0: Rectangle {
+        x: list-box.absolute-position.x;
+        y: list-box.absolute-position.y + list-box.height - 165px;
+        width: list-box.width;
+        height: 165px;
+        background: Theme.window;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        PreviewStrip {
+            y: 1px;
+            width: parent.width - 100px;
+            height: parent.height - 1px;
+            name: root.preview-name;
+            kind: root.preview-kind;
+            size: root.preview-size;
+            date: root.preview-date;
+            picture: root.preview-picture;
+            has-picture: root.preview-has-picture; text: root.preview-text;
+            playable: root.preview-playable; playing: root.preview-playing; time: root.preview-time;
+            toggle => { root.preview-toggle(); }
+            play => { root.preview-play(); }
+            play-area(x, y, w, h) => { root.preview-area(x, y, w, h); }
+            open => { root.focus-list(); if root.current >= 0 { root.activate(root.current); } }
+        }
+        HorizontalLayout {
+            y: 8px;
+            height: 20px;
+            padding-right: 8px;
+            alignment: end;
+            spacing: 2px;
+            for k in [0, 1, 2]: LayoutPick { kind: k; on: root.preview-layout == k; clicked => { root.pick-preview-layout(k); } }
         }
     }
     // ----- the window's buttons (no Windows title bar)

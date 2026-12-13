@@ -201,6 +201,31 @@ fn pane(s: &State, ui: &MainWindow) -> bool {
     s.grid.mode != Mode::Columns && ui.get_pane_shown()
 }
 
+/// The preview pane's layouts, as the setting names them: a strip under the list, a card at
+/// the top right, a column on the right.
+const LAYOUTS: [&str; 3] = ["strip", "card", "side"];
+
+pub fn layout_index(s: &State) -> i32 {
+    let v = s.settings.string("preview_layout");
+    LAYOUTS.iter().position(|l| *l == v).unwrap_or(1) as i32
+}
+
+/// One of the preview's layout buttons: it moves there (a playing video stops: its place changed).
+pub fn pick_layout(k: i32) {
+    crate::with(|s, ui| {
+        let k = k.clamp(0, 2);
+        if ui.get_preview_layout() == k {
+            return;
+        }
+        crate::look::stop_pane(s, ui);
+        ui.set_preview_layout(k);
+        if s.settings.set("preview_layout", LAYOUTS[k as usize]) {
+            crate::save_soon(s);
+        }
+        crate::probe(s, ui);
+    });
+}
+
 /// Alt+P: the preview pane opens or closes.
 pub fn toggle_pane(s: &mut State, ui: &MainWindow) {
     let on = !ui.get_pane_shown();
