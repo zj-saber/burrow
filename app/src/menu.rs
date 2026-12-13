@@ -261,8 +261,15 @@ pub fn side_menu(path: SharedString, kind: SharedString, x: f32, y: f32) {
         } else if !crate::home::is_virtual(&path) && !crate::sidebar::is_bookmarked_path(s, &path) {
             items.extend([sep(), item("side_mark", "Add bookmark", "")]);
         }
-        if kind == "drive-eject" {
-            items.extend([sep(), item("side_eject", "Eject", "")]);
+        let drive = kind == "drive" || kind == "drive-eject";
+        if drive {
+            items.push(sep());
+            if kind == "drive-eject" {
+                items.push(item("side_eject", "Eject", ""));
+            }
+            if !crate::drives::is_system(&path) {
+                items.push(item("side_format", "Format…", ""));
+            }
         }
         s.side_target = (path, kind);
         show_menu(s, ui, items, x, y, false);
@@ -293,6 +300,7 @@ fn side_chosen(id: &str) {
             }
         }
         "side_eject" => crate::drives::eject_clicked(path.into()),
+        "side_format" => crate::drives::format(path),
         _ => {}
     }
 }
