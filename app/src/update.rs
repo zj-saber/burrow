@@ -144,6 +144,7 @@ pub fn start(s: &State) {
     let look = s.settings.bool("check_updates", true) && !crate::LITE;
     std::thread::spawn(move || {
         clean();
+        crate::arcview::clean();
         crate::handoff::tidy();
         if look {
             std::thread::sleep(CHECK_AFTER);

@@ -197,7 +197,17 @@ pub fn context_menu(row: i32, x: f32, y: f32, keyboard: bool) {
         if sel.is_empty() && crate::home::is_virtual(&s.folder) {
             return false; // a tag's list: nothing to paste or make there
         }
-        let items = if sel.is_empty() { background_items(s) } else { file_items(s, &sel) };
+        let items = if crate::arcview::of_place(&s.folder).is_some() {
+            // inside an archive: read only
+            if sel.is_empty() {
+                return false;
+            }
+            vec![item("open", "Open", "Enter")]
+        } else if sel.is_empty() {
+            background_items(s)
+        } else {
+            file_items(s, &sel)
+        };
         show_menu(s, ui, items, x, y, keyboard);
         true
     });

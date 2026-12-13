@@ -13,7 +13,7 @@ use crate::{chrome, with, MainWindow, MenuItem, State};
 const MENUS: [(&str, &str); 7] = [("file", "File"), ("edit", "Edit"), ("view_menu", "View"), ("sort", "Sort"), ("header", "Columns"), ("go", "Go"), ("tools", "Tools")];
 
 /// Settings with no menu entry of their own: (key, name, default).
-pub const SETTINGS: [(&str, &str, bool); 15] = [
+pub const SETTINGS: [(&str, &str, bool); 16] = [
     ("confirm_delete", "Ask before deleting to the Recycle Bin", true),
     ("confirm_delete_permanent", "Ask before deleting permanently", true),
     ("use_teracopy", "Copy and move with TeraCopy (when it's installed)", true),
@@ -23,6 +23,7 @@ pub const SETTINGS: [(&str, &str, bool); 15] = [
     ("windows_title_bar", "Windows' own title bar", false),
     ("text_syntax_colors", "Colored code in text previews", true),
     ("preview_archives", "Previews list what's inside archives", true),
+    ("browse_archives", "Open .zip, .7z, .rar and tar archives as folders", true),
     ("sidebar_cloud", "Sidebar shows Cloud", true),
     ("sidebar_network", "Sidebar shows Network", true),
     ("quick_access_sync", "Bookmarks pinned in Explorer's Quick Access too", true),

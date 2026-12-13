@@ -84,7 +84,13 @@ fn list(path: &str, hidden: bool, how: folder::Sort) -> Vec<Item> {
     if path.is_empty() {
         return shell::drives(false).into_iter().map(|d| Item { name: d.label, is_dir: true, ext: String::new(), size: 0, path: d.path }).collect();
     }
-    let Ok(items) = listing::list_dir(path, hidden) else { return vec![] };
+    let items = match crate::arcview::of_place(path) {
+        Some((archive, inner)) => crate::arcview::items(archive, inner).unwrap_or_default(),
+        None => match listing::list_dir(path, hidden) {
+            Ok(items) => items,
+            Err(_) => return vec![],
+        },
+    };
     let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| shell::KINDS.type_name(ext, dir))).collect();
     folder::sort(&mut entries, folder::Sort { folders_first: true, ..how });
     entries.into_iter().map(|e| Item { size: e.size, path: String::new(), name: e.name, is_dir: e.is_dir, ext: e.ext }).collect()

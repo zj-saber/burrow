@@ -1511,6 +1511,25 @@ try:
             key(hwnd, 0x1B)
             wait_probe(lambda p: p["big"] == "0")
 
+        # archives as folders: Enter on pack.zip opens it, its folders open, Up comes back out
+        arc = "::arc:" + os.path.join(looks, "pack.zip") + "|"
+        select(hwnd, "pack.zip")
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["folder"] == arc and p["names"] == "docs|a.txt", 6)
+        check("an archive opens as a folder (Enter on pack.zip)", p.get("folder") == arc and p.get("names") == "docs|a.txt", f"{p.get('folder')}: {p.get('names')}")
+        check("...titled with the archive's name", wait_title(hwnd, "pack.zip — Burrow"), repr(title(hwnd)))
+        select(hwnd, "docs")
+        key(hwnd, 0x0D)
+        p = wait_probe(lambda p: p["folder"] == arc + "docs" and p["names"] == "readme.md", 5)
+        check("...its folders open too", p.get("names") == "readme.md", f"{p.get('folder')}: {p.get('names')}")
+        time.sleep(0.2); snapshot(hwnd, os.path.join(out, "rs_app_archive.png"))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == arc, 5)
+        check("...Up goes to the archive's top", p.get("folder") == arc, p.get("folder"))
+        key(hwnd, 0x08)
+        p = wait_probe(lambda p: p["folder"] == looks, 5)
+        check("...and then out to its folder", p.get("folder") == looks, p.get("folder"))
+
         # flat view: every file under a folder in one list, each with its subfolder
         flatdir = os.path.join(out, "rs_app_flat"); shutil.rmtree(flatdir, ignore_errors=True)
         for rel in ("c.txt", os.path.join("a", "b.txt"), os.path.join("d", "e", "f.txt")):
