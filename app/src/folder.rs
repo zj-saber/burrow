@@ -74,10 +74,14 @@ pub enum Column {
     Ext,
     Attrs,
     Status,
+    /// media (media.rs): a video's or song's length, a picture's or video's size, the bit rate
+    Length,
+    Dims,
+    Bitrate,
 }
 
 impl Column {
-    pub const ALL: [Column; 9] = [
+    pub const ALL: [Column; 12] = [
         Column::Name,
         Column::Size,
         Column::Type,
@@ -87,6 +91,9 @@ impl Column {
         Column::Ext,
         Column::Attrs,
         Column::Status,
+        Column::Length,
+        Column::Dims,
+        Column::Bitrate,
     ];
     pub fn from_index(i: i32) -> Column {
         Self::ALL.get(i as usize).copied().unwrap_or(Column::Name)
@@ -96,16 +103,16 @@ impl Column {
     }
     /// Its name in settings.json.
     pub fn key(self) -> &'static str {
-        ["name", "size", "type", "modified", "created", "accessed", "ext", "attrs", "status"][self as usize]
+        ["name", "size", "type", "modified", "created", "accessed", "ext", "attrs", "status", "length", "dimensions", "bitrate"][self as usize]
     }
     pub fn from_key(k: &str) -> Option<Column> {
         Self::ALL.into_iter().find(|c| c.key() == k)
     }
     pub fn title(self) -> &'static str {
-        ["Name", "Size", "Type", "Date modified", "Date created", "Date accessed", "Extension", "Attributes", "Status"][self as usize]
+        ["Name", "Size", "Type", "Date modified", "Date created", "Date accessed", "Extension", "Attributes", "Status", "Length", "Dimensions", "Bit rate"][self as usize]
     }
     pub fn default_width(self) -> i64 {
-        [340, 90, 150, 140, 140, 140, 80, 80, 62][self as usize]
+        [340, 90, 150, 140, 140, 140, 80, 80, 62, 70, 100, 85][self as usize]
     }
 }
 
@@ -179,6 +186,8 @@ pub fn sort(entries: &mut [Entry], how: Sort) {
             Column::Ext => a.ext.cmp(&b.ext),
             Column::Attrs => a.attrs.cmp(&b.attrs),
             Column::Status => cloud_rank(a.attrs, a.is_dir).cmp(&cloud_rank(b.attrs, b.is_dir)),
+            // read later, for the rows on screen only: by name until then
+            Column::Length | Column::Dims | Column::Bitrate => std::cmp::Ordering::Equal,
         };
         let by_col = if how.asc { by_col } else { by_col.reverse() };
         let dirs = if how.folders_first { b.is_dir.cmp(&a.is_dir) } else { std::cmp::Ordering::Equal };
