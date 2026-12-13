@@ -1761,6 +1761,23 @@ try:
         p = wait_probe(lambda p: sorted(names_of(p)) == ["abc.txt", "c.bin"] and p["shelf"] == "", 8)
         check("...Move shelf here moves them, and the shelf empties",
               sorted(os.listdir(shelf_mv)) == ["abc.txt", "c.bin"] and not os.path.exists(os.path.join(sums, "abc.txt")) and p.get("shelf") == "", f"{sorted(os.listdir(shelf_mv))} {p.get('shelf')}")
+        # saved workspaces: Go ▸ Save workspace keeps this window's tabs; then Forget is offered
+        def palette_run(words):
+            ctrl_shift_key(hwnd, ord("P"))
+            wait_probe(lambda p: p["palette"] == "1")
+            type_text(hwnd, words)
+            p = wait_probe(lambda p: p["palette_items"].count("|") == 0 and p["palette_items"] != "")
+            key(hwnd, 0x0D)
+            wait_probe(lambda p: p["palette"] == "0")
+            return p.get("palette_items", "")
+        palette_run("save workspace")
+        p = wait_probe(lambda p: p.get("workspace_showing", "") != "", 4)
+        check("Go ▸ Save workspace keeps this window's tabs, named after their folders",
+              p.get("workspace_showing") != "" and p.get("workspaces") == p.get("workspace_showing") and p.get("status", "").startswith("Saved workspace"),
+              f"{p.get('workspaces')} / {p.get('workspace_showing')}: {p.get('status')}")
+        items = palette_run("forget workspace")
+        p = wait_probe(lambda p: p.get("workspaces", "x") == "", 4)
+        check("...and Forget workspace takes it away", p.get("workspaces") == "" and p.get("workspace_showing") == "", f"{items}: {p.get('workspaces')}")
         # compare & sync: this tab's folder against the next tab's; update the right; Ctrl+S
         ctrl_key(hwnd, 0x09); wait_probe(lambda p: p["active"] == "1")
         go(hwnd, rgt); wait_probe(lambda p: p["folder"] == rgt)
