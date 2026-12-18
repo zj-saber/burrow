@@ -13,11 +13,13 @@ jobs:
     timeout-minutes: 45
     # the runner's own TEMP is a short 8.3 name (C:\Users\RUNNER~1\...), which the tests that
     # compare paths with the disk's own spelling don't expect; a PC's never is
-    env:
-      TEMP: ${{ runner.temp }}
-      TMP: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v4
+      - name: Long-name TEMP
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Rust (GNU toolchain)
         shell: pwsh
         run: |
