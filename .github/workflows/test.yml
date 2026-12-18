@@ -1,0 +1,39 @@
+# Burrow's unit tests (app\build.ps1 test) on Windows, for every pull request and push to main.
+# The UI checks (tests\rs_app.py) need a desktop and still run on the PC.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # the runner's own TEMP is a short 8.3 name (C:\Users\RUNNER~1\...), which the tests that
+    # compare paths with the disk's own spelling don't expect; a PC's never is
+    steps:
+      - uses: actions/checkout@v4
+      - name: Long-name TEMP
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - name: Rust (GNU toolchain)
+        shell: pwsh
+        run: |
+          rustup set default-host x86_64-pc-windows-gnu
+          rustup toolchain install stable --profile minimal --component llvm-tools
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\registry
+            ~\.cargo\git
+            ~\AppData\Local\Temp\bapp
+          key: rust-test-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: rust-test-
+      - name: Unit tests
+        shell: pwsh
+        run: .\app\build.ps1 test
