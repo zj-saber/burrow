@@ -152,17 +152,29 @@ fn update_pill(s: &mut State, ui: &MainWindow) {
         tasks.iter().filter_map(|t| t.job.as_ref()).map(|j| (j.done.load(Ordering::Relaxed), j.total.load(Ordering::Relaxed))).collect();
     let (done, total) = figures.iter().fold((0, 0), |a, f| (a.0 + f.0, a.1 + f.1));
     let progress = if figures.len() == tasks.len() && total > 0 { done as f32 / total as f32 } else { -1.0 };
-    let mut text = tasks[0].label.clone();
-    if tasks.len() > 1 {
-        text.push_str(&format!(" (+{} more)", tasks.len() - 1));
+    let jobs: Vec<&Arc<Job>> = tasks.iter().filter_map(|t| t.job.as_ref()).collect();
+    let paused = !jobs.is_empty() && jobs.iter().all(|j| j.paused.load(Ordering::Relaxed));
+    let waiting = jobs.iter().filter(|j| j.waiting.load(Ordering::Relaxed)).count();
+    // the one running first (a waiting copy is only "+1 waiting")
+    let first = tasks.iter().find(|t| !t.job.as_ref().is_some_and(|j| j.waiting.load(Ordering::Relaxed))).unwrap_or(&tasks[0]);
+    let mut text = first.label.clone();
+    let others = tasks.len() - 1 - waiting.min(tasks.len() - 1);
+    if others > 0 {
+        text.push_str(&format!(" (+{others} more)"));
     }
-    if progress >= 0.0 {
+    if waiting > 0 {
+        text.push_str(&format!(" (+{waiting} waiting)"));
+    }
+    if paused {
+        text.push_str(" — paused");
+    } else if progress >= 0.0 {
         text.push_str(&format!(" — {}%", (progress * 100.0) as u32));
     }
     let was_shown = ui.get_task_shown();
     ui.set_task_text(text.into());
     ui.set_task_progress(progress);
-    ui.set_task_cancellable(tasks.iter().any(|t| t.job.is_some()));
+    ui.set_task_cancellable(!jobs.is_empty());
+    ui.set_task_paused(paused);
     ui.set_task_shown(true);
     if !was_shown {
         probe(s, ui);
@@ -195,6 +207,19 @@ fn poll() {
             probe(s, ui);
         });
     }
+}
+
+/// The pill's pause button: holds every copy and move, or lets them all go on.
+pub fn pause_tasks() {
+    with(|s, ui| {
+        let jobs: Vec<&Arc<Job>> = s.files.tasks.iter().filter_map(|t| t.job.as_ref()).collect();
+        let pause = !jobs.iter().all(|j| j.paused.load(Ordering::Relaxed));
+        for j in jobs {
+            j.paused.store(pause, Ordering::Relaxed);
+        }
+        update_pill(s, ui);
+        probe(s, ui);
+    });
 }
 
 pub fn cancel_tasks() {
@@ -407,7 +432,12 @@ fn start_job_with(steps: Vec<Step>, moving: bool, from_cut: bool, record: bool) 
     let label = format!("{} {}", if moving { "Moving" } else { "Copying" }, items(steps.len()));
     let job = Arc::new(Job::new(moving, label.clone()));
     job.record.store(record, Ordering::Relaxed);
-    with(|s, ui| task_begin(s, ui, label, Some(job.clone())));
+    with(|s, ui| {
+        job.queued.store(s.settings.bool("copy_queue", true), Ordering::Relaxed);
+        let verify = if moving { s.settings.bool("verify_moves", true) } else { s.settings.bool("verify_copies", false) };
+        job.verify.store(verify, Ordering::Relaxed);
+        task_begin(s, ui, label, Some(job.clone()))
+    });
     std::thread::spawn(move || {
         fileops::run(&job, &steps);
         // the pill's timer notices it finished

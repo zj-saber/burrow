@@ -1841,6 +1841,7 @@ fn main() {
     ui.on_new_folder(|| files::create(true));
     ui.on_new_file(|| files::create(false));
     ui.on_cancel_task(files::cancel_tasks);
+    ui.on_pause_task(files::pause_tasks);
     ui.on_dialog_answer(files::answered);
 
     // right-click menus, drag and drop
