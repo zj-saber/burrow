@@ -4,8 +4,9 @@
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::CopyFileExW;
@@ -249,11 +250,23 @@ pub fn resolve(steps: Vec<Step>, choice: Choice, target: &str) -> Vec<Step> {
 
 // ----- the copier
 
+static JOB_IDS: AtomicU64 = AtomicU64::new(1);
+
 /// One copy or move, as the window sees it while it runs.
 pub struct Job {
+    id: u64,
     pub moving: bool,
     pub label: String,
     pub cancel: AtomicBool,
+    /// held (the pill's pause button): the copy stops where it is, files stay open
+    pub paused: AtomicBool,
+    /// waiting for the copy before it to finish (setting copy_queue)
+    pub waiting: AtomicBool,
+    /// takes its turn in the queue instead of running beside other copies
+    pub queued: AtomicBool,
+    /// reads every copied file back and compares it with the original (a move deletes the
+    /// original only when they match)
+    pub verify: AtomicBool,
     pub done: AtomicU64,
     pub total: AtomicU64,
     pub finished: AtomicBool,
@@ -266,9 +279,14 @@ pub struct Job {
 impl Job {
     pub fn new(moving: bool, label: String) -> Job {
         Job {
+            id: JOB_IDS.fetch_add(1, Ordering::Relaxed),
             moving,
             label,
             cancel: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            waiting: AtomicBool::new(false),
+            queued: AtomicBool::new(false),
+            verify: AtomicBool::new(false),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
             finished: AtomicBool::new(false),
@@ -279,6 +297,12 @@ impl Job {
     }
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+    /// Waits here while the job is paused (not after a cancel).
+    fn hold(&self) {
+        while self.paused.load(Ordering::Relaxed) && !self.cancelled() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     fn error(&self, path: &str, e: &std::io::Error) {
         self.errors.lock().unwrap().push(format!("{path}: {}", err_text(e)));
@@ -335,6 +359,7 @@ struct Progress<'a> {
 unsafe extern "system" fn on_progress(_total: i64, moved: i64, _: i64, _: i64, _: u32, _: u32, _: HANDLE, _: HANDLE, data: *const core::ffi::c_void) -> u32 {
     let p = unsafe { &*(data as *const Progress) };
     p.job.done.store(p.base + moved as u64, Ordering::Relaxed);
+    p.job.hold(); // paused: Windows' copy waits in here, mid-file
     if p.job.cancelled() { PROGRESS_CANCEL } else { PROGRESS_CONTINUE }
 }
 
@@ -354,7 +379,89 @@ fn copy_file(job: &Job, src: &str, dst: &str) -> std::io::Result<()> {
         let e = std::io::Error::last_os_error();
         return if job.cancelled() { Ok(()) } else { Err(e) };
     }
+    if job.verify.load(Ordering::Relaxed) && !job.cancelled() {
+        match same_content(job, src, dst) {
+            Ok(true) => {}
+            Ok(false) if job.cancelled() => {}
+            Ok(false) => {
+                let _ = remove(dst); // never leave a copy that looks right but isn't
+                return Err(std::io::Error::other("the copy didn't match the original, so it was removed"));
+            }
+            Err(e) => return Err(std::io::Error::other(format!("the copy couldn't be checked ({})", err_text(&e)))),
+        }
+    }
     Ok(())
+}
+
+const VERIFY_CHUNK: usize = 1 << 20;
+const SECTOR: usize = 4096;
+const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+
+/// Reads `buf.len()` bytes or up to the end of the file.
+fn fill(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Read;
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Ok(n)
+}
+
+/// Whether the copy holds the same bytes as the original. The copy is read past Windows'
+/// cache where the disk allows it (so it's what was written, not what's still in memory).
+/// Counts the bytes read on the pill; pausing and cancelling work as during the copy.
+fn same_content(job: &Job, src: &str, dst: &str) -> std::io::Result<bool> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut a = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN).open(src)?;
+    let open_copy = |flags: u32| std::fs::OpenOptions::new().read(true).custom_flags(flags).open(dst);
+    let (mut b, uncached) = match open_copy(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN) {
+        Ok(f) => (f, true),
+        Err(_) => (open_copy(FILE_FLAG_SEQUENTIAL_SCAN)?, false),
+    };
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    // reads past the cache need a buffer that starts on a sector boundary
+    let mut raw = vec![0u8; VERIFY_CHUNK + SECTOR];
+    let skip = raw.as_ptr().align_offset(SECTOR);
+    let theirs = &mut raw[skip..skip + VERIFY_CHUNK];
+    let mut ours = vec![0u8; VERIFY_CHUNK];
+    loop {
+        job.hold();
+        if job.cancelled() {
+            return Ok(false);
+        }
+        let n = if uncached {
+            // the last read past the cache comes back short; every other one is whole
+            use std::io::Read;
+            let mut n = 0;
+            while n < VERIFY_CHUNK {
+                match b.read(&mut theirs[n..])? {
+                    0 => break,
+                    k => n += k,
+                }
+                if n % SECTOR != 0 {
+                    break;
+                }
+            }
+            n
+        } else {
+            fill(&mut b, theirs)?
+        };
+        if n == 0 {
+            let mut one = [0u8; 1];
+            return Ok(fill(&mut a, &mut one)? == 0); // both ended together
+        }
+        let m = fill(&mut a, &mut ours[..n])?;
+        if m != n || ours[..n] != theirs[..n] {
+            return Ok(false);
+        }
+        job.done.fetch_add(n as u64, Ordering::Relaxed);
+    }
 }
 
 /// A folder and everything in it; links and junctions are skipped, not followed.
@@ -372,6 +479,7 @@ fn copy_tree(job: &Job, src: &str, dst: &str) {
         Err(e) => return job.error(src, &e),
     };
     for e in items {
+        job.hold();
         if job.cancelled() {
             return;
         }
@@ -443,11 +551,46 @@ fn step(job: &Job, s: &Step) -> std::io::Result<()> {
     Ok(())
 }
 
+// The queue: with setting copy_queue, copies and moves run one after the other (on one disk,
+// two at once are both slower, and a NAS is no different), in the order they were started.
+// A move within one drive is only a rename, so it never waits.
+static QUEUE: Mutex<Vec<u64>> = Mutex::new(vec![]);
+static TURN: Condvar = Condvar::new();
+
+/// Leaves the queue when the job ends, however it ends.
+struct InQueue(u64);
+
+impl Drop for InQueue {
+    fn drop(&mut self) {
+        QUEUE.lock().unwrap().retain(|&id| id != self.0);
+        TURN.notify_all();
+    }
+}
+
+/// Waits for the jobs started before this one. Returns its place, given back when it's dropped.
+fn take_turn(job: &Job) -> InQueue {
+    let mut q = QUEUE.lock().unwrap();
+    q.push(job.id);
+    let place = InQueue(job.id);
+    job.waiting.store(q.first() != Some(&job.id), Ordering::Relaxed);
+    while q.first() != Some(&job.id) && !job.cancelled() {
+        q = TURN.wait_timeout(q, Duration::from_millis(200)).unwrap().0;
+    }
+    job.waiting.store(false, Ordering::Relaxed);
+    place
+}
+
 /// Runs a copy or move (on a background thread), collecting errors instead of stopping.
 pub fn run(job: &Job, steps: &[Step]) {
-    let total: u64 = steps.iter().filter(|s| !(job.moving && same_volume(&s.src, &s.dst))).map(|s| size(&s.src)).sum();
+    let renames = |s: &Step| job.moving && same_volume(&s.src, &s.dst);
+    let _turn = (job.queued.load(Ordering::Relaxed) && !steps.iter().all(renames)).then(|| take_turn(job));
+    let mut total: u64 = steps.iter().filter(|s| !renames(s)).map(|s| size(&s.src)).sum();
+    if job.verify.load(Ordering::Relaxed) {
+        total *= 2; // each byte written is read back once
+    }
     job.total.store(total, Ordering::Relaxed);
     for s in steps {
+        job.hold();
         if job.cancelled() {
             break;
         }
@@ -785,6 +928,90 @@ mod tests {
         assert!(job.errors.lock().unwrap().is_empty(), "{:?}", job.errors.lock().unwrap());
         assert!(!exists(&join(&src, "folder")));
         assert!(exists(&join(&dst, "folder\\deep\\g.txt")) && exists(&join(&dst, "folder\\deep\\f.txt")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn verified_copies_and_moves() {
+        let d = sandbox("verify");
+        // past several read chunks and not a whole number of sectors: the last read is short
+        let big: Vec<u8> = (0..(3 * VERIFY_CHUNK + 1234)).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(join(&d, "big.bin"), &big).unwrap();
+        std::fs::write(join(&d, "empty.bin"), b"").unwrap();
+        std::fs::create_dir_all(join(&d, "to")).unwrap();
+        let job = Job::new(false, String::new());
+        job.verify.store(true, Ordering::Relaxed);
+        run(&job, &plan(&[join(&d, "big.bin"), join(&d, "empty.bin")], &join(&d, "to"), false).steps);
+        assert!(job.errors.lock().unwrap().is_empty(), "{:?}", job.errors.lock().unwrap());
+        assert_eq!(std::fs::read(join(&d, "to\\big.bin")).unwrap(), big);
+        assert_eq!(job.done.load(Ordering::Relaxed), job.total.load(Ordering::Relaxed)); // read back counted
+        assert_eq!(job.total.load(Ordering::Relaxed), 2 * big.len() as u64);
+        // a copy that differs, by one byte or by its length
+        let check = Job::new(false, String::new());
+        assert!(same_content(&check, &join(&d, "big.bin"), &join(&d, "to\\big.bin")).unwrap());
+        let mut bad = big.clone();
+        bad[2 * VERIFY_CHUNK + 5] ^= 1;
+        std::fs::write(join(&d, "bad.bin"), &bad).unwrap();
+        assert!(!same_content(&check, &join(&d, "big.bin"), &join(&d, "bad.bin")).unwrap());
+        std::fs::write(join(&d, "bad.bin"), &big[..big.len() - 1]).unwrap();
+        assert!(!same_content(&check, &join(&d, "big.bin"), &join(&d, "bad.bin")).unwrap());
+        assert!(same_content(&check, &join(&d, "empty.bin"), &join(&d, "to\\empty.bin")).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn queued_jobs_wait_their_turn_and_pause_holds() {
+        let d = sandbox("queue");
+        std::fs::write(join(&d, "a.txt"), "a").unwrap();
+        std::fs::write(join(&d, "b.txt"), "b").unwrap();
+        for f in ["one", "two"] {
+            std::fs::create_dir_all(join(&d, f)).unwrap();
+        }
+        let first = std::sync::Arc::new(Job::new(false, String::new()));
+        first.queued.store(true, Ordering::Relaxed);
+        first.paused.store(true, Ordering::Relaxed);
+        let second = std::sync::Arc::new(Job::new(false, String::new()));
+        second.queued.store(true, Ordering::Relaxed);
+        let steps1 = plan(&[join(&d, "a.txt")], &join(&d, "one"), false).steps;
+        let steps2 = plan(&[join(&d, "b.txt")], &join(&d, "two"), false).steps;
+        let j1 = first.clone();
+        let t1 = std::thread::spawn(move || run(&j1, &steps1));
+        while !QUEUE.lock().unwrap().contains(&first.id) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let j2 = second.clone();
+        let t2 = std::thread::spawn(move || run(&j2, &steps2));
+        std::thread::sleep(Duration::from_millis(400));
+        // the first is paused before its first file; the second waits behind it
+        assert!(!exists(&join(&d, "one\\a.txt")) && !exists(&join(&d, "two\\b.txt")));
+        assert!(second.waiting.load(Ordering::Relaxed));
+        first.paused.store(false, Ordering::Relaxed);
+        t1.join().unwrap();
+        t2.join().unwrap();
+        assert!(exists(&join(&d, "one\\a.txt")) && exists(&join(&d, "two\\b.txt")));
+        assert!(!second.waiting.load(Ordering::Relaxed));
+        assert!(!QUEUE.lock().unwrap().iter().any(|&id| id == first.id || id == second.id));
+        // cancelling a waiting job lets it go without running
+        let a = std::sync::Arc::new(Job::new(false, String::new()));
+        a.queued.store(true, Ordering::Relaxed);
+        a.paused.store(true, Ordering::Relaxed);
+        let b = std::sync::Arc::new(Job::new(false, String::new()));
+        b.queued.store(true, Ordering::Relaxed);
+        let (ja, jb) = (a.clone(), b.clone());
+        let sa = plan(&[join(&d, "a.txt")], &join(&d, "two"), false).steps;
+        let sb = plan(&[join(&d, "b.txt")], &join(&d, "one"), false).steps;
+        let ta = std::thread::spawn(move || run(&ja, &sa));
+        while !QUEUE.lock().unwrap().contains(&a.id) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let tb = std::thread::spawn(move || run(&jb, &sb));
+        std::thread::sleep(Duration::from_millis(200));
+        b.cancel.store(true, Ordering::Relaxed);
+        tb.join().unwrap();
+        assert!(!exists(&join(&d, "one\\b.txt")));
+        a.paused.store(false, Ordering::Relaxed);
+        ta.join().unwrap();
+        assert!(exists(&join(&d, "two\\a.txt")));
         let _ = std::fs::remove_dir_all(&d);
     }
 

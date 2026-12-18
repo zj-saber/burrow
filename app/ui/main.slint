@@ -1680,6 +1680,7 @@ export component MainWindow inherits Window {
     in property <string> task-text;
     in property <float> task-progress;      // 0..1, or below 0 while it isn't known
     in property <bool> task-cancellable;
+    in property <bool> task-paused;         // every copy and move is held (the pause button)
     // renaming in place: the row, and the name as typed
     in-out property <int> edit-row: -1;
     in-out property <string> edit-text;
@@ -1900,6 +1901,7 @@ export component MainWindow inherits Window {
     callback new-folder();
     callback new-file();
     callback cancel-task();
+    callback pause-task();
     callback dialog-answer(int);            // the button, or -1 (Esc)
     // right-click menus, drag and drop
     callback context-menu(int, length, length, bool); // row (-1: empty space), x, y, by keyboard
@@ -3033,6 +3035,27 @@ export component MainWindow inherits Window {
                             text: root.task-text;
                             color: Theme.dim;
                             vertical-alignment: center;
+                        }
+                        // pause / go on (copies and moves; the same button holds them all)
+                        if root.task-cancellable: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 4px;
+                                background: pause-touch.has-hover ? Theme.border : transparent;
+                                Text {
+                                    text: root.task-paused ? "\u{E768}" : "\u{E769}";
+                                    font-family: Theme.icons;
+                                    font-size: 9px * Theme.text-scale;
+                                    color: Theme.dim;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                pause-touch := TouchArea {
+                                    clicked => { root.pause-task(); }
+                                }
+                            }
                         }
                         if root.task-cancellable: VerticalLayout {
                             alignment: center;

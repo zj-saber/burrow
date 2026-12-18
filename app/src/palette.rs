@@ -13,11 +13,14 @@ use crate::{chrome, with, MainWindow, MenuItem, State};
 const MENUS: [(&str, &str); 7] = [("file", "File"), ("edit", "Edit"), ("view_menu", "View"), ("sort", "Sort"), ("header", "Columns"), ("go", "Go"), ("tools", "Tools")];
 
 /// Settings with no menu entry of their own: (key, name, default).
-pub const SETTINGS: [(&str, &str, bool); 16] = [
+pub const SETTINGS: [(&str, &str, bool); 19] = [
     ("confirm_delete", "Ask before deleting to the Recycle Bin", true),
     ("confirm_delete_permanent", "Ask before deleting permanently", true),
     ("use_teracopy", "Copy and move with TeraCopy (when it's installed)", true),
     ("teracopy_close", "TeraCopy closes when it's done", false),
+    ("copy_queue", "Copies and moves wait their turn (one at a time)", true),
+    ("verify_moves", "Moves check each copy against the original before deleting it", true),
+    ("verify_copies", "Copies check each file against the original too (slower)", false),
     ("everything_sizes", "Folder sizes from Everything", true),
     ("show_menu_bar", "Menu bar always shown (else Alt shows it)", false),
     ("windows_title_bar", "Windows' own title bar", false),
