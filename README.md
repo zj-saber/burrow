@@ -118,6 +118,8 @@ To make the setup for the Rust app (needs [Inno Setup 6](https://jrsoftware.org/
 
 Release both files: the in-app updater downloads the zip, people installing for the first time take the setup.
 
+GitHub can build and publish a release by itself (`.github/workflows/release.yml`): raise the version in `app\Cargo.toml`, merge it to main, then *Actions ▸ Release ▸ Run workflow*. It builds both files on Windows exactly as above, tags the commit `v<version>` and publishes them as the latest release (pushing a `v<version>` tag does the same). *Build only* makes the two files as a download on the run's page and publishes nothing. Unit tests (`app\build.ps1 test`) run on every pull request.
+
 The Python app, from source:
 
 ```
