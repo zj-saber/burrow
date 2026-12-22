@@ -10,7 +10,7 @@ use slint::{Model, ModelRc, VecModel};
 use crate::{chrome, with, MainWindow, MenuItem, State};
 
 /// The menus it gathers, and the name each entry is shown under.
-const MENUS: [(&str, &str); 7] = [("file", "File"), ("edit", "Edit"), ("view_menu", "View"), ("sort", "Sort"), ("header", "Columns"), ("go", "Go"), ("tools", "Tools")];
+const MENUS: [(&str, &str); 8] = [("file", "File"), ("edit", "Edit"), ("view_menu", "View"), ("sort", "Sort"), ("group", "Group by"), ("header", "Columns"), ("go", "Go"), ("tools", "Tools")];
 
 /// Settings with no menu entry of their own: (key, name, default).
 pub const SETTINGS: [(&str, &str, bool); 16] = [

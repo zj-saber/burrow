@@ -382,7 +382,7 @@ pub fn open_sub(i: i32, keyboard: bool) {
     with(|s, ui| {
         let items: Vec<MenuItem> = ui.get_menu_items().iter().collect();
         let Some(m) = usize::try_from(i).ok().and_then(|i| items.get(i)) else { return };
-        if !m.submenu {
+        if !m.submenu || !m.enabled {
             if !keyboard && ui.get_sub_shown() {
                 ui.set_sub_shown(false);
                 probe(s, ui);
@@ -620,6 +620,11 @@ pub fn chosen(id: SharedString) {
         "sort_0" | "sort_1" | "sort_2" | "sort_3" => crate::layout::sort(Some(Column::from_index(id[5..].parse().unwrap_or(0))), None),
         "sort_asc" => crate::layout::sort(None, Some(true)),
         "sort_desc" => crate::layout::sort(None, Some(false)),
+        g if g.starts_with("group_") => {
+            if let Some(g) = crate::group::Group::from_key(&g[6..]) {
+                crate::layout::group_by(g);
+            }
+        }
         "folders_first" => crate::layout::toggle_folders_first(),
         "fit_columns" => crate::layout::toggle_fit(),
         "layout_all" => crate::layout::keep_for(true),

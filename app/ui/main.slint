@@ -37,6 +37,10 @@ export struct RowData {
     tag1: color,
     tag2: color,
     tag3: color,
+    // in the list's lines: which row this is, or -1 for a group's heading (and its count)
+    row: int,
+    head: string,
+    head-n: string,
 }
 
 // A row of the other pane's list (split panes): a plain Details list.
@@ -47,6 +51,9 @@ export struct PaneRow {
     icon: image,
     is-dir: bool,
     dim: bool,
+    row: int,               // or -1: a group's heading
+    head: string,
+    head-n: string,
 }
 
 // One of the list's columns after Name, as the layout has it: `key` is its index in the
@@ -81,6 +88,14 @@ export struct TileRect {
     y: length,
     w: length,
     h: length,
+    top: length,            // its group's heading, when it's right under it (else y)
+}
+
+// A group's heading among the tiles.
+export struct TileHead {
+    y: length,
+    title: string,
+    count: string,
 }
 
 export struct PlaceData {
@@ -1072,6 +1087,32 @@ component TabStrip inherits Rectangle {
 
 // The pane that isn't live (split panes): its tabs, its folder and a plain list of what's
 // in it. A click brings it alive (the row clicked selected); a double-click opens the row.
+// A group's heading (Sort ▸ Group by): its name, how many it has, and a line to the edge.
+component GroupHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> count;
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 8px;
+    Text {
+        text: root.title;
+        color: Theme.accent;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        text: root.count;
+        color: Theme.dim;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Rectangle { height: 1px; background: Theme.border; }
+    }
+}
+
 component OtherPane inherits Rectangle {
     in property <[TabData]> tabs;
     in property <int> active;
@@ -1096,7 +1137,7 @@ component OtherPane inherits Rectangle {
         let ry = y - list.absolute-position.y - list.content-y;
         if y < list.absolute-position.y { return -1; }
         let r = floor(ry / row-h);
-        return r >= 0 && r < rows.length && rows[r].is-dir ? r : -1;
+        return r >= 0 && r < rows.length && rows[r].is-dir ? rows[r].row : -1;
     }
     VerticalLayout {
         TabStrip {
@@ -1145,21 +1186,23 @@ component OtherPane inherits Rectangle {
                 }
             }
             list := ListView {
-                for r[i] in root.rows: Rectangle {
+                for r in root.rows: Rectangle {
                     height: root.row-h;
-                    background: i == root.drop ? Theme.hover : row-touch.has-hover ? Theme.hover : transparent;
-                    border-width: i == root.drop ? 1px : 0px;
+                    background: r.row >= 0 && (r.row == root.drop || row-touch.has-hover) ? Theme.hover : transparent;
+                    border-width: r.row >= 0 && r.row == root.drop ? 1px : 0px;
                     border-color: Theme.accent;
                     row-touch := TouchArea {
-                        clicked => { root.clicked(i); }
-                        double-clicked => { root.opened(i); }
+                        clicked => { root.clicked(r.row); }
+                        double-clicked => { if r.row >= 0 { root.opened(r.row); } }
                         pointer-event(e) => {
                             if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                                root.menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                root.menu(r.row, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }
                         }
                     }
+                    if r.row < 0: GroupHead { title: r.head; count: r.head-n; }
                     HorizontalLayout {
+                        visible: r.row >= 0;
                         padding-left: 10px;
                         padding-right: 12px;
                         spacing: 8px;
@@ -1807,6 +1850,7 @@ export component MainWindow inherits Window {
     property <length> row-h: Theme.roomy ? max(34px, 12px * Theme.text-scale + 18px, icon-px + 14px) : max(28px, 12px * Theme.text-scale + 12px, icon-px + 10px);
     // Thumbnails and River: the tiles on screen, how tall all of them are, the square's side
     in property <[TileData]> tiles;
+    in property <[TileHead]> tile-heads;
     in property <length> grid-h;
     in property <length> pic-side: 96px;
     in property <int> layout-gen;           // bumped when the tiles move (re-asks tile-rect)
@@ -1838,7 +1882,14 @@ export component MainWindow inherits Window {
     callback toggle(int);
     callback select-all();
     callback box-start(bool);               // ctrl
-    callback box-rows(int, int);            // first, last row the box crosses
+    callback box-rows(int, int);            // first, last line the box crosses
+    // the list's lines: the rows and the groups' headings among them (lines-gen: bumped when
+    // they change, to ask again)
+    in property <[RowData]> lines;
+    in-out property <int> lines-gen;
+    pure callback line-of(int, int) -> int;                 // row i's line
+    pure callback row-at-line(int, int) -> int;             // -1: a heading, or past the end
+    pure callback page-row(int, int) -> int;                // the row so many lines from row i
     // type to filter
     callback typed(string) -> bool;
     callback filter-back();
@@ -1942,16 +1993,18 @@ export component MainWindow inherits Window {
         if tiled {
             let r = root.tile-rect(i, layout-gen);
             if r.y < -grid.content-y {
-                grid.content-y = -r.y;
+                grid.content-y = -r.top;
             } else if r.y + r.h > -grid.content-y + grid.visible-height {
                 grid.content-y = -(r.y + r.h - grid.visible-height);
             }
             return;
         }
-        if i * row-h < -list.content-y {
-            list.content-y = -i * row-h;
-        } else if (i + 1) * row-h > -list.content-y + list.visible-height {
-            list.content-y = -((i + 1) * row-h - list.visible-height);
+        let at = root.line-of(i, lines-gen);
+        if at * row-h < -list.content-y {
+            // (the first row of a group comes with its heading)
+            list.content-y = -(at > 0 && root.row-at-line(at - 1, lines-gen) < 0 ? at - 1 : at) * row-h;
+        } else if (at + 1) * row-h > -list.content-y + list.visible-height {
+            list.content-y = -((at + 1) * row-h - list.visible-height);
         }
     }
 
@@ -2039,7 +2092,7 @@ export component MainWindow inherits Window {
     // Shift+F10 or the menu key: the menu opens under the current row
     function key-menu() {
         let y = current < 0 ? 0px : tiled ? min(grid.visible-height, max(0px, scroll-y + root.tile-rect(current, layout-gen).y + root.tile-rect(current, layout-gen).h))
-            : min(list.visible-height, max(0px, list.content-y + (current + 1) * row-h));
+            : min(list.visible-height, max(0px, list.content-y + (root.line-of(current, lines-gen) + 1) * row-h));
         root.context-menu(current, mouse.absolute-position.x + 40px, mouse.absolute-position.y + y, true);
     }
 
@@ -2129,8 +2182,7 @@ export component MainWindow inherits Window {
 
     function row-at(y: length) -> int {
         if y - list.content-y < 0 { return -1; }
-        let r = floor((y - list.content-y) / row-h);
-        return r < rows.length ? r : -1;
+        return root.row-at-line(floor((y - list.content-y) / row-h), lines-gen);
     }
 
     // where row i's icon and name end (clicks beyond start a box instead)
@@ -2589,8 +2641,8 @@ export component MainWindow inherits Window {
                             if e.text == Key.DownArrow { move-to(current + 1, e.modifiers.control, e.modifiers.shift); return accept; }
                             if e.text == Key.Home { move-to(0, e.modifiers.control, e.modifiers.shift); return accept; }
                             if e.text == Key.End { move-to(rows.length - 1, e.modifiers.control, e.modifiers.shift); return accept; }
-                            if e.text == Key.PageUp { move-to(current - max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
-                            if e.text == Key.PageDown { move-to(current + max(1, floor(list.visible-height / row-h) - 1), e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.PageUp { move-to(root.page-row(current, -max(1, floor(list.visible-height / row-h) - 1)), e.modifiers.control, e.modifiers.shift); return accept; }
+                            if e.text == Key.PageDown { move-to(root.page-row(current, max(1, floor(list.visible-height / row-h) - 1)), e.modifiers.control, e.modifiers.shift); return accept; }
                             if e.text == Key.Return { if current >= 0 { root.activate(current); } return accept; }
                             if root.big-shown && (e.text == Key.Escape || e.text == " ") { root.big-toggle(); return accept; }
                             if e.text == " " && !e.modifiers.control && !e.modifiers.alt && root.filter == "" { root.big-toggle(); return accept; }
@@ -2668,16 +2720,18 @@ export component MainWindow inherits Window {
                             x: in-columns ? main-x : 0px;
                             width: in-columns ? (root.wide-column ? max(col-w, parent.width - main-x) : col-w) : parent.width;
                             visible: !root.loading && (root.view-mode == 0 || in-columns);
-                            for r[i] in rows: Rectangle {
+                            for r in root.lines: Rectangle {
                                 height: row-h;
+                                if r.row < 0: GroupHead { title: r.head; count: r.head-n; }
                                 Rectangle {
+                                    visible: r.row >= 0;
                                     x: 4px;
                                     width: parent.width - 8px;
                                     border-radius: 5px;
-                                    background: i == root.drop-row ? Theme.accent.with-alpha(0.22)
+                                    background: r.row == root.drop-row ? Theme.accent.with-alpha(0.22)
                                         : r.selected ? (keys.has-focus ? Theme.select : Theme.select-inactive)
-                                        : i == root.hover-row ? Theme.hover : transparent;
-                                    border-width: i == root.drop-row ? 1px : i == root.current && !r.selected && keys.has-focus ? 1px : 0px;
+                                        : r.row == root.hover-row ? Theme.hover : transparent;
+                                    border-width: r.row == root.drop-row ? 1px : r.row == root.current && !r.selected && keys.has-focus ? 1px : 0px;
                                     border-color: Theme.accent.with-alpha(0.6);
                                     HorizontalLayout {
                                         HorizontalLayout {
@@ -2754,6 +2808,13 @@ export component MainWindow inherits Window {
                             changed visible-width => { root.grid-changed(); }
                             changed visible-height => { root.grid-changed(); }
                             changed content-y => { root.grid-changed(); }
+                            for h in root.tile-heads: GroupHead {
+                                y: h.y;
+                                width: grid.visible-width;
+                                height: 32px;
+                                title: h.title;
+                                count: h.count;
+                            }
                             for t in root.tiles: Tile {
                                 t: t;
                                 river: root.view-mode == 2;
@@ -2872,8 +2933,8 @@ export component MainWindow inherits Window {
                         }
                         // renaming in place: a box over the row's name
                         edit-box := Rectangle {
-                            property <TileRect> tr: root.tiled && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px };
-                            property <length> row-y: root.tiled ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.edit-row * row-h + (row-h - 28px) / 2;
+                            property <TileRect> tr: root.tiled && root.edit-row >= 0 ? root.tile-rect(root.edit-row, root.layout-gen) : { x: 0px, y: 0px, w: 0px, h: 0px, top: 0px };
+                            property <length> row-y: root.tiled ? list.y + grid.content-y + tr.y + tr.h - 28px : list.y + list.content-y + root.line-of(root.edit-row, root.lines-gen) * row-h + (row-h - 28px) / 2;
                             visible: root.edit-row >= 0 && row-y >= list.y - 2px && row-y < list.y + list.visible-height;
                             x: root.tiled ? list.x + tr.x + 4px : list.x + 4px + 8px + icon-px + 8px - 6px;
                             y: row-y + 2px;

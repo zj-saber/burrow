@@ -930,7 +930,7 @@ try:
         s = scale(hwnd)
         click(hwnd, int(SORT_X * s), int(BAR_Y * s))
         p = wait_probe(lambda p: p["menu"] != "")
-        check("the toolbar's Sort button opens its menu", p.get("menu") == "sort_0*,sort_3,sort_2,sort_1,|,sort_asc*,sort_desc,|,folders_first*", p.get("menu"))
+        check("the toolbar's Sort button opens its menu", p.get("menu") == "sort_0*,sort_3,sort_2,sort_1,|,sort_asc*,sort_desc,|,folders_first*,group", p.get("menu"))
         for _ in range(4):
             key(hwnd, 0x28)                                            # Name, Date, Type, Size
         key(hwnd, 0x0D)
@@ -940,6 +940,49 @@ try:
         check("...and sorts by what's chosen", p.get("menu", "").startswith("sort_0,sort_3,sort_2,sort_1*,"), p.get("menu"))
         key(hwnd, 0x28); key(hwnd, 0x0D)                               # back to Name
         p = wait_probe(lambda p: p["menu"] == "")
+
+        # Sort > Group by: headings among the rows, each a line of its own
+        def group_by(downs):
+            click(hwnd, int(SORT_X * s), int(BAR_Y * s))
+            wait_probe(lambda p: p["menu"] != "")
+            for _ in range(8):
+                key(hwnd, 0x28)                                        # ... Folders first, Group by
+            key(hwnd, 0x0D)
+            m = wait_probe(lambda p: " > " in p["menu"]).get("menu", "")
+            for _ in range(downs):
+                key(hwnd, 0x28)
+            key(hwnd, 0x0D)
+            wait_probe(lambda p: p["menu"] == "")
+            return m
+
+        plain = names_of(probe())
+        m = group_by(4)                                                # None, Name, modified, created, Type
+        p = wait_probe(lambda p: p["group"] == "type")
+        heads = [h.rsplit(":", 1) for h in p.get("heads", "").split("|") if h]
+        check("Sort > Group by > Type groups the list", m.endswith(" > group_none*,|,group_name,group_modified,group_created,group_type,group_size")
+              and p.get("group") == "type" and heads and heads[0][0] == "Folders" and sum(int(n) for _, n in heads) == len(names_of(p))
+              and sorted(names_of(p)) == sorted(plain), f"{m} {p.get('heads')}")
+        folders = int(heads[0][1]) if heads else 0
+        time.sleep(0.3); snapshot(hwnd, os.path.join(out, "rs_app_groups.png"))
+        first_file = names_of(p)[folders]
+        click(hwnd, name_x(hwnd), row_y(hwnd, folders + 2))            # (after two headings)
+        p = wait_probe(lambda p: p["selected"] == first_file)
+        check("...a click lands on the row under the mouse, past the headings", p.get("selected") == first_file, p.get("selected"))
+        key(hwnd, 0x26)
+        p = wait_probe(lambda p: p["current"] == names_of(p)[folders - 1])
+        check("...and the arrows step over them", p.get("current") == names_of(p)[folders - 1], p.get("current"))
+        click(hwnd, name_x(hwnd), row_y(hwnd, folders + 1))
+        p = wait_probe(lambda p: p["selected"] == "")
+        check("...a heading isn't an item", p.get("selected") == "", p.get("selected"))
+        group_by(2)
+        p = wait_probe(lambda p: p["group"] == "modified")
+        check("...by date, the newest first", p.get("heads", "").startswith("Today:"), p.get("heads"))
+        time.sleep(1.2)
+        v = json.load(open(settings_file, encoding="utf-8")).get("view", {})
+        check("...kept in the shared layout", v.get("group_by") == "modified", str(v))
+        group_by(0)
+        p = wait_probe(lambda p: p["group"] == "none")
+        check("...and None: the plain list again", p.get("heads") == "" and names_of(p) == plain, "|".join(names_of(p)))
 
         # the column headers: the shared layout, sorting, mixed, their menu, resizing, moving,
         # a folder's own layout

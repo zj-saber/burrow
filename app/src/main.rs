@@ -29,6 +29,7 @@ mod foldercolor;
 mod frame;
 mod folderpaint;
 mod grid;
+mod group;
 mod handoff;
 mod home;
 mod instance;
@@ -363,8 +364,7 @@ fn request(path: String, keep: Keep, record: bool, undo: Undo, refresh: bool) {
         s.pending = Some(Pending { path: path.clone(), keep, record, undo, refresh });
         // sorted as that folder's layout says
         let (lay, _) = layout::for_folder(&s.settings, &path);
-        let mut how = lay.sort;
-        how.folders_first |= s.grid.mode == grid::Mode::Columns;
+        let how = layout::sort_in(s.grid.mode, lay.sort);
         (generation, s.show_hidden, how)
     });
     std::thread::spawn(move || {
@@ -740,9 +740,11 @@ fn show(s: &mut State, ui: &MainWindow, keep: &Keep, fallback: i32) {
         .collect();
     drop(kinds);
     drop(tag_store);
+    let heads = group::heads(view.iter().map(|&i| entries[i].group.as_ref().map(|g| &g.2)));
     s.view = view;
     s.entries = entries;
-    s.rows.set(rows, meta, paths, want);
+    s.rows.set(rows, meta, paths, want, heads);
+    ui.set_lines_gen(ui.get_lines_gen().wrapping_add(1));
     ui.set_current(if n == 0 { -1 } else { current as i32 });
     ui.set_sort_col(s.layout.sort.col.index());
     ui.set_sort_asc(s.layout.sort.asc);
@@ -1438,6 +1440,7 @@ fn main() {
     ui.global::<Theme>().set_icons(shell::icon_font().into());
     let rows = Rc::new(rows::Rows::default());
     ui.set_rows(ModelRc::from(rows.clone()));
+    ui.set_lines(ModelRc::new(rows::Lines(rows.clone())));
 
     // the tabs to open: the folders given on the command line, else last time's tabs (only
     // the showing one is read now; the others when they're first shown)
@@ -1553,6 +1556,7 @@ fn main() {
             panes::restore(s, ui, sp);
         }
         ui.set_tiles(ModelRc::from(s.grid.tiles.clone()));
+        ui.set_tile_heads(ModelRc::from(s.grid.heads.clone()));
         ui.set_list_cols(ModelRc::from(s.cols.clone()));
         columns::attach(s, ui);
     });
@@ -1697,7 +1701,8 @@ fn main() {
     ui.on_box_start(|ctrl| with(|s, _| s.sel.box_start(ctrl)));
     ui.on_box_rows(|first, last| {
         with(|s, ui| {
-            s.sel.box_rows(first as i64, last as i64);
+            let (first, last) = s.rows.between(first, last); // (lines, headings among them)
+            s.sel.box_rows(first, last);
             sync_selection(s, ui);
         })
     });
@@ -1859,6 +1864,12 @@ fn main() {
     ui.on_view_mode_chosen(|i| grid::set_mode(grid::Mode::from_index(i)));
     ui.on_icon_size_chosen(grid::set_icon_size);
     ui.on_icon_wheel(grid::wheel);
+    // (the rows themselves, not the state: these are asked while it's in use)
+    let r = with(|s, _| s.rows.clone());
+    let (r2, r3) = (r.clone(), r.clone());
+    ui.on_line_of(move |i, _| r.line_of(i));
+    ui.on_row_at_line(move |i, _| r2.at_line(i));
+    ui.on_page_row(move |cur, by| r3.page(cur, by));
     ui.on_tile_at(grid::tile_at);
     ui.on_tile_rect(|i, _| grid::tile_rect(i));
     ui.on_grid_changed(grid::changed);
