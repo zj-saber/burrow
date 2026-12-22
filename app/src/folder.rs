@@ -1,7 +1,11 @@
 //! A folder's entries, how they sort, and the text shown for them. No interface code here,
 //! so all of it is unit-tested.
 
+use std::sync::Arc;
+
 use burrow_core::listing::{self, Item};
+
+use crate::group::{self, Group};
 
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -25,6 +29,8 @@ pub struct Entry {
     pub sized: bool,
     /// only in the cloud (OneDrive…): reading it would download it
     pub cloud: bool,
+    /// its group (group.rs), when the list is grouped: where the group goes, and its heading
+    pub group: Option<(u8, i64, Arc<str>)>,
 }
 
 impl Entry {
@@ -37,6 +43,7 @@ impl Entry {
             name_w: 0.0,
             place: String::new(),
             sized: false,
+            group: None,
             cloud: item.attrs & (0x1000 | 0x40000 | 0x400000) != 0,
             ext,
             is_dir,
@@ -119,17 +126,18 @@ impl Column {
     }
 }
 
-/// How the list is sorted: by a column, either way, folders on top or mixed in.
+/// How the list is sorted: by a column, either way, folders on top or mixed in; and grouped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sort {
     pub col: Column,
     pub asc: bool,
     pub folders_first: bool,
+    pub group: Group,
 }
 
 impl Default for Sort {
     fn default() -> Self {
-        Sort { col: Column::Name, asc: true, folders_first: true }
+        Sort { col: Column::Name, asc: true, folders_first: true, group: Group::None }
     }
 }
 
@@ -175,8 +183,14 @@ pub fn attr_string(attrs: u32) -> String {
 }
 
 /// By the column, then by natural name order (so the order never depends on how the disk
-/// listed them); folders on top whichever way it goes, unless mixed.
+/// listed them); folders on top whichever way it goes, unless mixed. Then in groups, if so
+/// chosen.
 pub fn sort(entries: &mut [Entry], how: Sort) {
+    sort_plain(entries, how);
+    group::arrange(entries, how, crate::shell::calendar, crate::shell::local_day);
+}
+
+pub(crate) fn sort_plain(entries: &mut [Entry], how: Sort) {
     let lower = |e: &Entry| e.type_name.to_lowercase();
     entries.sort_by(|a, b| {
         let by_col = match how.col {
@@ -383,17 +397,17 @@ mod tests {
     }
 
     fn by(col: Column, asc: bool) -> Sort {
-        Sort { col, asc, folders_first: true }
+        Sort { col, asc, ..Sort::default() }
     }
 
     #[test]
     fn mixed_sorting_puts_folders_among_files() {
         let mut v = vec![e("b.txt", false, 5, 2.0), e("a", true, 0, 3.0), e("c", true, 0, 1.0)];
-        sort(&mut v, Sort { col: Column::Name, asc: true, folders_first: false });
+        sort(&mut v, Sort { folders_first: false, ..by(Column::Name, true) });
         assert_eq!(names(&v), ["a", "b.txt", "c"]);
-        sort(&mut v, Sort { col: Column::Modified, asc: false, folders_first: false });
+        sort(&mut v, Sort { folders_first: false, ..by(Column::Modified, false) });
         assert_eq!(names(&v), ["a", "b.txt", "c"]);
-        sort(&mut v, Sort { col: Column::Modified, asc: true, folders_first: false });
+        sort(&mut v, Sort { folders_first: false, ..by(Column::Modified, true) });
         assert_eq!(names(&v), ["c", "b.txt", "a"]);
         sort(&mut v, by(Column::Modified, true));
         assert_eq!(names(&v), ["c", "a", "b.txt"]);

@@ -904,6 +904,40 @@ pub fn local_time_as(unix: f64, pattern: &str) -> String {
     }
 }
 
+/// A time's day in local time (as the date columns show it), counted from 1970; None for no
+/// time at all.
+pub fn local_day(unix: f64) -> Option<i64> {
+    use windows_sys::Win32::System::Time::*;
+    let ft = (unix * 1e7) as i64 + 116_444_736_000_000_000;
+    if ft <= 0 || unix == 0.0 {
+        return None;
+    }
+    let ft = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
+    unsafe {
+        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
+        let mut out: FILETIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&ft, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local) == 0 || SystemTimeToFileTime(&local, &mut out) == 0 {
+            return None;
+        }
+        let ticks = ((out.dwHighDateTime as i64) << 32 | out.dwLowDateTime as i64) - 116_444_736_000_000_000;
+        Some(ticks.div_euclid(864_000_000_000))
+    }
+}
+
+/// Today, and the day weeks start on in Windows' region settings.
+pub fn calendar() -> crate::group::Calendar {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocaleInfoEx(name: *const u16, kind: u32, out: *mut u16, len: i32) -> i32;
+    }
+    const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x100C; // "0" Monday … "6" Sunday
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
+    let mut buf = [0u16; 4];
+    let n = unsafe { GetLocaleInfoEx(null(), LOCALE_IFIRSTDAYOFWEEK, buf.as_mut_ptr(), buf.len() as i32) };
+    let week_start = if n > 0 && (48..55).contains(&buf[0]) { buf[0] as i64 - 48 } else { 0 };
+    crate::group::Calendar { today: local_day(now).unwrap_or_default(), week_start }
+}
+
 /// How wide each name is drawn in the list (logical pixels, the list's 12 px Segoe UI
 /// Variable), measured by Windows. Says whether a click lands on a name or beside it.
 pub fn name_widths<'a>(names: impl Iterator<Item = &'a str>) -> Vec<f32> {

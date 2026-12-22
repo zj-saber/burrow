@@ -61,6 +61,8 @@ pub struct Grid {
     pub mode: Mode,
     pub icon_px: i32,
     pub tiles: Rc<VecModel<TileData>>,
+    /// the groups' headings on screen
+    pub heads: Rc<VecModel<TileHead>>,
     /// the width laid out for
     width: f32,
     generation: i32,
@@ -76,18 +78,22 @@ impl Grid {
 
 impl Default for Grid {
     fn default() -> Self {
-        Grid { mode: Mode::List, icon_px: 16, tiles: Rc::new(VecModel::default()), width: 0.0, generation: 0, relayout: Timer::default(), shapes: 0 }
+        Grid { mode: Mode::List, icon_px: 16, tiles: Rc::new(VecModel::default()), heads: Rc::new(VecModel::default()), width: 0.0, generation: 0, relayout: Timer::default(), shapes: 0 }
     }
 }
 
 thread_local! {
     /// where each row of the list is drawn as a tile: x, y, w, h (in order: rows top to bottom)
     static RECTS: RefCell<Vec<[f32; 4]>> = const { RefCell::new(Vec::new()) };
+    /// where each group's heading is (its top), in order
+    static HEADS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
     /// pictures' shapes (width / height) by path, from their headers or thumbnails
     static ASPECTS: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
 }
 
 const SP: f32 = 4.0;
+/// How tall a group's heading is among the tiles.
+const HEAD_H: f32 = 32.0;
 
 /// Thumbnails: the picture's square; River: the rows' usual height. Both grow with the slider.
 pub fn pic_side(mode: Mode, px: i32) -> f32 {
@@ -149,6 +155,24 @@ pub fn layout_river(aspects: &[f32], width: f32, base: f32) -> (Vec<[f32; 4]>, f
     (rects, y)
 }
 
+/// Lays out each group (`starts`: its first item) under a heading: every tile, the whole
+/// height, and the headings' tops. `lay` lays out a range of items from the top.
+pub fn layout_groups(n: usize, starts: &[usize], lay: impl Fn(std::ops::Range<usize>) -> (Vec<[f32; 4]>, f32)) -> (Vec<[f32; 4]>, f32, Vec<f32>) {
+    if starts.is_empty() {
+        let (rects, h) = lay(0..n);
+        return (rects, h, vec![]);
+    }
+    let (mut rects, mut y, mut tops) = (Vec::with_capacity(n), 0.0, vec![]);
+    for (k, &start) in starts.iter().enumerate() {
+        tops.push(y);
+        y += HEAD_H;
+        let (part, h) = lay(start..starts.get(k + 1).copied().unwrap_or(n));
+        rects.extend(part.into_iter().map(|t| [t[0], t[1] + y, t[2], t[3]]));
+        y += h;
+    }
+    (rects, y, tops)
+}
+
 fn thumb_key(s: &State, e: &Entry) -> thumbs::Key {
     thumbs::key(e.path(&s.folder), e.mtime)
 }
@@ -169,6 +193,7 @@ pub fn layout(s: &mut State, ui: &MainWindow) {
         RECTS.with(|r| r.borrow_mut().clear());
         if s.grid.tiles.row_count() > 0 {
             s.grid.tiles.set_vec(vec![]);
+            s.grid.heads.set_vec(vec![]);
         }
         return;
     }
@@ -178,12 +203,14 @@ pub fn layout(s: &mut State, ui: &MainWindow) {
     }
     s.grid.width = width;
     let side = pic_side(s.grid.mode, s.grid.icon_px);
-    let (rects, h) = if s.grid.mode == Mode::River {
+    let starts: Vec<usize> = s.rows.heads().iter().map(|h| h.row).collect();
+    let (rects, h, tops) = if s.grid.mode == Mode::River {
         let aspects: Vec<f32> = s.view.iter().map(|&i| aspect_of(s, &s.entries[i])).collect();
-        layout_river(&aspects, width, side)
+        layout_groups(aspects.len(), &starts, |r| layout_river(&aspects[r], width, side))
     } else {
-        layout_thumbs(s.view.len(), width, side)
+        layout_groups(s.view.len(), &starts, |r| layout_thumbs(r.len(), width, side))
     };
+    HEADS.with(|h| *h.borrow_mut() = tops);
     RECTS.with(|r| *r.borrow_mut() = rects);
     ui.set_grid_h(h);
     ui.set_pic_side(side);
@@ -256,8 +283,18 @@ pub fn tiles(s: &mut State, ui: &MainWindow) {
             selected: s.sel.is_selected(row),
         });
     }
-    // changed in place: the window keeps the tiles it has
-    let model = &s.grid.tiles;
+    keep_in_step(&s.grid.tiles, out);
+    let heads: Vec<TileHead> = HEADS.with(|h| {
+        let h = h.borrow();
+        let first = h.partition_point(|&y| y + HEAD_H < lo);
+        let heads = s.rows.heads();
+        h[first..].iter().zip(heads.get(first..).unwrap_or_default()).take_while(|(y, _)| **y <= hi).map(|(&y, g)| TileHead { y, title: (&*g.title).into(), count: folder::thousands(g.count).into() }).collect()
+    });
+    keep_in_step(&s.grid.heads, heads);
+}
+
+/// Makes the model hold `out`, changed in place: the window keeps the elements it has.
+fn keep_in_step<T: Clone + 'static>(model: &VecModel<T>, out: Vec<T>) {
     let old = model.row_count();
     for (k, t) in out.iter().enumerate() {
         if k < old {
@@ -287,7 +324,9 @@ pub fn tile_at(x: f32, y: f32) -> i32 {
 
 pub fn tile_rect(i: i32) -> TileRect {
     let t = RECTS.with(|r| r.borrow().get(i.max(0) as usize).copied()).unwrap_or_default();
-    TileRect { x: t[0], y: t[1], w: t[2], h: t[3] }
+    // right under a heading: scrolled to, it comes into view too
+    let head = HEADS.with(|h| h.borrow().iter().copied().find(|y| (t[1] - y - HEAD_H - SP).abs() < 0.5));
+    TileRect { x: t[0], y: t[1], w: t[2], h: t[3], top: head.unwrap_or(t[1]) }
 }
 
 /// The drag box crosses these tiles.
@@ -394,8 +433,8 @@ pub fn set_mode(m: Mode) {
         let was = s.grid.mode;
         s.grid.mode = m;
         ui.set_view_mode(m.index());
-        if (was == Mode::Columns) != (m == Mode::Columns) && !s.layout.sort.folders_first {
-            // Columns view keeps folders first; the others sort as the layout says
+        if (was == Mode::Columns) != (m == Mode::Columns) && (!s.layout.sort.folders_first || s.layout.sort.group != Default::default()) {
+            // Columns view keeps folders first and has no groups; the others sort as the layout says
             let keep = crate::keep_now(s, ui);
             let how = crate::layout::sort_now(s);
             crate::folder::sort(&mut s.entries, how);
@@ -548,6 +587,18 @@ mod tests {
         assert_eq!(r[1][0], SP + 112.0 + SP);
         assert_eq!(r[2], [SP, SP + 128.0 + SP, 112.0, 128.0]);
         assert_eq!(h, SP + 3.0 * (128.0 + SP));
+    }
+
+    #[test]
+    fn groups_start_under_their_headings() {
+        let lay = |r: std::ops::Range<usize>| layout_thumbs(r.len(), 300.0, 96.0); // 2 across, 128 high
+        let (r, h, tops) = layout_groups(4, &[0, 3], lay);
+        let two_rows = SP + 2.0 * (128.0 + SP);
+        assert_eq!(tops, [0.0, HEAD_H + two_rows]);
+        assert_eq!(r[3], [SP, tops[1] + HEAD_H + SP, 112.0, 128.0]);
+        assert_eq!(h, tops[1] + HEAD_H + SP + 128.0 + SP);
+        assert_eq!(target(&r, 2, "\u{F701}", 1000.0), 3); // down: into the next group
+        assert_eq!(layout_groups(3, &[], lay).0, layout_thumbs(3, 300.0, 96.0).0);
     }
 
     #[test]

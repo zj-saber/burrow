@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::folder::{CLOUD_BITS, Sort};
 use crate::grid::Mode;
+use crate::group::Group;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
@@ -66,6 +67,7 @@ impl Layout {
         }
         l.sort.asc = !m.get("sort_desc").and_then(Value::as_bool).unwrap_or(false);
         l.sort.folders_first = m.get("folders_first").and_then(Value::as_bool).unwrap_or(true);
+        l.sort.group = m.get("group_by").and_then(Value::as_str).and_then(Group::from_key).unwrap_or_default();
         l.mode = m.get("mode").and_then(Value::as_str).filter(|s| ["list", "columns", "thumbs", "river"].contains(s)).map(str::to_string);
         l
     }
@@ -79,6 +81,9 @@ impl Layout {
             "sort_desc": !self.sort.asc,
             "folders_first": self.sort.folders_first,
         });
+        if self.sort.group != Group::None {
+            v["group_by"] = json!(self.sort.group.key());
+        }
         if let Some(m) = &self.mode {
             v["mode"] = json!(m);
         }
@@ -109,13 +114,14 @@ pub fn for_folder(settings: &Settings, path: &str) -> (Layout, bool) {
     (Layout::from_json(settings.value("view")), false)
 }
 
-/// The sort in force: Columns view keeps folders first (as Windows orders its columns).
+/// The sort in force: Columns view keeps folders first (as Windows orders its columns), and
+/// isn't grouped.
+pub fn sort_in(mode: Mode, how: Sort) -> Sort {
+    if mode == Mode::Columns { Sort { folders_first: true, group: Group::None, ..how } } else { how }
+}
+
 pub fn sort_now(s: &State) -> Sort {
-    let mut how = s.layout.sort;
-    if s.grid.mode == Mode::Columns {
-        how.folders_first = true;
-    }
-    how
+    sort_in(s.grid.mode, s.layout.sort)
 }
 
 /// Takes up a folder's layout (opened, or its tab shown again).
@@ -291,6 +297,18 @@ pub fn toggle_folders_first() {
     })
 }
 
+/// Sort ▸ Group by.
+pub fn group_by(g: Group) {
+    with(|s, ui| {
+        if s.layout.sort.group == g {
+            return;
+        }
+        s.layout.sort.group = g;
+        store(s);
+        reshow(s, ui, true);
+    })
+}
+
 /// A column shown or hidden from the header's menu (Name always stays).
 pub fn toggle_column(c: Column) {
     if c == Column::Name {
@@ -441,16 +459,19 @@ pub fn use_shared() {
     })
 }
 
-/// For tests: the header's columns ("key:width"), the sort, folders first, the folder's own
+/// For tests: the header's columns ("key:width"), the sort, folders first, the grouping and
+/// its headings ("title:count"), the folder's own
 /// layout or the shared one.
 pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let cols: Vec<String> = s.cols.iter().map(|c| format!("{}:{}", Column::from_index(c.key).key(), c.w)).collect();
     format!(
-        "header={}\nsort={}{}\nfolders_first={}\nown_layout={}\ncol_drop={}\n",
+        "header={}\nsort={}{}\nfolders_first={}\ngroup={}\nheads={}\nown_layout={}\ncol_drop={}\n",
         cols.join("|"),
         s.layout.sort.col.key(),
         if s.layout.sort.asc { "" } else { " desc" },
         s.layout.sort.folders_first as u8,
+        s.layout.sort.group.key(),
+        s.rows.heads().iter().map(|h| format!("{}:{}", h.title, h.count)).collect::<Vec<_>>().join("|"),
         s.own_layout as u8,
         ui.get_col_drop_x() >= 0.0,
     )
@@ -466,12 +487,12 @@ mod tests {
         assert_eq!(d.columns.iter().map(|c| c.key()).collect::<Vec<_>>(), ["name", "status", "size", "type", "created", "modified"]);
         assert_eq!(d.sort, Sort::default());
         let v = json!({"columns": ["size", "bogus", "modified", "size"], "widths": {"size": 120, "type": 10, "nope": 50},
-                       "sort_column": "modified", "sort_desc": true, "folders_first": false, "mode": "river"});
+                       "sort_column": "modified", "sort_desc": true, "folders_first": false, "group_by": "type", "mode": "river"});
         let l = Layout::from_json(Some(&v));
         assert_eq!(l.columns, [Column::Name, Column::Size, Column::Modified]); // Name added, unknowns and repeats dropped
         assert_eq!(l.widths[Column::Size as usize], 120);
         assert_eq!(l.widths[Column::Type as usize], 150); // under 24: the default
-        assert_eq!(l.sort, Sort { col: Column::Modified, asc: false, folders_first: false });
+        assert_eq!(l.sort, Sort { col: Column::Modified, asc: false, folders_first: false, group: Group::Type });
         assert_eq!(l.mode.as_deref(), Some("river"));
         assert_eq!(Layout::from_json(Some(&l.to_json())), l);
     }

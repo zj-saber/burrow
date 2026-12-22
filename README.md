@@ -12,6 +12,7 @@ its notes are kept for its code.
 
 - **Browsing**: address bar with path completion (`%USERPROFILE%` and `This PC` work), back/forward/up (also on mouse buttons), natural sort ("file2" comes before "file10"), folders first, and show/hide hidden files.
 - **Mixed or folders-first sorting**: the *Sort* switch at the bottom right puts folders on top, or sorts files, folders and archives together purely by the column you sorted on (FilePilot-style). It applies to every folder.
+- **Grouping**: Sort ▸ Group by puts the list under headings by name, date modified (Today, Yesterday, Last week…), date created, type, kind (Pictures, Videos, Documents…) or size, each with how many it has, in the list, Thumbnails and River. The sort holds inside each group, and it's kept with the layout: for every folder, or a folder's own.
 - **Columns view** (optional, like macOS Finder or One Commander): the columns icon at the bottom (next to list, thumbnails and river), View ▸ Columns view, or Ctrl+Shift+L. Selecting a folder shows what's in it in the next column (a quick peek, just its list; → or Enter goes in), and the toolbar's Sort works here too. This PC, Network and tag pages stay a list. Columns have no scroll bars, for a compact look (the wheel, Shift+wheel and arrow keys scroll).
 - **Icon size slider** at the bottom right: 16 to 64 px icons in the list and columns, for every tab and window, remembered.
 - **Themes**: Burrow, Primary, Greyscale, Sepia, OLED black and Calm (low contrast, little blue light), each in light and dark.

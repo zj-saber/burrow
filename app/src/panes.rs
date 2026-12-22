@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::{
-    Keep, Loaded, MainWindow, PaneRow, Shown, State, Tab, TabData, folder, layout, message, probe, session_changed, shell, stash, tab_data, unstash,
+    Keep, Loaded, MainWindow, PaneRow, Shown, State, Tab, TabData, folder, group, layout, message, probe, session_changed, shell, stash, tab_data, unstash,
     watch, with,
 };
 
@@ -355,20 +355,34 @@ pub fn show_other(s: &mut State, ui: &MainWindow) {
     let folder_path = o.tabs[a].folder.clone();
     let error = o.error.clone();
     let view: Vec<usize> = (0..entries.len()).filter(|&i| folder::matches(&entries[i].name, &needle)).collect();
-    let rows: Vec<PaneRow> = view
+    let mut rows: Vec<PaneRow> = view
         .iter()
-        .map(|&i| {
+        .enumerate()
+        .map(|(row, &i)| {
             let e = &entries[i];
             PaneRow {
+                row: row as i32,
                 name: e.name.as_str().into(),
                 size: if e.is_dir && !e.sized { SharedString::new() } else { folder::human_size(e.size).into() },
                 modified: shell::local_time(e.mtime).into(),
                 icon: crate::entry_image(s, &folder_path, e, shell::IconSize::Small),
                 is_dir: e.is_dir,
                 dim: e.attrs & 0x2 != 0,
+                ..Default::default()
             }
         })
         .collect();
+    // the groups' headings, a line each
+    let heads = group::heads(view.iter().map(|&i| entries[i].group.as_ref().map(|g| &g.2)));
+    if !heads.is_empty() {
+        let mut lines = Vec::with_capacity(rows.len() + heads.len());
+        let mut rest = rows.into_iter();
+        for h in &heads {
+            lines.push(PaneRow { row: -1, head: (&*h.title).into(), head_n: folder::thousands(h.count).into(), ..Default::default() });
+            lines.extend(rest.by_ref().take(h.count));
+        }
+        rows = lines;
+    }
     let total = entries.len();
     let o = s.other.as_mut().expect("split");
     o.tabs[a].entries = entries;
@@ -439,8 +453,8 @@ pub fn refresh(s: &mut State) {
 fn read_other(s: &mut State, path: String) {
     let hidden = s.show_hidden;
     let (lay, _) = layout::for_folder(&s.settings, &path);
-    let how = lay.sort;
     let Some(o) = s.other.as_mut() else { return };
+    let how = layout::sort_in(o.tabs[o.active].mode, lay.sort);
     o.generation += 1;
     let generation = o.generation;
     std::thread::spawn(move || {
@@ -590,7 +604,7 @@ pub fn tell(text: &str) {
 /// For the probe: the split, which side is live, and the other pane's tabs and list.
 pub fn probe_lines(s: &State, ui: &MainWindow) -> String {
     let Some(o) = &s.other else { return "split=\n".into() };
-    let names: Vec<String> = o.rows.iter().map(|r| r.name.to_string()).collect();
+    let names: Vec<String> = o.rows.iter().filter(|r| r.row >= 0).map(|r| r.name.to_string()).collect();
     format!(
         "split={}\npane={}\nother_tabs={}\nother_active={}\nother_folder={}\nother_names={}\nother_status={}\n",
         s.split.key(),

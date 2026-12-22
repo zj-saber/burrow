@@ -106,7 +106,7 @@ fn list(path: &str, hidden: bool, how: folder::Sort) -> Vec<Item> {
         },
     };
     let mut entries: Vec<Entry> = items.into_iter().map(|i| Entry::new(i, |ext, dir| shell::KINDS.type_name(ext, dir))).collect();
-    folder::sort(&mut entries, folder::Sort { folders_first: true, ..how });
+    folder::sort(&mut entries, folder::Sort { folders_first: true, group: Default::default(), ..how });
     entries.into_iter().map(|e| Item { size: e.size, path: String::new(), name: e.name, is_dir: e.is_dir, ext: e.ext }).collect()
 }
 

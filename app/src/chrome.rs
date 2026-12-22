@@ -235,6 +235,17 @@ pub fn items(s: &State, ui: &MainWindow, kind: &str) -> Vec<MenuItem> {
             v.extend([sep(), check(item("sort_asc", "Ascending", ""), asc), check(item("sort_desc", "Descending", ""), !asc)]);
             // Columns view keeps folders first (as Windows orders its columns)
             v.extend([sep(), on(check(item("folders_first", "Folders first", ""), s.layout.sort.folders_first || columns_view), !columns_view)]);
+            // ...and isn't grouped
+            v.push(on(sub("group", "Group by"), !columns_view));
+            v
+        }
+        "group" => {
+            let now = crate::layout::sort_now(s).group;
+            let mut v: Vec<MenuItem> = crate::group::Group::ALL
+                .into_iter()
+                .map(|g| on(check(item(&format!("group_{}", g.key()), g.title(), ""), g == now), !columns_view))
+                .collect();
+            v.insert(1, sep());
             v
         }
         // a right-click on the list's column headers
