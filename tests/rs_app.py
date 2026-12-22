@@ -959,7 +959,7 @@ try:
         m = group_by(4)                                                # None, Name, modified, created, Type
         p = wait_probe(lambda p: p["group"] == "type")
         heads = [h.rsplit(":", 1) for h in p.get("heads", "").split("|") if h]
-        check("Sort > Group by > Type groups the list", m.endswith(" > group_none*,|,group_name,group_modified,group_created,group_type,group_size")
+        check("Sort > Group by > Type groups the list", m.endswith(" > group_none*,|,group_name,group_modified,group_created,group_type,group_kind,group_size")
               and p.get("group") == "type" and heads and heads[0][0] == "Folders" and sum(int(n) for _, n in heads) == len(names_of(p))
               and sorted(names_of(p)) == sorted(plain), f"{m} {p.get('heads')}")
         folders = int(heads[0][1]) if heads else 0

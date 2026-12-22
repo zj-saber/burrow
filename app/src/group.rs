@@ -1,7 +1,7 @@
 //! Grouping (Sort ▸ Group by): the list under headings, "Today", "Yesterday", "PDF File",
 //! "Large"… with how many each has. A layout's setting like the sort, so it's kept for every
 //! folder or a folder's own. Inside a group the list's sort holds. Folders get a group of
-//! their own, first, where a file's group makes no sense for them (type, size).
+//! their own, first, where a file's group makes no sense for them (type, kind, size).
 //!
 //! `folder::sort` calls `arrange`, which puts the entries in their groups' order and marks
 //! each with its heading; `heads` finds where the headings go in the rows shown. Ungrouped,
@@ -20,12 +20,14 @@ pub enum Group {
     Modified,
     Created,
     Type,
+    /// types of a kind together: Pictures, Videos, Documents…
+    Kind,
     Size,
 }
 
 impl Group {
     /// As the menu lists them.
-    pub const ALL: [Group; 6] = [Group::None, Group::Name, Group::Modified, Group::Created, Group::Type, Group::Size];
+    pub const ALL: [Group; 7] = [Group::None, Group::Name, Group::Modified, Group::Created, Group::Type, Group::Kind, Group::Size];
 
     /// Its name in settings.json, and in the menu's ids.
     pub fn key(self) -> &'static str {
@@ -35,6 +37,7 @@ impl Group {
             Group::Modified => "modified",
             Group::Created => "created",
             Group::Type => "type",
+            Group::Kind => "kind",
             Group::Size => "size",
         }
     }
@@ -48,12 +51,13 @@ impl Group {
             Group::Modified => "Date modified",
             Group::Created => "Date created",
             Group::Type => "Type",
+            Group::Kind => "Kind",
             Group::Size => "Size",
         }
     }
     fn column(self) -> Option<Column> {
         match self {
-            Group::None => None,
+            Group::None | Group::Kind => None,
             Group::Name => Some(Column::Name),
             Group::Modified => Some(Column::Modified),
             Group::Created => Some(Column::Created),
@@ -125,6 +129,25 @@ fn size_group(n: u64) -> (i64, &'static str) {
     }
 }
 
+/// What sort of file an extension (lower-case, no dot) is.
+fn kind_group(ext: &str) -> (i64, &'static str) {
+    match ext {
+        "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "gif" | "bmp" | "tif" | "tiff" | "webp" | "heic" | "heif" | "avif" | "jxl" | "svg" | "ico" | "psd" | "ai"
+        | "xcf" | "kra" | "raw" | "dng" | "cr2" | "cr3" | "nef" | "arw" | "orf" | "rw2" | "raf" => (0, "Pictures"),
+        "mp4" | "m4v" | "mov" | "mkv" | "avi" | "wmv" | "webm" | "mpg" | "mpeg" | "ts" | "m2ts" | "mts" | "3gp" | "flv" | "vob" | "ogv" => (1, "Videos"),
+        "mp3" | "m4a" | "m4b" | "aac" | "flac" | "wav" | "wma" | "ogg" | "opus" | "aiff" | "aif" | "ape" | "mid" | "midi" | "m3u" | "m3u8" => (2, "Music"),
+        "pdf" | "doc" | "docx" | "docm" | "dot" | "dotx" | "rtf" | "odt" | "xls" | "xlsx" | "xlsm" | "xlsb" | "xltx" | "ods" | "csv" | "tsv" | "ppt" | "pptx"
+        | "pptm" | "pps" | "ppsx" | "potx" | "odp" | "txt" | "md" | "log" | "epub" | "mobi" | "azw3" | "djvu" | "xps" | "one" | "pub" | "vsd" | "vsdx" | "msg"
+        | "eml" | "srt" | "ass" | "vtt" => (3, "Documents"),
+        "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "cab" | "iso" | "img" => (4, "Archives"),
+        "exe" | "msi" | "msix" | "appx" | "msixbundle" | "appxbundle" | "com" | "scr" | "lnk" | "url" | "apk" | "jar" => (5, "Programs and shortcuts"),
+        "py" | "pyw" | "rs" | "js" | "mjs" | "cjs" | "jsx" | "tsx" | "c" | "h" | "cpp" | "hpp" | "cc" | "cs" | "java" | "kt" | "go" | "rb" | "php" | "swift"
+        | "lua" | "sql" | "sh" | "bat" | "cmd" | "ps1" | "vbs" | "ahk" | "html" | "htm" | "css" | "scss" | "json" | "xml" | "yaml" | "yml" | "toml" | "ini"
+        | "cfg" | "conf" | "slint" | "ipynb" => (6, "Code and settings"),
+        _ => (7, "Other"),
+    }
+}
+
 fn name_group(name: &str) -> (i64, String) {
     match name.chars().next() {
         Some(c) if c.is_ascii_digit() => (1, "0 – 9".into()),
@@ -175,7 +198,7 @@ pub fn arrange(entries: &mut [Entry], how: Sort, cal: impl FnOnce() -> Calendar,
             (band, if turned && band == MIDDLE { -rank } else { rank }, title)
         };
         let g = match by {
-            Group::Type | Group::Size if e.is_dir => mark(FIRST, 0, "Folders"),
+            Group::Type | Group::Kind | Group::Size if e.is_dir => mark(FIRST, 0, "Folders"),
             Group::Type => {
                 let rank = match of_type.get(&e.type_name) {
                     Some(&r) => r,
@@ -186,6 +209,10 @@ pub fn arrange(entries: &mut [Entry], how: Sort, cal: impl FnOnce() -> Calendar,
                     }
                 };
                 mark(MIDDLE, rank, if e.type_name.is_empty() { "Other" } else { &e.type_name })
+            }
+            Group::Kind => {
+                let (rank, title) = kind_group(&e.ext);
+                mark(MIDDLE, rank, title)
             }
             Group::Size => {
                 let (rank, title) = size_group(e.size);
@@ -324,6 +351,8 @@ mod tests {
         let name = |g| shown(&v, by(g, Column::Name, true));
         assert_eq!(name(Group::Modified), "Today: 7z.exe b.txt | Yesterday: sub c.txt | 2025: a.pdf | No date: _x.txt");
         assert_eq!(name(Group::Type), "Folders: sub | EXE File: 7z.exe | PDF File: a.pdf | TXT File: _x.txt b.txt c.txt");
+        assert_eq!(name(Group::Kind), "Folders: sub | Documents: _x.txt a.pdf b.txt c.txt | Programs and shortcuts: 7z.exe");
+        assert_eq!((kind_group("jpg").1, kind_group("mkv").1, kind_group("flac").1, kind_group("7z").1, kind_group("").1), ("Pictures", "Videos", "Music", "Archives", "Other"));
         assert_eq!(
             name(Group::Size),
             "Folders: sub | Empty: c.txt | Tiny (under 16 KB): b.txt | Small (16 KB – 1 MB): _x.txt | Medium (1 – 128 MB): a.pdf | Huge (1 – 4 GB): 7z.exe"
